@@ -137,10 +137,14 @@ const EN: Dict = {
 
   // game over
   runTerminated: 'RUN TERMINATED',
+  victoryTitle: 'SIEGE CONQUERED',
+  victorySubtitle: 'ALL BOSS TYPES DEFEATED',
   shattered: 'SHATTERED',
   finalScore: 'FINAL SCORE',
   newBest: '★ NEW PERSONAL BEST',
   coinsEarned: '+{n} coins earned',
+  bonusScore: '+{n} BONUS SCORE',
+  bonusCoins: '+{n} BONUS COINS',
   wave: 'WAVE',
   time: 'TIME',
   fellAs: 'FELL AS',
@@ -172,6 +176,7 @@ const EN: Dict = {
 
   // in-canvas HUD & banners
   bnr_survive: 'SURVIVE',
+  bnr_victory: 'ALL BOSSES DEFEATED',
   bnr_wave: 'WAVE {n}',
   bnr_core: '{name} CORE',
   bnr_secondwind: 'SECOND WIND!',
@@ -293,10 +298,14 @@ const RU: Dict = {
   grp_special: 'ОСОБЫЕ',
 
   runTerminated: 'ЗАБЕГ ОКОНЧЕН',
+  victoryTitle: 'ОСАДА ПОБЕЖДЕНА',
+  victorySubtitle: 'ВСЕ ТИПЫ БОССОВ УНИЧТОЖЕНЫ',
   shattered: 'РАЗБИТ',
   finalScore: 'ИТОГОВЫЙ СЧЁТ',
   newBest: '★ НОВЫЙ ЛИЧНЫЙ РЕКОРД',
   coinsEarned: '+{n} монет получено',
+  bonusScore: '+{n} БОНУСНЫХ ОЧКОВ',
+  bonusCoins: '+{n} БОНУСНЫХ МОНЕТ',
   wave: 'ВОЛНА',
   time: 'ВРЕМЯ',
   fellAs: 'ПАЛ КАК',
@@ -325,6 +334,7 @@ const RU: Dict = {
   rerollNote: 'Одновременно можно хранить не больше {n} жетонов.',
 
   bnr_survive: 'ВЫЖИВАЙ',
+  bnr_victory: 'ВСЕ БОССЫ УНИЧТОЖЕНЫ',
   bnr_wave: 'ВОЛНА {n}',
   bnr_core: 'ЯДРО: {name}',
   bnr_secondwind: 'ВТОРОЕ ДЫХАНИЕ!',

@@ -432,17 +432,28 @@ export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight 
   }, [onRestart]);
 
   const isRecord = highlight === 0;
+  const victory = st.victory;
   return (
-    <div className="absolute inset-0 flex items-center justify-center overflow-hidden bg-[#0a0410]/82 px-3 py-4 backdrop-blur-[3px]">
-      <div className="glass scroll-thin anim-in max-h-full w-full max-w-md overflow-y-auto rounded-3xl border border-rose-500/30 p-6 shadow-[0_0_80px_rgba(255,45,85,0.15)]">
+    <div className={`absolute inset-0 flex items-center justify-center overflow-hidden px-3 py-4 backdrop-blur-[3px] ${victory ? 'bg-[#07100a]/88' : 'bg-[#0a0410]/82'}`}>
+      <div className={`glass scroll-thin anim-in max-h-full w-full max-w-md overflow-y-auto rounded-3xl border p-6 ${victory ? 'border-amber-400/40 shadow-[0_0_90px_rgba(250,204,21,0.14)]' : 'border-rose-500/30 shadow-[0_0_80px_rgba(255,45,85,0.15)]'}`}> 
         <div className="text-center">
-          <div className="font-display text-[10px] tracking-[0.45em] text-rose-300/70">{t(lang, 'runTerminated')}</div>
-          <h2 className="font-display anim-slam mt-1 text-3xl font-black text-rose-400 sm:text-4xl">{t(lang, 'shattered')}</h2>
+          <div className={`font-display text-[10px] tracking-[0.45em] ${victory ? 'text-amber-300/80' : 'text-rose-300/70'}`}>{victory ? t(lang, 'victoryTitle') : t(lang, 'runTerminated')}</div>
+          <h2 className={`font-display anim-slam mt-1 text-3xl font-black sm:text-4xl ${victory ? 'text-amber-300' : 'text-rose-400'}`}>{victory ? t(lang, 'victorySubtitle') : t(lang, 'shattered')}</h2>
           <div className="mt-4 font-display text-5xl font-black tnum text-white">{st.score.toLocaleString()}</div>
           <div className="text-[10px] tracking-[0.3em] text-slate-500">{t(lang, 'finalScore')}</div>
           {isRecord && (
             <div className="mt-2 inline-block rounded-full border border-amber-400/50 bg-amber-400/15 px-3 py-1 font-display text-[10px] tracking-[0.25em] text-amber-300">
               {t(lang, 'newBest')}
+            </div>
+          )}
+          {victory && (
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className="rounded-xl border border-cyan-300/25 bg-cyan-300/10 px-3 py-2 text-center">
+                <div className="font-display text-[9px] tracking-[0.2em] text-cyan-200/70">{t(lang, 'bonusScore', { n: st.bonusScore.toLocaleString() })}</div>
+              </div>
+              <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-center">
+                <div className="font-display text-[9px] tracking-[0.2em] text-amber-200/80">{t(lang, 'bonusCoins', { n: st.bonusCoins.toLocaleString() })}</div>
+              </div>
             </div>
           )}
           {st.coinsEarned > 0 && (

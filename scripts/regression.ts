@@ -224,6 +224,37 @@ async function main() {
     assert.equal(seen.size, BOSS_IDS.length);
   });
 
+  test('Defeating every boss type ends the run and awards the clear bonuses exactly once', () => {
+    const g = game();
+    const states: any[] = [];
+    g.onState = (state) => states.push(state);
+
+    // A duplicate boss type does not count twice toward the clear condition.
+    const first = g.spawnEnemy(BOSS_IDS[0], g.px + 250, g.py, 1)!;
+    hooks(g).killEnemy(first);
+    const duplicate = g.spawnEnemy(BOSS_IDS[0], g.px + 250, g.py, 1)!;
+    hooks(g).killEnemy(duplicate);
+    assert.equal(g.phase, 'playing');
+    assert.equal(g.victory, false);
+
+    for (const id of BOSS_IDS.slice(1)) {
+      const boss = g.spawnEnemy(id, g.px + 250, g.py, 1)!;
+      hooks(g).killEnemy(boss);
+    }
+
+    assert.equal(g.phase, 'dead');
+    assert.equal(g.victory, true);
+    assert.equal(g.bonusScore, 5000);
+    assert.equal(g.bonusCoins, 100);
+    const expectedPreBonusScore = ENEMIES[BOSS_IDS[0]].score * 2 + BOSS_IDS.slice(1).reduce((sum, id) => sum + ENEMIES[id].score, 0);
+    assert.equal(g.score, expectedPreBonusScore + 5000);
+    const expectedBaseCoins = Math.max(1, Math.floor((expectedPreBonusScore / 100 + g.kills * 0.5) * g.coinMul));
+    assert.equal(g.coinsEarned, expectedBaseCoins + 100);
+    assert.equal(states.at(-1)?.victory, true);
+    assert.equal(states.at(-1)?.bonusScore, 5000);
+    assert.equal(states.at(-1)?.bonusCoins, 100);
+  });
+
   test('Every upgrade, enemy and boss has Russian text and tactics', () => {
     for (const u of UPGRADES) assert.ok(RU_UPGRADES[u.id]?.name && RU_UPGRADES[u.id]?.desc, u.id);
     for (const e of Object.values(ENEMIES)) {

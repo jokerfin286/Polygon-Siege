@@ -59,6 +59,9 @@ interface Hazard {
   delay: number; windup: number; life: number; dmg: number; color: string;
 }
 
+export const BOSS_CLEAR_BONUS_SCORE = 5000;
+export const BOSS_CLEAR_BONUS_COINS = 100;
+
 export interface PublicState {
   phase: Phase;
   score: number;
@@ -77,6 +80,9 @@ export interface PublicState {
   owned: Record<string, number>;
   paused: boolean;
   coinsEarned: number;
+  bonusScore: number;
+  bonusCoins: number;
+  victory: boolean;
 }
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -106,6 +112,9 @@ export class Game {
   rerollTokens = 0;
   coinMul = 1;
   coinsEarned = 0;
+  bonusScore = 0;
+  bonusCoins = 0;
+  victory = false;
   playerColor: string | null = null;
   theme: ThemeDef = THEMES[0];
   lang: Lang = 'en';
@@ -151,6 +160,7 @@ export class Game {
   private turretT = 0; private mineT = 0; private bombT = 0;
   private sniperT = 0; private flameT = 0; private beaconT = 0;
   private bossRotation = 0;
+  private defeatedBosses = new Set<string>();
   private effectBudget = 192;
   wave = 1;
 
@@ -263,6 +273,10 @@ export class Game {
     this.mods = { ...this.startMods };
     this.owned = {};
     this.coinsEarned = 0;
+    this.bonusScore = 0;
+    this.bonusCoins = 0;
+    this.victory = false;
+    this.defeatedBosses.clear();
     this.px = this.worldW / 2; this.py = this.worldH / 2;
     this.pvx = this.pvy = 0;
     this.keys.clear(); this.touchActive = false; this.wantDash = false;
@@ -773,15 +787,29 @@ export class Game {
     this.push();
   }
 
-  private die() {
-    this.hp = 0;
+  private finishRun(victory: boolean) {
+    const scoreBeforeBonus = this.score;
     this.phase = 'dead';
-    this.coinsEarned = Math.max(1, Math.floor((this.score / 100 + this.kills * 0.5) * this.coinMul));
-    this.fx.doFlash('#ffffff', 0.9, 0.5);
-    this.fx.addShake(30);
-    this.fx.burst(this.px, this.py, 90, SHAPES[this.shapeId].color, { spd: 520, size: 5, life: 1.1 });
-    this.fx.ring(this.px, this.py, 10, 380, 0.9, 9, SHAPES[this.shapeId].color);
-    sfx.dead();
+    this.victory = victory;
+    if (victory) {
+      this.bonusScore = BOSS_CLEAR_BONUS_SCORE;
+      this.bonusCoins = BOSS_CLEAR_BONUS_COINS;
+      this.score += this.bonusScore;
+      this.banner(tr(this.lang, 'bnr_victory'), 3.2);
+      this.fx.doFlash('#ffffff', 0.95, 0.65);
+      this.fx.addShake(34);
+      this.fx.burst(this.px, this.py, 130, '#facc15', { spd: 620, size: 6, life: 1.5 });
+      this.fx.ring(this.px, this.py, 12, 460, 1.1, 10, '#facc15');
+      sfx.explode();
+    } else {
+      this.fx.doFlash('#ffffff', 0.9, 0.5);
+      this.fx.addShake(30);
+      this.fx.burst(this.px, this.py, 90, SHAPES[this.shapeId].color, { spd: 520, size: 5, life: 1.1 });
+      this.fx.ring(this.px, this.py, 10, 380, 0.9, 9, SHAPES[this.shapeId].color);
+      sfx.dead();
+    }
+    const baseCoins = Math.max(1, Math.floor((scoreBeforeBonus / 100 + this.kills * 0.5) * this.coinMul));
+    this.coinsEarned = baseCoins + this.bonusCoins;
     const row: ScoreRow = {
       name: 'YOU', score: Math.floor(this.score), level: this.level, time: this.elapsed,
       shape: this.shapeId, kills: this.kills, date: Date.now(),
@@ -789,6 +817,11 @@ export class Game {
     saveScore(row);
     if (Math.floor(this.score) > getBestCache()) { setBestCache(Math.floor(this.score)); saveBest(Math.floor(this.score)); }
     this.push();
+  }
+
+  private die() {
+    this.hp = 0;
+    this.finishRun(false);
   }
 
   /* ------------------------------------------------ weapons */
@@ -1278,6 +1311,7 @@ export class Game {
     const st = this.stats!;
     const slowField = st.slowfield;
     for (let i = 0; i < this.enemies.length; i++) {
+      if (this.phase !== 'playing') break;
       const e = this.enemies[i];
       if (!e.active) continue;
       const oldX = e.x, oldY = e.y;
@@ -1621,6 +1655,11 @@ export class Game {
         const a = Math.random() * 6.28;
         this.spawnEnemy('ecircle', e.x + Math.cos(a) * 20, e.y + Math.sin(a) * 20, 0.7);
       }
+    }
+
+    if (e.def.boss) {
+      this.defeatedBosses.add(e.def.id);
+      if (this.defeatedBosses.size === BOSS_IDS.length) this.finishRun(true);
     }
   }
 
@@ -2231,6 +2270,9 @@ export class Game {
       owned: this.owned,
       paused: this.phase === 'paused',
       coinsEarned: this.coinsEarned,
+      bonusScore: this.bonusScore,
+      bonusCoins: this.bonusCoins,
+      victory: this.victory,
     });
   }
 
