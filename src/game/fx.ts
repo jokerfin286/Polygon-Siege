@@ -56,6 +56,7 @@ export class FX {
   floats: Floater[] = [];
   beams: Beam[] = [];
   flash: Flash = { active: false, life: 0, max: 1, color: '#fff', power: 0 };
+  private shakeEnabled = true;
   shake = 0;
   shakeX = 0;
   shakeY = 0;
@@ -81,7 +82,8 @@ export class FX {
     for (const r of this.rings) r.active = false;
     for (const f of this.floats) f.active = false;
     for (const b of this.beams) b.active = false;
-    this.shake = 0; this.hitStop = 0; this.flash.active = false;
+    this.clearShake();
+    this.hitStop = 0; this.flash.active = false;
   }
 
   private nextP(): Particle {
@@ -175,17 +177,28 @@ export class FX {
     this.flash.max = this.flash.life = dur;
   }
 
+  private clearShake() {
+    this.shake = this.shakeX = this.shakeY = 0;
+  }
+
+  setShakeEnabled(enabled: boolean) {
+    this.shakeEnabled = enabled;
+    if (!enabled) this.clearShake();
+  }
+
   addShake(v: number) {
-    this.shake = Math.min(34, this.shake + v);
+    if (this.shakeEnabled) this.shake = Math.min(34, this.shake + v);
   }
 
   update(dt: number) {
-    // shake decay
-    this.shake *= Math.pow(0.0016, dt);
-    if (this.shake < 0.05) this.shake = 0;
-    const s = this.shake;
-    this.shakeX = (Math.random() - 0.5) * s * 2;
-    this.shakeY = (Math.random() - 0.5) * s * 2;
+    if (this.shake > 0) {
+      this.shake *= Math.pow(0.0016, dt);
+      if (this.shake < 0.05) this.clearShake();
+      else {
+        this.shakeX = (Math.random() - 0.5) * this.shake * 2;
+        this.shakeY = (Math.random() - 0.5) * this.shake * 2;
+      }
+    }
 
     if (this.flash.active) {
       this.flash.life -= dt;

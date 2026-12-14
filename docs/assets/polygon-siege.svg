@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1280 406" width="1280" height="406" role="img" aria-labelledby="title description">
+  <title id="title">Polygon Siege v2.0</title>
+  <desc id="description">A teal Star core speeds past the orange rings of Eclipse in a dark, gridded arena.</desc>
+  <defs>
+    <linearGradient id="space" x2="1" y2=".5">
+      <stop stop-color="#081629"/><stop offset=".46" stop-color="#0a1128"/><stop offset="1" stop-color="#161430"/>
+    </linearGradient>
+    <radialGradient id="aura">
+      <stop stop-color="currentColor" stop-opacity=".85"/><stop offset=".45" stop-color="currentColor" stop-opacity=".33"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="amber">
+      <stop stop-color="#ff7219" stop-opacity="0"/><stop offset=".41" stop-color="#ff7219" stop-opacity=".08"/>
+      <stop offset=".6" stop-color="#f44e17" stop-opacity=".34"/><stop offset="1" stop-color="#ff4c11" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1=".1" y1=".1" x2=".8" y2=".94">
+      <stop stop-color="#ffefae"/><stop offset=".36" stop-color="#ffbd45"/><stop offset=".7" stop-color="#ff7145"/><stop offset="1" stop-color="#e14e72"/>
+    </linearGradient>
+    <linearGradient id="ice" x2="0" y2="1">
+      <stop stop-color="white"/><stop offset="1" stop-color="#c1ddff"/>
+    </linearGradient>
+    <linearGradient id="sea" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="374" y2="23">
+      <stop stop-color="#21f2d1"/><stop offset=".56" stop-color="#5adaff"/><stop offset="1" stop-color="#a8adff"/>
+    </linearGradient>
+    <linearGradient id="exhaust">
+      <stop stop-color="#20d9ff" stop-opacity="0"/><stop offset=".82" stop-color="#3bffe6"/><stop offset="1" stop-color="#ceffff"/>
+    </linearGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse" patternTransform="skewX(-11)">
+      <path d="M0 48V0H48" stroke="#688ce2" stroke-opacity=".18" fill="none"/>
+    </pattern>
+    <pattern id="dust" width="383" height="262" patternUnits="userSpaceOnUse">
+      <g fill="#bcdeff">
+        <circle cx="23" cy="215" r="1.5"/><circle cx="134" cy="49" r="1"/><circle cx="286" cy="134" r=".8"/>
+        <circle cx="350" cy="85" r="1.4"/><circle cx="165" cy="201" r=".7"/><circle cx="253" cy="235" r="1.1"/>
+        <path d="M73 109l1 4 4 1-4 1-1 4-1-4-4-1 4-1zM224 4l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>
+      </g>
+    </pattern>
+    <g id="spark">
+      <path d="M0-15 2-2 12 0 2 2 0 15-2 2-12 0-2-2Z" fill="#fff3cd"/>
+    </g>
+    <path id="shard" d="M0-7 6 0 0 7-6 0Z"/>
+    <path id="core" d="M59 0 16 15 18 56-8 24-48 35-30 0-48-35-8-24 18-56 16-15Z"/>
+    <path id="boss" d="M-38-142H38L104-104 142-38V38L104 104 38 142H-38L-104 104-142 38V-38L-104-104Z"/>
+    <!-- Custom lettering on a 78 by 92 grid. -->
+    <path id="P" fill-rule="evenodd" d="M0 0H63L78 15V48L63 63H23V92H0ZM23 20V43H52L56 39V24L52 20Z"/>
+    <path id="O" fill-rule="evenodd" d="M16 0H64L80 16V76L64 92H16L0 76V16ZM27 20 23 24V68L27 72H53L57 68V24L53 20Z"/>
+    <path id="L" d="M0 0H23V71H65V92H0Z"/>
+    <path id="Y" d="M0 0H25L42 34 60 0H85L54 57V92H30V57Z"/>
+    <path id="G" d="M16 0H66L79 13V29H56V24L52 20H27L23 24V68L27 72H53L57 68V57H39V39H80V76L64 92H16L0 76V16Z"/>
+    <path id="N" d="M0 0H22L57 51V0H79V92H58L22 40V92H0Z"/>
+    <path id="S" d="M15 0H76V20H27L23 24V33L27 37H63L78 52V77L63 92H1V72H51L55 68V60L51 56H15L0 41V15Z"/>
+    <path id="I" d="M0 0H24V92H0Z"/>
+    <path id="E" d="M0 0H71V20H23V36H64V55H23V72H71V92H0Z"/>
+    <g id="polygon">
+      <use xlink:href="#P"/><use xlink:href="#O" x="88"/><use xlink:href="#L" x="180"/>
+      <use xlink:href="#Y" x="225"/><use xlink:href="#G" x="315"/><use xlink:href="#O" x="405"/><use xlink:href="#N" x="497"/>
+    </g>
+    <g id="siege">
+      <use xlink:href="#S"/><use xlink:href="#I" x="91"/><use xlink:href="#E" x="129"/><use xlink:href="#G" x="211"/><use xlink:href="#E" x="303"/>
+    </g>
+  </defs>
+
+  <rect width="1280" height="406" fill="url(#space)"/>
+  <ellipse cx="176" cy="375" rx="480" ry="265" fill="url(#aura)" color="#0088aa" opacity=".34"/>
+  <ellipse cx="938" cy="195" rx="440" ry="397" fill="url(#aura)" color="#4938bd" opacity=".52"/>
+  <rect width="1280" height="406" fill="url(#grid)"/>
+  <rect width="1280" height="406" fill="url(#dust)" opacity=".54"/>
+  <g transform="translate(1018 175) rotate(13)">
+    <circle r="272" fill="url(#amber)"/>
+    <g fill="none" stroke="#ff9e50">
+      <circle r="253" opacity=".27"/><circle r="222" opacity=".48" stroke-dasharray="2 12" stroke-width="5"/>
+      <circle r="198" opacity=".4" stroke-dasharray="173 80 46 20" stroke-width="2"/>
+      <circle r="176" opacity=".3"/>
+      <use xlink:href="#boss" transform="scale(1.055)" stroke-width="3" opacity=".38"/>
+    </g>
+    <use xlink:href="#boss" fill="#292037" stroke="url(#gold)" stroke-width="5"/>
+    <circle r="132" fill="#ff8137" fill-opacity=".08" stroke="#ffbd60" stroke-opacity=".34" stroke-width="2"/>
+    <circle r="117" fill="none" stroke="url(#gold)" stroke-width="12" stroke-dasharray="98 24.5"/>
+    <circle r="104" fill="#ff853e" fill-opacity=".22" stroke="#ffd28a" stroke-width="2"/>
+    <circle r="90" fill="#0b0c1e" stroke="url(#gold)" stroke-width="7"/>
+    <path d="M-87 5A86 86 0 0 1 36-79" fill="none" stroke="#fff4b8" stroke-width="4"/>
+    <circle r="78" fill="none" stroke="#ffb663" opacity=".24"/>
+    <g fill="#ffdd91">
+      <use xlink:href="#shard" y="-142"/><use xlink:href="#shard" y="142"/>
+      <use xlink:href="#shard" x="-142"/><use xlink:href="#shard" x="142"/>
+    </g>
+    <use xlink:href="#spark" x="-75" y="-48"/>
+    <use xlink:href="#spark" x="128" y="63"/>
+  </g>
+
+  <g transform="translate(807 259) rotate(-23)">
+    <ellipse cx="-18" rx="166" ry="100" color="#00c9cf" fill="url(#aura)" opacity=".78"/>
+    <path d="M-211-5 -39-10 -25 0-39 10-211 5Z" fill="url(#exhaust)" opacity=".72"/>
+    <path d="M-169-23H-55M-193 20H-83M-211 0H-27" stroke="url(#exhaust)" stroke-width="3"/>
+    <path d="M-170-22h17M-89 32h10M-130 19h8M-76-26h9M-119-10h5M-61 13h8" stroke="#96fff2" stroke-width="4"/>
+    <use xlink:href="#core" fill="#08aaa7" stroke="#41ffe2" stroke-width="11" opacity=".36"/>
+    <use xlink:href="#core" fill="#0a5462" stroke="#63ffdf" stroke-width="6" stroke-linejoin="round"/>
+    <use xlink:href="#core" fill="#ffd080" transform="scale(.47)"/>
+    <circle cx="81" r="6" fill="#fff4cb"/><circle cx="103" r="3" fill="#fff4cb"/>
+  </g>
+  <g stroke="#ff6282" stroke-width="4" fill="#492137">
+    <path d="M760 96 706 56 696 109Z"/><path d="M737 89 717 76 714 94Z" fill="#ff658b" stroke="none"/>
+    <rect x="1187" y="287" width="49" height="49" transform="rotate(22 1211 311)"/>
+    <rect x="1203" y="303" width="17" height="17" fill="#ff6282" transform="rotate(22 1211 311)"/>
+    <circle cx="1256" cy="88" r="12"/><circle cx="760" cy="365" r="9" stroke-width="3"/>
+  </g>
+  <g fill="#7efae1">
+    <use xlink:href="#shard" x="694" y="211"/><use xlink:href="#shard" x="786" y="149"/>
+    <use xlink:href="#shard" x="897" y="354"/><use xlink:href="#shard" x="1170" y="26"/>
+  </g>
+  <use xlink:href="#spark" x="922" y="59"/>
+  <use xlink:href="#spark" x="1227" y="222"/>
+  <g transform="translate(91 80) skewX(-10)">
+    <use xlink:href="#polygon" y="7" fill="#324778"/>
+    <use xlink:href="#polygon" fill="url(#ice)"/>
+    <g transform="translate(0 110) scale(1.4)">
+      <use xlink:href="#siege" y="5" fill="#235187"/>
+      <use xlink:href="#siege" fill="url(#sea)"/>
+    </g>
+    <path d="M545 110H565V239H545ZM581 110H591V239H581Z" fill="#73e8ff" opacity=".6"/>
+  </g>
+  <path d="M89 51H250M41 356H470" stroke="#6deade" opacity=".48" stroke-width="2"/>
+  <g transform="translate(490 339)" fill="#67e8df">
+    <path d="M0 0H8L2 17H-6ZM13 0H21L15 17H7ZM26 0H34L28 17H20Z"/>
+    <text x="50" y="19" font-family="Consolas,monospace" font-size="29" font-weight="bold" letter-spacing="2">v2.0</text>
+  </g>
+</svg>

@@ -10,6 +10,7 @@ export interface ScoreRow {
 
 const KEY = 'polygon-siege-scores-v1';
 const MUTE_KEY = 'polygon-siege-muted-v1';
+const SHAKE_KEY = 'polygon-siege-shake-v1';
 const BEST_KEY = 'polygon-siege-best-v1';
 
 export function loadScores(): ScoreRow[] {
@@ -49,4 +50,12 @@ export function loadMuted(): boolean {
 
 export function saveMuted(m: boolean) {
   try { localStorage.setItem(MUTE_KEY, m ? '1' : '0'); } catch { /* ignore */ }
+}
+
+export function loadShakeEnabled(): boolean {
+  try { return localStorage.getItem(SHAKE_KEY) !== '0'; } catch { return true; }
+}
+
+export function saveShakeEnabled(enabled: boolean) {
+  try { localStorage.setItem(SHAKE_KEY, enabled ? '1' : '0'); } catch { /* session only */ }
 }

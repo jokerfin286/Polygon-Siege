@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { SHAPES, WEAPONS, SHAPE_ORDER, ENEMIES, TOTAL_TIERS, UPGRADES, type UpgDef } from '../game/defs';
+import { BOSS_IDS, CORE_LEVEL_INTERVAL, SHAPES, WEAPONS, SHAPE_ORDER, ENEMIES, TOTAL_TIERS, UPGRADES, shapeVertices, type UpgDef, type ShapeDef } from '../game/defs';
 import type { PublicState } from '../game/engine';
 import type { ScoreRow } from '../game/storage';
 import {
@@ -15,14 +15,8 @@ export const RARITY = [
   { text: 'text-amber-300', border: 'border-amber-400/70', bg: 'from-amber-400/18', glow: 'shadow-amber-500/30', dot: 'bg-amber-400' },
 ];
 
-function ShapeIcon({ sides, color, size = 26, rot = 0 }: { sides: number; color: string; size?: number; rot?: number }) {
+function ShapeIcon({ sides, color, size = 26, outline }: { sides: number; color: string; size?: number; outline?: ShapeDef['outline'] }) {
   const c = size / 2;
-  const pts: string[] = [];
-  const n = Math.max(3, sides);
-  for (let i = 0; i < n; i++) {
-    const a = (rot + (i / n) * Math.PI * 2) - Math.PI / 2;
-    pts.push(`${(c + Math.cos(a) * (c - 2)).toFixed(1)},${(c + Math.sin(a) * (c - 2)).toFixed(1)}`);
-  }
   if (sides <= 0) {
     return (
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
@@ -32,14 +26,14 @@ function ShapeIcon({ sides, color, size = 26, rot = 0 }: { sides: number; color:
   }
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-      <polygon points={pts.join(' ')} fill={color + '33'} stroke={color} strokeWidth="2" />
+      <polygon points={shapeVertices(c, c, c - 2, sides, -Math.PI / 2, outline).join(' ')} fill={color + '33'} stroke={color} strokeWidth="2" strokeLinejoin="round" />
     </svg>
   );
 }
 
 function ShapeGlyph({ id, size = 22 }: { id: string; size?: number }) {
   const s = SHAPES[id];
-  return <ShapeIcon sides={s.sides} color={s.color} size={size} />;
+  return <ShapeIcon sides={s.sides} color={s.color} outline={s.outline} size={size} />;
 }
 
 export function LangToggle({ lang, onChange, className = '' }: { lang: Lang; onChange: (l: Lang) => void; className?: string }) {
@@ -62,13 +56,14 @@ export function LangToggle({ lang, onChange, className = '' }: { lang: Lang; onC
 
 /* ------------------------------------------------------- */
 
-export function StartScreen({ lang, best, scores, coins, onPlay, onShop, onLang, onGuide }: {
+export function StartScreen({ lang, best, scores, coins, onPlay, onShop, onLang, onGuide, onSettings }: {
   lang: Lang; best: number; scores: ScoreRow[]; coins: number;
-  onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void;
+  onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
 }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (e.repeat || (e.target instanceof HTMLElement && e.target.closest('button, input, select'))) return;
+      if (document.querySelector('dialog[open]')) return;
       if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); onPlay(); }
     };
     window.addEventListener('keydown', h);
@@ -110,9 +105,14 @@ export function StartScreen({ lang, best, scores, coins, onPlay, onShop, onLang,
             </div>
             <LangToggle lang={lang} onChange={onLang} />
           </div>
-          <button onClick={onGuide} className="border-b border-cyan-400/30 pb-1 font-display text-[11px] tracking-widest text-cyan-200/80 transition hover:border-cyan-200 hover:text-white">
-            {t(lang, 'fieldGuide')} &gt;
-          </button>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button onClick={onGuide} className="rounded-xl border border-cyan-300/25 bg-cyan-300/5 px-4 py-2.5 font-display text-[11px] tracking-wider text-cyan-200 hover:bg-cyan-300/10">
+              {t(lang, 'fieldGuide')}
+            </button>
+            <button onClick={onSettings} className="rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 font-display text-[11px] tracking-wider text-slate-200 hover:bg-white/10">
+              {t(lang, 'settings')}
+            </button>
+          </div>
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
             <span><kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-cyan-200">WASD</kbd> / <kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-cyan-200">↑↓←→</kbd> {t(lang, 'move')}</span>
             <span><kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-cyan-200">SPACE</kbd> {t(lang, 'dash')}</span>
@@ -124,6 +124,7 @@ export function StartScreen({ lang, best, scores, coins, onPlay, onShop, onLang,
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <div className="rounded-2xl border border-white/10 bg-black/25 p-4">
             <h3 className="font-display text-xs tracking-[0.25em] text-cyan-300/80">{t(lang, 'yourCores')}</h3>
+            <p className="mt-2 text-xs leading-snug text-slate-400">{t(lang, 'coreInterval', { n: CORE_LEVEL_INTERVAL })}</p>
             <div className="mt-3 space-y-1.5">
               {SHAPE_ORDER.map((id) => {
                 const s = SHAPES[id];
@@ -132,7 +133,7 @@ export function StartScreen({ lang, best, scores, coins, onPlay, onShop, onLang,
                     <ShapeGlyph id={id} size={22} />
                     <div className="min-w-0 flex-1">
                       <div className="text-[13px] font-bold leading-tight" style={{ color: s.color }}>{shapeName(lang, id, s.name)}</div>
-                      <div className="truncate text-[10.5px] leading-tight text-slate-400">{shapeBlurb(lang, id, s.blurb)}</div>
+                      <div className="text-[11px] leading-tight text-slate-400">{shapeBlurb(lang, id, s.blurb)}</div>
                     </div>
                     <div className="shrink-0 text-right text-[9.5px] leading-tight text-slate-500">
                       <div>{t(lang, 'hp')} {s.hp}</div>
@@ -169,7 +170,7 @@ export function StartScreen({ lang, best, scores, coins, onPlay, onShop, onLang,
             <HighScores lang={lang} scores={scores} />
           </div>
         </div>
-        <p className="mt-4 text-center text-[10px] text-slate-500">{t(lang, 'footer')}</p>
+        <p className="mt-4 text-center text-[11px] text-slate-400">{t(lang, 'footer', { n: BOSS_IDS.length })}</p>
       </div>
     </div>
   );
@@ -207,8 +208,8 @@ export function HighScores({ lang, scores, highlight = -1 }: { lang: Lang; score
 
 /* ------------------------------------------------------- */
 
-export function LevelUpScreen({ lang, st, onPick, onReroll }: {
-  lang: Lang; st: PublicState; onPick: (k: string) => void; onReroll: () => void;
+export function LevelUpScreen({ lang, st, onPick, onReroll, onQuit }: {
+  lang: Lang; st: PublicState; onPick: (k: string) => void; onReroll: () => void; onQuit: () => void;
 }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -285,6 +286,7 @@ export function LevelUpScreen({ lang, st, onPick, onReroll }: {
           </>
         ) : t(lang, 'rerollEmpty')}
       </button>
+      {st.endless && <button onClick={onQuit} className="mt-2 rounded-xl border border-white/15 px-5 py-2 text-sm text-cyan-100 hover:bg-white/10">{t(lang, 'cashOut')}</button>}
     </div>
   );
 }
@@ -361,8 +363,8 @@ function Row({ label, value, color }: { label: string; value: string | number; c
   );
 }
 
-export function PauseScreen({ lang, st, onResume, onRestart, onQuit, onGuide }: {
-  lang: Lang; st: PublicState; onResume: () => void; onRestart: () => void; onQuit: () => void; onGuide: () => void;
+export function PauseScreen({ lang, st, onResume, onRestart, onQuit, onGuide, onSettings }: {
+  lang: Lang; st: PublicState; onResume: () => void; onRestart: () => void; onQuit: () => void; onGuide: () => void; onSettings: () => void;
 }) {
   const totalTiers = Object.values(st.owned).reduce((a, b) => a + b, 0);
   return (
@@ -408,13 +410,39 @@ export function PauseScreen({ lang, st, onResume, onRestart, onQuit, onGuide }: 
 
         <div className="mt-5 space-y-2">
           <button onClick={onResume} className="w-full rounded-xl border border-cyan-300/50 bg-cyan-400/20 py-3 font-display font-bold tracking-widest text-cyan-100 active:scale-[0.98]">{t(lang, 'resume')}</button>
-          <button onClick={onGuide} className="w-full rounded-xl border border-white/15 py-2.5 text-xs tracking-widest text-cyan-200 hover:bg-white/5">{t(lang, 'fieldGuide')}</button>
           <div className="grid grid-cols-2 gap-2">
+            <button onClick={onGuide} className="rounded-xl border border-white/15 py-2.5 text-xs tracking-wider text-cyan-200 hover:bg-white/5">{t(lang, 'fieldGuide')}</button>
+            <button onClick={onSettings} className="rounded-xl border border-white/15 py-2.5 text-xs tracking-wider text-slate-200 hover:bg-white/5">{t(lang, 'settings')}</button>
+          </div>
+          {st.endless ? (
+            <button onClick={onQuit} className="w-full rounded-xl border border-amber-400/40 bg-amber-400/10 py-2.5 text-sm font-bold text-amber-200">{t(lang, 'cashOut')}</button>
+          ) : <div className="grid grid-cols-2 gap-2">
             <button onClick={onRestart} className="w-full rounded-xl border border-white/15 bg-white/5 py-2.5 text-sm font-bold tracking-wider text-slate-200 active:scale-[0.98]">{t(lang, 'restart')}</button>
             <button onClick={onQuit} className="w-full rounded-xl border border-white/10 py-2.5 text-sm font-semibold tracking-wider text-slate-400 active:scale-[0.98]">{t(lang, 'menu')}</button>
-          </div>
+          </div>}
         </div>
       </div>
+    </div>
+  );
+}
+
+export function CampaignClearScreen({ lang, st, onContinue, onQuit }: {
+  lang: Lang; st: PublicState; onContinue: () => void; onQuit: () => void;
+}) {
+  return (
+    <div className="absolute inset-0 flex items-center justify-center bg-[#07100a]/90 p-4 backdrop-blur-sm">
+      <section className="glass anim-in max-h-full w-full max-w-md overflow-y-auto rounded-3xl border border-amber-400/40 p-6 text-center">
+        <h2 className="font-display text-2xl font-black text-amber-300">{t(lang, 'victorySubtitle')}</h2>
+        <div className="mt-4 font-display text-4xl font-black text-white">{st.score.toLocaleString()}</div>
+        <p className="mt-1 text-xs text-amber-200">
+          {t(lang, 'bonusScore', { n: st.bonusScore.toLocaleString() })} · {t(lang, 'bonusCoins', { n: st.bonusCoins.toLocaleString() })}
+        </p>
+        <p className="mt-4 text-sm leading-relaxed text-slate-300">{t(lang, 'endlessHelp')}</p>
+        <div className="mt-5 space-y-2">
+          <button onClick={onContinue} className="w-full rounded-xl border border-cyan-300/50 bg-cyan-400/20 py-3 font-bold text-cyan-100 hover:bg-cyan-400/30">{t(lang, 'endlessMode')}</button>
+          <button onClick={onQuit} className="w-full rounded-xl border border-amber-400/35 bg-amber-400/10 py-3 text-sm font-bold text-amber-200">{t(lang, 'cashOut')}</button>
+        </div>
+      </section>
     </div>
   );
 }
@@ -433,12 +461,13 @@ export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight 
 
   const isRecord = highlight === 0;
   const victory = st.victory;
+  const finalTitle = st.endless ? 'endlessMode' : victory ? 'victoryTitle' : 'runTerminated';
   return (
     <div className={`absolute inset-0 flex items-center justify-center overflow-hidden px-3 py-4 backdrop-blur-[3px] ${victory ? 'bg-[#07100a]/88' : 'bg-[#0a0410]/82'}`}>
       <div className={`glass scroll-thin anim-in max-h-full w-full max-w-md overflow-y-auto rounded-3xl border p-6 ${victory ? 'border-amber-400/40 shadow-[0_0_90px_rgba(250,204,21,0.14)]' : 'border-rose-500/30 shadow-[0_0_80px_rgba(255,45,85,0.15)]'}`}> 
         <div className="text-center">
-          <div className={`font-display text-[10px] tracking-[0.45em] ${victory ? 'text-amber-300/80' : 'text-rose-300/70'}`}>{victory ? t(lang, 'victoryTitle') : t(lang, 'runTerminated')}</div>
-          <h2 className={`font-display anim-slam mt-1 text-3xl font-black sm:text-4xl ${victory ? 'text-amber-300' : 'text-rose-400'}`}>{victory ? t(lang, 'victorySubtitle') : t(lang, 'shattered')}</h2>
+          <div className={`font-display text-[10px] tracking-[0.45em] ${victory ? 'text-amber-300/80' : 'text-rose-300/70'}`}>{t(lang, finalTitle)}</div>
+          <h2 className={`font-display anim-slam mt-1 text-3xl font-black sm:text-4xl ${victory ? 'text-amber-300' : 'text-rose-400'}`}>{t(lang, victory && !st.endless ? 'victorySubtitle' : 'shattered')}</h2>
           <div className="mt-4 font-display text-5xl font-black tnum text-white">{st.score.toLocaleString()}</div>
           <div className="text-[10px] tracking-[0.3em] text-slate-500">{t(lang, 'finalScore')}</div>
           {isRecord && (

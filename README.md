@@ -1,230 +1,87 @@
-# Polygon Siege
+<h1 align="center">
+  <img src="docs/assets/polygon-siege.svg" width="100%" alt="Polygon Siege v2.0">
+</h1>
 
 <p align="center">
-  <strong>A fast-paced geometric arena survival game.</strong><br>
-  Survive waves of enemies, evolve your shape, collect upgrades, and push your high score.
+  <strong>Осада полигонов</strong> · Одиночная игра в браузере · Русский / English
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-in%20development-orange" alt="Status">
-  <img src="https://img.shields.io/badge/platform-web-blue" alt="Platform">
-  <img src="https://img.shields.io/badge/React-TypeScript-61DAFB" alt="React + TypeScript">
-  <img src="https://img.shields.io/badge/Vite-646CFF" alt="Vite">
-  <img src="https://img.shields.io/badge/license-not%20specified-lightgrey" alt="License">
+  <a href="https://jokerfin286.github.io/Polygon-Siege/"><strong>▶ Играть в браузере</strong></a> &nbsp;·&nbsp;
+  <a href="CHANGELOG.md"><strong>Патчноут v2.0</strong></a> &nbsp;·&nbsp;
+  <a href="#controls">Управление</a> &nbsp;·&nbsp;
+  <a href="#start">Запуск</a> &nbsp;·&nbsp;
+  <a href="docs/DEVELOPMENT.md">English / Development</a>
 </p>
 
-## About the game
+Начинаешь Кругом с дисками. К первому боссу уже можешь стать Звездой с самонаводящимися ракетами или Крестом, который бьёт по всем вокруг. Оружие стреляет само. Твоя задача — найти проход в толпе, собрать осколки опыта и выбрать, чем усилить фигуру.
 
-**Polygon Siege** is a browser-based arena survival game built around a simple idea: start as a geometric shape, survive increasingly dangerous enemy waves, collect experience, choose upgrades, and build a stronger loadout every run.
+**10 форм** · **11 видов оружия** · **7 арен** · **8 боссов** · **143 карточки** · **409 рангов улучшений**
 
-The project combines a Canvas-based game engine with a React interface, a progression system, an in-game armory, visual effects, sound effects, and local high scores.
+## Что нового в v2.0
 
-> This repository is an active development project. Features, balance, visuals, and architecture may change.
+После восьмого босса можно забрать награду или продолжить забег в **бесконечном режиме**. Твоя сборка останется с тобой, а боссы вернутся усиленными.
 
-## Features
+| Затмение · первая фаза | Ткач · вторая фаза |
+| :---: | :---: |
+| ![Звезда в безопасном центре кольца Затмения](docs/assets/eclipse.webp) | ![Крест между лучами лазерной решётки Ткача](docs/assets/weaver.webp) |
+| Пережди взрыв в центре кольца. | Держись в середине ячейки. |
 
-- Geometric player shapes: circle, triangle, square, pentagon, hexagon, heptagon, and octagon.
-- Arena survival gameplay with escalating enemy pressure.
-- Keyboard controls and touch-oriented input support.
-- Dash movement and pause controls.
-- Level-ups with upgrade choices.
-- Weapons, helpers, special upgrades, and stat upgrades.
-- Coins and a persistent armory.
-- Unlockable colors and locations/themes.
-- Local high scores and best-score tracking.
-- Canvas rendering with particles, rings, beams, projectiles, and screen effects.
-- Procedural sound effects through the Web Audio API.
-- A simulation script for long-run engine checks.
+*Демонстрационные сцены из игры.* [Все четыре новых босса, 19 карточек и изменения интерфейса →](CHANGELOG.md)
 
-## Controls
+## Первый забег
 
-| Action | Keyboard |
-|---|---|
-| Move | WASD / Arrow keys |
-| Dash | Space |
-| Pause | Escape |
+1. **Собирай опыт.** На новом уровне выбирай одну из трёх карточек. Жетон из Арсенала позволяет заменить весь набор.
+2. **Примерь новое ядро.** Оно меняет форму и основное оружие. На каждом пятом уровне среди предложений гарантированно будет ядро, пока есть доступные варианты. Переброс сохраняет гарантию.
+3. **Следи за таймером.** Первый босс появится на **2:30**. Счётчик в углу покажет, сколько из восьми уже побеждено. Поставь игру на паузу и открой **Справочник**, чтобы узнать, как пережить вторую фазу.
+4. **Загляни в Арсенал.** Между забегами трать монеты на постоянные улучшения, жетоны переброса, цвета и арены.
 
-Touch input is also supported through the game's touch control.
+> **Как забрать награды.** После победы или в любой момент бесконечного режима нажми **«Забрать награды и выйти в меню»**. В бою эта кнопка есть в паузе и на экране улучшений. При гибели результат засчитывается автоматически. Закрытие вкладки прерывает забег без выплаты.
 
-## Tech stack
+### Три сборки для старта
 
-- React
-- TypeScript
-- Vite
-- Canvas 2D
-- Tailwind CSS
-- Web Audio API
-- GitHub Actions for deployment
+| Ядро и карточки | Как играть |
+| --- | --- |
+| **Ромб**<br>Гранёная линза + Первый удар | Выстрой преследователей в линию, чтобы одним лучом задеть сразу несколько врагов с полным здоровьем. |
+| **Звезда**<br>Метеорный рой + Солнечная вспышка | Води врагов по кругу. Чем плотнее группа, тем больше целей заденет взрыв. |
+| **Крест**<br>Резонанс + Ближний бой | Подпускай врагов на расстояние удара Новы и уходи через разрыв в кольце. |
 
-## Project structure
+У каждой формы два навыка мастерства. Они работают, пока активно соответствующее ядро. [Сравнить бонусы новых форм](CHANGELOG.md#cores)
 
-```text
-src/
-├── App.tsx                 # Application shell and game/UI coordination
-├── main.tsx                # React entry point
-├── index.css               # Global styles
-├── game/
-│   ├── defs.ts             # Shapes, weapons, enemies, upgrades
-│   ├── engine.ts           # Main gameplay simulation
-│   ├── fx.ts               # Particles, rings, beams, floaters, flashes
-│   ├── meta.ts              # Armory, coins, colors, themes, shop upgrades
-│   ├── render.ts            # Canvas rendering and HUD
-│   ├── sfx.ts               # Procedural sound effects
-│   └── storage.ts           # Local scores, best score, mute state
-├── ui/
-│   ├── Screens.tsx          # Start, pause, level-up, game-over screens
-│   └── Shop.tsx             # Armory/shop modal
-└── utils/
-    └── cn.ts                # Class-name helper
+<a name="controls"></a>
 
-scripts/
-└── sim.ts                   # Automated gameplay simulation
+## Управление
 
-.github/workflows/
-└── deploy.yml               # GitHub Actions deployment workflow
-```
+| Действие | Клавиши и кнопки на экране |
+| --- | --- |
+| Движение | <kbd>WASD</kbd> или стрелки. Можно вести пальцем по арене или двигать мышь с зажатой кнопкой. |
+| Рывок | <kbd>Пробел</kbd>, <kbd>Shift</kbd> или кнопка **»** |
+| Выбор карточки | <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> или нажатие на карточку |
+| Смена карточек | <kbd>R</kbd> или кнопка **Переброс** за один жетон |
+| Пауза | <kbd>Esc</kbd>, <kbd>P</kbd> или кнопка **Ⅱ** |
+| Звук | <kbd>M</kbd> или значок динамика |
 
-## How the game is organized
+Рывок открывается карточкой **«Привод рывка»**. Чтобы отключить тряску, зайди в **Настройки → Тряска экрана** из главного меню или паузы. Там же можно переключить язык и звук.
 
-### Game engine
+<a name="start"></a>
 
-`src/game/engine.ts` owns the runtime state and gameplay rules: movement, enemy updates, projectiles, damage, pickups, progression, weapons, and run state.
+## Локальный запуск
 
-### Definitions
+[GitHub Pages](https://jokerfin286.github.io/Polygon-Siege/) открывает последнюю опубликованную сборку. Для игры из этой копии проекта открой `dist/index.html` в браузере, если файл уже собран.
 
-`src/game/defs.ts` contains the data-driven definitions for shapes, weapons, enemies, and upgrades. Many content additions can start here without changing the UI.
-
-### Rendering
-
-`src/game/render.ts` draws the arena, player, enemies, projectiles, effects, and HUD on Canvas 2D.
-
-### Progression and armory
-
-`src/game/meta.ts` stores persistent progression data such as coins, unlocked colors/themes, and shop upgrade levels.
-
-### UI
-
-React components in `src/ui/` display menus, upgrade choices, pause/game-over screens, and the armory. The UI communicates with the game through callbacks and state passed from `App.tsx`.
-
-## Getting started
-
-### Requirements
-
-- Node.js
-- npm
-
-### Install
+Для запуска из исходников понадобятся **Node.js** (20.19+ в ветке 20 или 22.12 и выше) и **npm**. Выполни обе команды в корне проекта.
 
 ```bash
-npm install
-```
-
-### Run locally
-
-```bash
+npm ci
 npm run dev
 ```
 
-Open the local URL shown by Vite in your terminal.
+Перейди по адресу, который напечатает Vite. Для сборки одного HTML-файла выполни `npm run build`. Проверки запускаются командой `node scripts/regression.mjs`.
 
-### Build for production
-
-```bash
-npm run build
-```
-
-### Preview the production build
-
-```bash
-npm run preview
-```
-
-## Development workflow
-
-1. Start the Vite development server.
-2. Make changes in `src/`.
-3. Test the game in the browser.
-4. Run a production build before committing.
-5. Keep gameplay rules in `src/game/` and presentation in `src/ui/` / `src/game/render.ts`.
-
-## Adding new content
-
-### New shape
-
-1. Add the shape definition in `src/game/defs.ts`.
-2. Add its ID to the shape order.
-3. Add a shape upgrade if it should be unlockable through progression.
-4. Check rendering and balance.
-
-### New weapon
-
-1. Add the weapon definition in `src/game/defs.ts`.
-2. Add the corresponding engine behavior in `src/game/engine.ts` if it requires a new weapon type.
-3. Add rendering in `src/game/render.ts` when the projectile or effect needs a unique visual.
-4. Add an upgrade entry if the weapon is acquired through level-ups.
-
-### New enemy
-
-1. Add the enemy definition.
-2. Implement special behavior in `engine.ts` when needed.
-3. Add or update enemy rendering.
-4. Test spawn timing, damage, health, speed, and rewards.
-
-### New shop upgrade
-
-Add the shop definition in `src/game/meta.ts`. If the upgrade introduces a new stat, make sure the engine reads and applies that stat.
-
-## Testing and simulation
-
-The repository includes `scripts/sim.ts`, which runs an automated gameplay simulation using the game engine and a Canvas stub. It is intended to help detect long-run issues such as invalid scores, runaway entity counts, and broken progression.
-
-Run the simulation with the project's TypeScript execution setup, or adapt it to the command you use locally.
-
-## Deployment
-
-The repository includes a GitHub Actions workflow at:
-
-```text
-.github/workflows/deploy.yml
-```
-
-The workflow is intended for automated deployment of the web build. Check the workflow and repository Pages settings before publishing.
-
-## Roadmap
-
-- [ ] More shapes, weapons, enemies, and bosses
-- [ ] More arena themes and visual effects
-- [ ] Better balance and progression
-- [ ] Expanded audio
-- [ ] More automated tests
-- [ ] Online leaderboards
-- [ ] Unity/PC prototype
-- [ ] Mobile-friendly Unity build
-
-## Unity port
-
-A future Unity version can preserve the game's core design while replacing the web technology:
-
-| Current web project | Unity equivalent |
-|---|---|
-| `engine.ts` | C# gameplay systems |
-| `defs.ts` | ScriptableObjects / data assets |
-| `render.ts` | Unity 2D Renderer, sprites, particles, shaders |
-| `fx.ts` | Unity Particle System / VFX |
-| `sfx.ts` | Unity AudioSource / AudioMixer |
-| `storage.ts` | Save system / JSON / platform storage |
-| React UI | Unity UI Toolkit or Canvas UI |
-
-The recommended approach is to keep the game design and content definitions, then rebuild the runtime in C# rather than trying to convert React code directly.
-
-## License
-
-No license is currently specified in this repository. Add a license file before distributing the project or accepting external contributions.
-
-## Author
-
-Created by [jokerfin286](https://github.com/jokerfin286).
+**Где мой прогресс?** Рекорды, монеты, покупки и настройки хранятся в этом браузере. Для сайта, локального сервера и файла на диске сохранения могут различаться. Чтобы вернуться к своему прогрессу, открой игру по прежнему адресу в том же профиле браузера.
 
 ---
 
-If you like the project, consider starring the repository and following its development.
+[Разработка и устройство игры · EN](docs/DEVELOPMENT.md) · [Проверки](scripts/README.md) · Автор — [jokerfin286](https://github.com/jokerfin286)
+
+Лицензия для проекта пока не указана.

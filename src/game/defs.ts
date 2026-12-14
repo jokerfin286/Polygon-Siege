@@ -8,12 +8,14 @@ export type WeaponId =
 
 export type AtkKind = 'melee' | 'bullets' | 'laser' | 'homing' | 'radial' | 'slam' | 'spawn'
   | 'charge' | 'skirmish' | 'bulwark' | 'mend' | 'mortar'
-  | 'prismBoss' | 'siegeBoss' | 'broodBoss';
+  | 'prismBoss' | 'siegeBoss' | 'broodBoss' | 'gravityBoss' | 'tempestBoss'
+  | 'eclipseBoss' | 'weaverBoss';
 
 export interface ShapeDef {
   id: string;
   name: string;
   sides: number;      // 0 = circle
+  outline?: readonly (readonly [number, number])[];
   hp: number;
   speed: number;      // px/s
   dmg: number;        // multiplier
@@ -33,9 +35,30 @@ export const SHAPES: Record<string, ShapeDef> = {
   hexagon:  { id: 'hexagon',  name: 'Hexagon',  sides: 6, hp: 200, speed: 222, dmg: 1.35, rate: 1.05, size: 19, weapon: 'volley', color: '#fb923c', accent: '#f97316', blurb: 'Fires hexagonal bolt rings.' },
   heptagon: { id: 'heptagon', name: 'Heptagon', sides: 7, hp: 230, speed: 210, dmg: 1.45, rate: 1.10, size: 20, weapon: 'arc',    color: '#f472b6', accent: '#ec4899', blurb: 'Chains lightning between foes.' },
   octagon:  { id: 'octagon',  name: 'Octagon',  sides: 8, hp: 290, speed: 152, dmg: 1.95, rate: 0.80, size: 23, weapon: 'shell',  color: '#e879f9', accent: '#c026d3', blurb: 'Colossal cannon. VERY slow.' },
+  diamond: {
+    id: 'diamond', name: 'Diamond', sides: 4, hp: 110, speed: 280, dmg: 1.20, rate: 1.15,
+    size: 18, weapon: 'rail', color: '#a5b4fc', accent: '#818cf8', blurb: 'Fast. Pierces rows with a railgun.',
+    outline: [[1, 0], [0, 0.62], [-1, 0], [0, -0.62]],
+  },
+  star: {
+    id: 'star', name: 'Star', sides: 10, hp: 115, speed: 252, dmg: 0.95, rate: 0.92,
+    size: 19, weapon: 'missile', color: '#ffac72', accent: '#ff795e', blurb: 'Fires pairs of homing missiles.',
+    outline: Array.from({ length: 10 }, (_, i) => {
+      const a = i * Math.PI / 5, r = i % 2 === 0 ? 1 : 0.53;
+      return [Math.cos(a) * r, Math.sin(a) * r] as const;
+    }),
+  },
+  cross: {
+    id: 'cross', name: 'Cross', sides: 12, hp: 210, speed: 218, dmg: 1.45, rate: 1.35,
+    size: 20, weapon: 'nova', color: '#77f6ac', accent: '#34d399', blurb: 'Wide shockwaves and two orbit guards.',
+    outline: [[0.94, -0.32], [0.94, 0.32], [0.32, 0.32], [0.32, 0.94],
+      [-0.32, 0.94], [-0.32, 0.32], [-0.94, 0.32], [-0.94, -0.32],
+      [-0.32, -0.32], [-0.32, -0.94], [0.32, -0.94], [0.32, -0.32]],
+  },
 };
 
-export const SHAPE_ORDER = ['circle', 'triangle', 'square', 'pentagon', 'hexagon', 'heptagon', 'octagon'];
+export const SHAPE_ORDER = Object.keys(SHAPES);
+export const CORE_LEVEL_INTERVAL = 5;
 
 export interface WeaponDef {
   id: WeaponId;
@@ -82,7 +105,7 @@ export interface EnemyDef {
   atkCd: number;
   color: string;
   boss?: boolean;
-  motif?: 'lance' | 'wings' | 'shield' | 'seeker' | 'medic' | 'mortar' | 'prism' | 'maw' | 'brood';
+  motif?: 'lance' | 'wings' | 'shield' | 'seeker' | 'medic' | 'mortar' | 'prism' | 'maw' | 'brood' | 'gravity' | 'tempest' | 'eclipse' | 'weaver';
   spawnAfter: number; // seconds
   weight: number;
 }
@@ -105,9 +128,21 @@ export const ENEMIES: Record<string, EnemyDef> = {
   b_prism:   { id: 'b_prism', name: 'PRISM ARCHON', sides: 3, hp: 2000, speed: 62, dmg: 34, r: 47, xp: 1000, score: 2500, atk: 'prismBoss', atkCd: 3.2, color: '#ff668d', motif: 'prism', boss: true, spawnAfter: 150, weight: 0 },
   b_maw:     { id: 'b_maw', name: 'IRON MAW', sides: 8, hp: 3100, speed: 46, dmg: 44, r: 53, xp: 1200, score: 2900, atk: 'siegeBoss', atkCd: 3.8, color: '#ff895b', motif: 'maw', boss: true, spawnAfter: 150, weight: 0 },
   b_brood:   { id: 'b_brood', name: 'BROODMOTHER', sides: 6, hp: 2400, speed: 40, dmg: 32, r: 49, xp: 1100, score: 2700, atk: 'broodBoss', atkCd: 4.8, color: '#ed508b', motif: 'brood', boss: true, spawnAfter: 150, weight: 0 },
+  b_gravity: { id: 'b_gravity', name: 'GRAVITY WARDEN', sides: 5, hp: 2550, speed: 57, dmg: 38, r: 49, xp: 1100, score: 2650, atk: 'gravityBoss', atkCd: 4.9, color: '#b28cff', motif: 'gravity', boss: true, spawnAfter: 150, weight: 0 },
+  b_tempest: { id: 'b_tempest', name: 'TEMPEST CORE', sides: 4, hp: 2300, speed: 69, dmg: 34, r: 45, xp: 1100, score: 2700, atk: 'tempestBoss', atkCd: 3.6, color: '#48e4aa', motif: 'tempest', boss: true, spawnAfter: 150, weight: 0 },
+  b_eclipse: {
+    id: 'b_eclipse', name: 'ECLIPSE', sides: 12, hp: 2850, speed: 52, dmg: 37, r: 51,
+    xp: 1200, score: 2850, atk: 'eclipseBoss', atkCd: 4.8, color: '#ffb440',
+    motif: 'eclipse', boss: true, spawnAfter: 150, weight: 0,
+  },
+  b_weaver: {
+    id: 'b_weaver', name: 'THE WEAVER', sides: 7, hp: 2450, speed: 66, dmg: 33, r: 47,
+    xp: 1150, score: 2800, atk: 'weaverBoss', atkCd: 4.0, color: '#6edbff',
+    motif: 'weaver', boss: true, spawnAfter: 150, weight: 0,
+  },
 };
 
-export const BOSS_IDS = ['edecagon', 'b_prism', 'b_maw', 'b_brood'];
+export const BOSS_IDS = Object.values(ENEMIES).filter((enemy) => enemy.boss).map((enemy) => enemy.id);
 
 /* ---------------- Upgrade pool ---------------- */
 
@@ -154,6 +189,18 @@ export const EXPANSION_UPGRADES: UpgDef[] = [
   M('heptagonCharge', 'Live Capacitor', 'heptagon', 'Lightning: +15% damage; +1 shield capacity per rank.'),
   M('octagonSiege', 'Siege Engineering', 'octagon', 'Shells: +20% damage and +20% blast radius per rank.'),
   M('octagonTreads', 'Titan Treads', 'octagon', '+10% movement speed and +1 armor per rank.'),
+  M('diamondLens', 'Crystal Lens', 'diamond', 'Railgun gains 20% damage and 15% beam width per rank.'),
+  M('diamondDrift', 'Light Step', 'diamond', '+7% movement speed and +5% critical chance per rank.'),
+  M('starSwarm', 'Meteor Swarm', 'star', 'Launch one extra missile per volley per rank.'),
+  M('starFlare', 'Solar Flare', 'star', 'Missiles gain 20% speed and 18% blast radius per rank.'),
+  M('crossResonance', 'Resonance', 'cross', 'Nova gains 15% radius and 15% fire rate per rank.'),
+  M('crossSanctuary', 'Sanctuary', 'cross', '+15 max HP and +0.75 HP per second per rank.'),
+  { ...S('openingHit', 'First Strike', 'openingHit', 0.25, 3, 1, '✧', '+25% direct damage per rank against targets at full health.'), isNew: true },
+  { ...S('closeQuarters', 'Close Quarters', 'closeQuarters', 0.18, 3, 1, '⊙', '+18% damage per rank to enemies within 150 units.'), isNew: true },
+  { ...S('battleRhythm', 'Battle Rhythm', 'battleRhythm', 0.12, 3, 2, '♫', 'At a combo of 10 or more, weapons fire 12% faster per rank.'), isNew: true },
+  { ...S('waveRepair', 'Pit Stop', 'waveRepair', 0.06, 3, 1, '✚', 'Recover 6% max HP per rank at the start of each new wave.'), isNew: true },
+  { ...S('shieldPulse', 'Discharge', 'shieldPulse', 1, 3, 2, '↯', 'Losing a shield charge releases a shockwave for 35 damage per rank, scaled by your damage.'), req: 'shieldmax', isNew: true },
+  { ...S('dashWake', 'Slip Phase', 'dashWake', 1, 2, 1, '»', 'Erase enemy shots within 85 units throughout a dash. Rank 2 extends the radius to 125.'), req: 'dash', isNew: true },
   { ...S('bossHunter', 'Kingslayer', 'bossHunter', 0.20, 3, 2, 'K', '+20% damage against bosses per rank.'), isNew: true },
   { ...S('bastion', 'Reactive Plating', 'bastion', 0.08, 3, 1, 'A', 'Take 8% less damage per rank.'), isNew: true },
   { ...S('secondSkin', 'Phase Lining', 'secondSkin', 0.10, 3, 1, 'P', '+0.10 seconds of invulnerability after a hit per rank.'), isNew: true },
@@ -166,6 +213,10 @@ export const EXPANSION_UPGRADES: UpgDef[] = [
   { ...S('chainReach', 'Long-Range Relay', 'chainReach', 0.25, 3, 1, 'L', '+25% lightning jump range per rank.'), isNew: true },
   { ...S('formation', 'Squad Link', 'formation', 0.12, 3, 1, 'S', '+12% helper damage and fire rate per rank.'), kind: 'helper', isNew: true },
   { ...S('interceptor', 'Point Defense', 'interceptor', 1, 2, 2, 'X', 'Intercept a nearby enemy shot every 2s; every 1s at rank 2.'), isNew: true },
+  { ...S('dashNova', 'Kinetic Burst', 'dashNova', 1, 3, 1, 'K', 'Starting a dash releases a damaging pulse. Each rank adds damage and radius.'), req: 'dash', isNew: true },
+  { ...S('salvage', 'Salvage Contract', 'salvage', 0.12, 3, 1, '$', '+12% base coins at the end of a run per rank.'), isNew: true },
+  { ...S('tractorDrone', 'Collector Drone', 'tractorDrone', 1, 2, 1, 'C', 'Each drone periodically pulls up to four distant XP shards toward you.'), kind: 'helper', isNew: true },
+  { ...S('mortarDrone', 'Mortar Drone', 'mortarDrone', 1, 2, 2, 'M', 'Each drone bombards a nearby enemy and damages enemies around it.'), kind: 'helper', isNew: true },
 ];
 
 export const UPGRADES: UpgDef[] = [
@@ -231,6 +282,9 @@ export const UPGRADES: UpgDef[] = [
   { id: 'shape_hexagon',  name: 'Core: Hexagon',  kind: 'shape', shape: 'hexagon',  max: 1, rarity: 3, icon: '⬢', req: 'shape_square',   desc: 'Become a Hexagon — bolt volleys, +HP' },
   { id: 'shape_heptagon', name: 'Core: Heptagon', kind: 'shape', shape: 'heptagon', max: 1, rarity: 3, icon: '⬡', req: 'shape_pentagon', desc: 'Become a Heptagon — chain lightning' },
   { id: 'shape_octagon',  name: 'Core: Octagon',  kind: 'shape', shape: 'octagon',  max: 1, rarity: 3, icon: '8', req: 'shape_hexagon',  desc: 'Become an Octagon — cannon. Slow but devastating' },
+  { id: 'shape_diamond', name: 'Core: Diamond', kind: 'shape', shape: 'diamond', max: 1, rarity: 2, icon: '♦', isNew: true, desc: 'Fast and fragile. Fire a railgun through entire rows.' },
+  { id: 'shape_star', name: 'Core: Star', kind: 'shape', shape: 'star', max: 1, rarity: 2, icon: '★', isNew: true, desc: 'Fire twin homing missiles that explode on impact.' },
+  { id: 'shape_cross', name: 'Core: Cross', kind: 'shape', shape: 'cross', max: 1, rarity: 2, icon: '✚', isNew: true, desc: 'Gain two orbit guards and send out wide shockwaves at close range.' },
 
   // ---- helpers ----
   S('drone',     'Helper Drone',  'drone',     1,    5, 1, '👾', '+1 orbiting drone that shoots for you'),
@@ -325,8 +379,13 @@ export function polyPath(ctx: CanvasRenderingContext2D, x: number, y: number, r:
   ctx.closePath();
 }
 
-export function shapeVertices(x: number, y: number, r: number, sides: number, rot: number) {
+export function shapeVertices(x: number, y: number, r: number, sides: number, rot: number, outline?: ShapeDef['outline']) {
   const v: number[] = [];
+  if (outline) {
+    const cos = Math.cos(rot) * r, sin = Math.sin(rot) * r;
+    for (const [dx, dy] of outline) v.push(x + dx * cos - dy * sin, y + dx * sin + dy * cos);
+    return v;
+  }
   if (sides <= 2) {
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;

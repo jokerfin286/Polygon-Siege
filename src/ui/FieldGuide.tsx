@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ENEMIES, EXPANSION_UPGRADES, SHAPES, SHAPE_ORDER, UPGRADES, type EnemyDef, type UpgDef } from '../game/defs';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ENEMIES, EXPANSION_UPGRADES, SHAPES, SHAPE_ORDER, UPGRADES, shapeVertices, type EnemyDef, type UpgDef } from '../game/defs';
 import { t, enemyName, enemyTactic, shapeName, upgName, upgDesc, type Lang } from '../i18n';
 
 type Tab = 'masteries' | 'upgrades' | 'enemies' | 'bosses';
@@ -10,10 +10,8 @@ interface Entry {
 
 function Portrait({ entry, large = false }: { entry: Entry; large?: boolean }) {
   const sides = entry.sides || 16;
-  const points = Array.from({ length: sides }, (_, i) => {
-    const a = i * Math.PI * 2 / sides - Math.PI / 2;
-    return `${50 + Math.cos(a) * 27},${50 + Math.sin(a) * 27}`;
-  }).join(' ');
+  const shape = entry.upgrade?.forShape;
+  const points = shapeVertices(50, 50, 27, sides, -Math.PI / 2, shape ? SHAPES[shape].outline : undefined).join(' ');
   const motif = entry.enemy?.motif;
   return (
     <svg aria-hidden="true" viewBox="0 0 100 100" width={large ? 116 : 36} height={large ? 116 : 36} className={large ? 'guide-portrait' : 'shrink-0'}>
@@ -22,6 +20,8 @@ function Portrait({ entry, large = false }: { entry: Entry; large?: boolean }) {
       <polygon points={points} fill={`${entry.color}18`} stroke={entry.color} strokeWidth="2" />
       {motif === 'shield' ? <path d="M76 16 A43 43 0 0 1 76 84" stroke={entry.color} strokeWidth="4" fill="none" />
         : motif === 'medic' ? <path d="M50 37 V63 M37 50 H63" stroke={entry.color} strokeWidth="4" />
+        : motif === 'eclipse' ? <circle cx="50" cy="50" r="17" fill="#141127" stroke={entry.color} strokeWidth="3" />
+        : motif === 'weaver' ? <path d="M35 32 L70 60 L27 50 L70 40 L35 68 L50 25 L50 75 Z" fill="none" stroke={entry.color} strokeWidth="1.8" />
         : motif === 'maw' ? <path d="M20 25 L72 35 L66 42 M20 75 L72 65 L66 58" fill="none" stroke={entry.color} strokeWidth="3" />
         : <circle cx="50" cy="50" r="8" fill={entry.color} opacity="0.7" />}
       {['prism', 'brood', 'seeker'].includes(motif || '') && [0, 1, 2].map((i) => (
@@ -91,6 +91,9 @@ export function FieldGuide({ lang, onClose }: { lang: Lang; onClose: () => void 
   }, [lang, tab, query, shape]);
   const active = entries.find((entry) => entry.id === selected) || entries[0];
   const requirement = active?.upgrade?.req ? UPGRADES.find((u) => u.id === active.upgrade!.req) : undefined;
+  useLayoutEffect(() => {
+    panel.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [active?.id]);
 
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#04070f]/90 p-3 backdrop-blur-md" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -117,8 +120,8 @@ export function FieldGuide({ lang, onClose }: { lang: Lang; onClose: () => void 
             {SHAPE_ORDER.map((id) => <option key={id} value={id}>{shapeName(lang, id, SHAPES[id].name)}</option>)}
           </select>}
         </div>
-        <div className="scroll-thin grid min-h-0 overflow-y-auto md:grid-cols-[0.9fr_1.1fr]">
-          <div className="scroll-thin max-h-[28dvh] overflow-y-auto border-b border-white/10 md:max-h-[55dvh] md:border-r md:border-b-0">
+        <div className="scroll-thin grid min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-y-auto md:grid-cols-[0.9fr_1.1fr] md:grid-rows-[minmax(0,1fr)]">
+          <div className="scroll-thin max-h-[22dvh] min-h-0 overflow-y-auto border-b border-white/10 md:max-h-[55dvh] md:border-r md:border-b-0">
             {entries.map((entry) => <button key={entry.id} onClick={() => setSelected(entry.id)} aria-pressed={active?.id === entry.id} className={`flex w-full items-center gap-3 border-b border-white/5 px-4 py-3 text-left transition-colors ${active?.id === entry.id ? 'bg-cyan-300/7' : 'hover:bg-white/4'}`}>
               <Portrait entry={entry} />
               <div className="min-w-0 flex-1">
@@ -129,10 +132,10 @@ export function FieldGuide({ lang, onClose }: { lang: Lang; onClose: () => void 
             </button>)}
             {!entries.length && <p className="px-5 py-10 text-sm text-slate-400">{t(lang, 'guideNone')}</p>}
           </div>
-          {active && <section key={active.id} className="anim-in p-5 sm:p-7" aria-live="polite">
+          {active && <section key={active.id} className="anim-in scroll-thin min-h-0 overflow-y-auto p-5 sm:p-7" aria-live="polite">
             <div className="flex items-center gap-4">
               <Portrait entry={active} large />
-              <div>
+              <div className="min-w-0 [overflow-wrap:anywhere]">
                 <p className="mb-2 font-mono text-[9px] tracking-widest text-slate-500">{active.enemy ? t(lang, active.enemy.boss ? 'guideBosses' : 'guideEnemies') : t(lang, 'newLabel')}</p>
                 <h3 className="font-display text-lg leading-snug" style={{ color: active.color }}>{active.name}</h3>
               </div>

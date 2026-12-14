@@ -1,4 +1,5 @@
-import { SHAPES, WEAPONS, polyPath } from './defs';
+import { BOSS_IDS, SHAPES, WEAPONS, polyPath, shapeVertices, type ShapeDef } from './defs';
+import type { BossPattern } from './bossPatterns';
 import { t as tr, shapeName, weaponName, enemyName } from '../i18n';
 import type { Game } from './engine';
 
@@ -598,6 +599,32 @@ function drawEnemies(g: Game, ctx: CanvasRenderingContext2D) {
           polyPath(ctx, Math.cos(a) * rr, Math.sin(a) * rr, motif === 'prism' ? 7 : 5, motif === 'prism' ? 4 : 3, a);
           ctx.fill(); ctx.stroke();
         }
+      } else if (motif === 'gravity' || motif === 'tempest') {
+        polyPath(ctx, 0, 0, e.r * 0.62, motif === 'gravity' ? 0 : 4, -e.rot * 2);
+        ctx.stroke();
+        polyPath(ctx, 0, 0, e.r * 0.31, motif === 'gravity' ? 5 : 4, e.rot);
+        ctx.fill();
+      } else if (motif === 'eclipse') {
+        ctx.rotate(e.age * 0.6);
+        ctx.fillStyle = '#141127';
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(0, 0, e.r * 0.68, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffe8a6';
+        for (let j = 0; j < 8; j++) {
+          ctx.rotate(Math.PI / 4);
+          polyPath(ctx, 0, -e.r * 1.15, j % 2 ? 4 : 7, 4, 0);
+          ctx.fill();
+        }
+      } else if (motif === 'weaver') {
+        ctx.rotate(-e.age * 0.4);
+        for (let j = 0; j < 7; j++) {
+          ctx.rotate(Math.PI * 2 / 7);
+          ctx.beginPath();
+          ctx.moveTo(-e.r * 0.75, -e.r * 0.6); ctx.lineTo(e.r * 0.75, -e.r * 0.6);
+          ctx.stroke();
+          polyPath(ctx, 0, -e.r * 1.2, 5, 3, -Math.PI / 2);
+          ctx.stroke();
+        }
       } else if (motif === 'maw') {
         ctx.rotate(e.state > 0 ? e.ax : e.rot);
         const open = e.state === 1 ? 10 : 3;
@@ -648,10 +675,45 @@ function drawEnemies(g: Game, ctx: CanvasRenderingContext2D) {
   }
 }
 
+function drawBossWarning(ctx: CanvasRenderingContext2D, pattern: BossPattern, color: string, remaining: number) {
+  const progress = 1 - remaining / pattern.duration;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineCap = 'round';
+  ctx.globalAlpha = 0.12 + progress * 0.24;
+  ctx.beginPath();
+  if (pattern.kind === 'eclipse') {
+    const { x, y, inner, outer } = pattern;
+    ctx.lineWidth = outer - inner;
+    ctx.arc(x, y, (outer + inner) / 2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    for (const radius of [inner, outer]) {
+      ctx.moveTo(x + radius, y);
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+    }
+  } else {
+    ctx.lineWidth = pattern.width;
+    for (const { x1, y1, x2, y2 } of pattern.strands) {
+      ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+    }
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 0.62 + progress * 0.38;
+  ctx.lineWidth = 2 + progress * 2;
+  ctx.setLineDash([12, 8 * (1 - progress)]);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawEnemyTelegraphs(g: Game, ctx: CanvasRenderingContext2D) {
   for (let i = 0; i < g.enemies.length; i++) {
     const e = g.enemies[i];
     if (!e.active || e.state !== 1) continue;
+    if (e.pattern) {
+      drawBossWarning(ctx, e.pattern, e.def.color, e.windup);
+      continue;
+    }
     const p = Math.max(0, Math.min(1, 1 - e.windup / (e.atk === 'slam' ? 0.75 : 1.15)));
     if (e.atk === 'laser') {
       const range = 900;
@@ -888,7 +950,7 @@ function drawHelpers(g: Game, ctx: CanvasRenderingContext2D) {
       ctx.fill();
     } else {
       // drones (triangle / diamond body)
-      const sides = h.kind === 14 ? 4 : 3;
+      const sides = h.kind === 16 ? 6 : h.kind === 15 ? 0 : h.kind === 14 ? 4 : 3;
       ctx.fillStyle = col;
       polyPath(ctx, h.x, h.y, h.r, sides, h.rot + performance.now() / 400);
       ctx.fill();
@@ -899,13 +961,25 @@ function drawHelpers(g: Game, ctx: CanvasRenderingContext2D) {
   }
 }
 
+function corePath(ctx: CanvasRenderingContext2D, shape: ShapeDef, x: number, y: number, radius: number, angle: number) {
+  if (!shape.outline) return polyPath(ctx, x, y, radius, shape.sides, angle);
+  const vertices = shapeVertices(x, y, radius, shape.sides, angle, shape.outline);
+  ctx.beginPath();
+  ctx.moveTo(vertices[0], vertices[1]);
+  for (let i = 2; i < vertices.length; i += 2) ctx.lineTo(vertices[i], vertices[i + 1]);
+  ctx.closePath();
+}
+
 function drawPlayer(g: Game, ctx: CanvasRenderingContext2D, t: number) {
   const sh = SHAPES[g.shapeId];
   const col = g.playerColor || sh.color;
   const acc = g.playerColor || sh.accent;
   const inv = g.invuln > 0 && Math.floor(g.invuln * 20) % 2 === 0;
   const vel = Math.hypot(g.pvx, g.pvy);
-  const rot = Math.atan2(g.pvy, g.pvx) + (vel > 20 ? 0 : t * 0.7);
+  let rot = Math.atan2(g.pvy, g.pvx) + (vel > 20 ? 0 : t * 0.7);
+  if (sh.id === 'diamond') rot = g.aimA;
+  if (sh.id === 'star') rot = t * 0.65;
+  if (sh.id === 'cross') rot = 0;
   const r = sh.size * (1 + 0.05 * Math.sin(t * 5));
 
   // thrust
@@ -931,11 +1005,11 @@ function drawPlayer(g: Game, ctx: CanvasRenderingContext2D, t: number) {
   ctx.fillStyle = hexA(col, 0.28);
   ctx.strokeStyle = inv ? '#ffffff' : col;
   ctx.lineWidth = 3;
-  polyPath(ctx, g.px, g.py, r, sh.sides, rot);
+  corePath(ctx, sh, g.px, g.py, r, rot);
   ctx.fill(); ctx.stroke();
 
-  ctx.fillStyle = col;
-  polyPath(ctx, g.px, g.py, r * 0.42, sh.sides, -rot * 1.6 + t);
+  ctx.fillStyle = sh.outline ? sh.color : col;
+  corePath(ctx, sh, g.px, g.py, r * 0.42, sh.outline ? rot : -rot * 1.6 + t);
   ctx.fill();
   ctx.globalAlpha = 1;
 
@@ -1050,9 +1124,10 @@ function drawHUD(g: Game, ctx: CanvasRenderingContext2D, t: number) {
   ctx.textAlign = 'center';
   ctx.font = `800 34px ${MONO}`;
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
-  ctx.fillText(fmt(g.score), W / 2 + 2, 44);
+  const scoreWidth = Math.max(90, W - 228);
+  ctx.fillText(fmt(g.score), W / 2 + 2, 44, scoreWidth);
   ctx.fillStyle = '#eaf6ff';
-  ctx.fillText(fmt(g.score), W / 2, 42);
+  ctx.fillText(fmt(g.score), W / 2, 42, scoreWidth);
   ctx.font = `700 11px ${FONT}`;
   ctx.fillStyle = 'rgba(160,200,240,0.75)';
   ctx.fillText(tr(g.lang, 'hud_score'), W / 2, 58);
@@ -1069,10 +1144,15 @@ function drawHUD(g: Game, ctx: CanvasRenderingContext2D, t: number) {
   ctx.textAlign = 'left';
   ctx.font = `700 13px ${FONT}`;
   ctx.fillStyle = 'rgba(150,190,235,0.85)';
-  ctx.fillText(tr(g.lang, 'hud_wave', { n: g.wave }), pad, pad + 14);
+  const wave = tr(g.lang, 'hud_wave', { n: g.wave });
+  ctx.fillText(g.endless ? '∞  ' + wave : wave, pad, pad + 14);
   ctx.font = `700 12px ${MONO}`;
   ctx.fillStyle = 'rgba(120,160,210,0.7)';
   ctx.fillText(`${fmtTime(g.elapsed)}   ${tr(g.lang, 'hud_lv', { n: g.level })}`, pad, pad + 32);
+  ctx.fillStyle = '#e2bb79';
+  ctx.font = `700 11px ${FONT}`;
+  const progress = g.endless ? tr(g.lang, 'endlessMode') : tr(g.lang, 'hud_bosses', { n: g.bossesCleared, total: BOSS_IDS.length });
+  ctx.fillText(progress, pad, pad + 50, Math.max(92, W / 2 - 88));
 
   // ---- hp bar (bottom-left) ----
   const bw = Math.min(250, W * 0.42), bh = 15;
@@ -1100,7 +1180,11 @@ function drawHUD(g: Game, ctx: CanvasRenderingContext2D, t: number) {
   // shape name
   ctx.font = `800 12px ${FONT}`;
   ctx.fillStyle = g.playerColor || SHAPES[g.shapeId].color;
-  ctx.fillText(shapeName(g.lang, g.shapeId, SHAPES[g.shapeId].name).toUpperCase() + '  ·  ' + g.weapons.map((w) => weaponName(g.lang, w, WEAPONS[w].name)).join(' + '), bx, by - 8);
+  const coreName = shapeName(g.lang, g.shapeId, SHAPES[g.shapeId].name).toUpperCase();
+  const loadout = g.weapons.map((w) => weaponName(g.lang, w, WEAPONS[w].name)).join(' + ');
+  const labelWidth = W - pad * 2 - g.weapons.length * 40;
+  const label = coreName + '  ·  ' + loadout;
+  ctx.fillText(ctx.measureText(label).width <= labelWidth ? label : coreName, bx, by - 8, labelWidth);
 
   // ---- xp bar (bottom, full width thin) ----
   const xy = H - 4;
@@ -1159,9 +1243,9 @@ function drawHUD(g: Game, ctx: CanvasRenderingContext2D, t: number) {
     ctx.textAlign = 'center';
     ctx.font = `800 ${Math.round(30 * pop)}px ${FONT}`;
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    ctx.fillText(g.bannerText, W / 2 + 2, H * 0.28 + 2);
+    ctx.fillText(g.bannerText, W / 2 + 2, H * 0.28 + 2, W - 36);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(g.bannerText, W / 2, H * 0.28);
+    ctx.fillText(g.bannerText, W / 2, H * 0.28, W - 36);
     ctx.globalAlpha = 1;
   }
 

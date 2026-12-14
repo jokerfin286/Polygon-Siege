@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { adjacentMount, segmentDistanceSq } from '../src/game/aim';
 import { BOSS_IDS, ENEMIES, EXPANSION_UPGRADES, SHAPES, UPGRADES, WEAPONS } from '../src/game/defs';
-import { RU_ENEMIES, RU_UPGRADES, enemyTactic, t } from '../src/i18n';
+import { RU_ENEMIES, RU_SHAPES, RU_UPGRADES, enemyTactic, t } from '../src/i18n';
 import { THEMES } from '../src/game/meta';
-import type { Game as GameType } from '../src/game/engine';
+import type { PublicState, Game as GameType } from '../src/game/engine';
 
 const storage = new Map<string, string>();
 Object.defineProperty(globalThis, 'window', { configurable: true, value: { innerWidth: 960, innerHeight: 720, devicePixelRatio: 1 } });
@@ -31,8 +31,14 @@ interface TestHooks {
   updateWeapons(dt: number): void;
   updateProjs(dt: number): void;
   updateEnemies(dt: number): void;
+  updateEBullets(dt: number): void;
+  hurtPlayer(damage: number, x: number, y: number): void;
   updateHazards(dt: number): void;
   updatePickups(dt: number): void;
+  updateHelpers(dt: number): void;
+  spawnDirector(dt: number): void;
+  gainXP(value: number): void;
+  die(): void;
   spawnBoss(): void;
   bossCount: number;
   damageEnemy(enemy: NonNullable<ReturnType<GameType['spawnEnemy']>>, damage: number, crit: boolean, kx: number, ky: number): void;
@@ -48,6 +54,7 @@ const upgrade = (game: GameType, id: string, ranks = 1) => {
 async function main() {
   const { Game } = await import('../src/game/engine');
   const { render } = await import('../src/game/render');
+  const { loadScores, clearScores, loadShakeEnabled, saveShakeEnabled } = await import('../src/game/storage');
   let passed = 0;
   const test = (name: string, run: () => void) => {
     run(); passed++; console.log(`PASS ${name}`);
@@ -149,6 +156,141 @@ async function main() {
     }
   });
 
+  test('Queued levels and rerolls offer a core on each fifth level until all cores are taken', () => {
+    const g = game();
+    const levels: number[] = [];
+    g.onState = (state) => { if (state.phase === 'levelup') levels.push(state.level); };
+    g.rerolls = 2;
+    hooks(g).gainXP(800);
+    assert.ok(g.level >= 10);
+    for (let level = 2; level <= 10; level++) {
+      assert.equal(levels.at(-1), level);
+      if (level % 5 === 0) {
+        assert.ok(g.choices.some((c) => c.def.shape));
+        g.reroll();
+        assert.ok(g.choices.some((c) => c.def.shape));
+      }
+      assert.equal(new Set(g.choices.map((c) => c.key)).size, 3);
+      g.pick(g.choices[0].key);
+    }
+    for (const core of UPGRADES.filter((u) => u.kind === 'shape')) g.applyUpgrade(core);
+    g.level = 15; g.pendingLevels = 0;
+    g.rollChoices();
+    assert.equal(g.choices.length, 3);
+    assert.ok(g.choices.every((c) => !c.def.shape));
+  });
+
+  test('New cores drop without prerequisites and their masteries turn off on a shape change', () => {
+    const g = game();
+    const choices = g.availableChoices();
+    for (const shape of ['diamond', 'star', 'cross']) {
+      const card = choices.find((c) => c.def.shape === shape)!;
+      assert.ok(card);
+      g.phase = 'levelup'; g.choices = [card];
+      g.pick(card.key);
+      assert.equal(g.weapons[0], SHAPES[shape].weapon);
+      assert.ok(!g.availableChoices().some((c) => c.def.shape === shape));
+      const enemy = g.spawnEnemy('esquare', g.px + 160, g.py, 100)!;
+      for (const c of g.availableChoices().filter((c) => c.def.forShape)) g.applyUpgrade(c.def);
+      g.stats!.crit = 0;
+      hooks(g).updateWeapons(0);
+      if (shape === 'diamond') {
+        assert.ok(Math.abs(enemy.maxHp - enemy.hp - WEAPONS.rail.dmg * SHAPES.diamond.dmg * 1.2) < 0.001);
+        assert.ok(g.stats!.speed > SHAPES.diamond.speed);
+      } else if (shape === 'star') {
+        const missiles = g.projs.filter((p) => p.active && p.kind === 'missile');
+        assert.equal(missiles.length, 3);
+        assert.ok(missiles.every((p) => p.aoe > WEAPONS.missile.aoe!));
+        assert.equal(g.stats!.diamondLens, 0);
+      } else {
+        assert.equal(g.stats!.starSwarm, 0);
+        assert.equal(g.orbitals.filter((o) => o.active).length, 2);
+        assert.equal(g.maxHp, SHAPES.cross.hp + 15);
+        assert.ok(enemy.hp < enemy.maxHp);
+        assert.ok(g.wcd[0] < WEAPONS.nova.cd / SHAPES.cross.rate);
+      }
+      render(g, 1);
+      enemy.active = false;
+    }
+    upgrade(g, 'shape_square');
+    assert.equal(g.orbitals.filter((o) => o.active).length, 0);
+    assert.equal(g.stats!.regen, 0);
+  });
+
+  test('Solar Flare speeds up missiles without affecting secondary orbs', () => {
+    const g = game();
+    for (const id of ['shape_star', 'starFlare', 'wslot', 'w_orb']) upgrade(g, id);
+    g.spawnEnemy('esquare', g.px + 300, g.py, 1);
+    hooks(g).updateWeapons(0);
+    for (const kind of ['missile', 'orb'] as const) {
+      const p = g.projs.find((shot) => shot.active && shot.kind === kind)!;
+      const speed = WEAPONS[kind].speed * (kind === 'missile' ? 1.2 : 1);
+      assert.ok(Math.abs(Math.hypot(p.vx, p.vy) - speed) < 0.001);
+    }
+  });
+
+  test('First Strike, Close Quarters, Battle Rhythm and Pit Stop respond to combat state', () => {
+    const g = game();
+    for (const id of ['openingHit', 'closeQuarters', 'battleRhythm', 'waveRepair']) upgrade(g, id);
+    const target = g.spawnEnemy('esquare', g.px + 300, g.py, 10)!;
+    hooks(g).damageEnemy(target, 10, false, 0, 0);
+    assert.equal(target.hp, target.maxHp - 12.5);
+    target.x = g.px + 100;
+    hooks(g).damageEnemy(target, 10, false, 0, 0);
+    assert.ok(Math.abs(target.maxHp - target.hp - 24.3) < 0.001);
+    hooks(g).updateWeapons(0);
+    const normal = g.wcd[0];
+    g.wcd[0] = 0; g.combo = 10;
+    hooks(g).updateWeapons(0);
+    assert.ok(Math.abs(g.wcd[0] * 1.12 - normal) < 0.001);
+    g.hp = 50; g.elapsed = 29.99;
+    g.frame(0.02); g.frame(0.02);
+    assert.equal(g.hp, 50 + g.maxHp * 0.06);
+  });
+
+  test('Shield discharge and dash wake require their matching defenses', () => {
+    const g = game();
+    const eligible = () => g.availableChoices().filter((c) => ['shieldPulse', 'dashWake'].includes(c.def.id));
+    assert.equal(eligible().length, 0);
+    upgrade(g, 'shieldmax'); upgrade(g, 'dash');
+    assert.equal(eligible().length, 2);
+    for (const card of eligible()) g.applyUpgrade(card.def);
+    const target = g.spawnEnemy('esquare', g.px + 80, g.py, 5)!;
+    g.invuln = 0; g.shield = 1;
+    hooks(g).hurtPlayer(20, target.x, target.y);
+    assert.equal(g.hp, g.maxHp);
+    assert.equal(target.hp, target.maxHp - 35);
+    g.dashT = 0.12;
+    for (const [i, offset] of [70, 105, 150].entries()) {
+      Object.assign(g.ebullets[i], { active: true, x: g.px + offset, y: g.py, life: 3 });
+    }
+    hooks(g).updateEBullets(0);
+    assert.deepEqual(g.ebullets.slice(0, 3).map((b) => b.active), [false, true, true]);
+    upgrade(g, 'dashWake');
+    hooks(g).updateEBullets(0);
+    assert.deepEqual(g.ebullets.slice(0, 3).map((b) => b.active), [false, false, true]);
+  });
+
+  test('Screen shake can be stopped instantly and stays off across resets and boss events', () => {
+    const g = game();
+    assert.equal(loadShakeEnabled(), true);
+    g.fx.addShake(30); g.fx.update(0.01);
+    assert.ok(g.fx.shake > 0);
+    saveShakeEnabled(false);
+    g.fx.setShakeEnabled(loadShakeEnabled());
+    assert.deepEqual([g.fx.shake, g.fx.shakeX, g.fx.shakeY], [0, 0, 0]);
+    g.reset();
+    const boss = g.spawnEnemy('b_eclipse', g.px + 260, g.py, 1)!;
+    hooks(g).killEnemy(boss);
+    g.fx.update(1 / 60);
+    assert.deepEqual([g.fx.shake, g.fx.shakeX, g.fx.shakeY], [0, 0, 0]);
+    assert.ok(g.fx.rings.some((ring) => ring.active));
+    saveShakeEnabled(true);
+    g.fx.setShakeEnabled(loadShakeEnabled());
+    g.fx.addShake(4);
+    assert.equal(g.fx.shake, 4);
+  });
+
   test('Defensive upgrades, healing and boss damage change actual outcomes', () => {
     const g = game();
     upgrade(g, 'fieldMedicine', 3);
@@ -211,7 +353,43 @@ async function main() {
     }
   });
 
-  test('Boss rotation visits four unique bosses without repetition', () => {
+  test('Eclipse and Weaver warn before hitting, respect safe gaps and change pattern in phase two', () => {
+    for (const id of ['b_eclipse', 'b_weaver']) {
+      for (const enraged of [false, true]) for (const dodge of [false, true]) {
+        const g = game();
+        g.invuln = 0;
+        const boss = g.spawnEnemy(id, g.px + 390, g.py, 1)!;
+        boss.atkT = 0;
+        if (enraged) {
+          boss.hp *= 0.4;
+          hooks(g).updateEnemies(0);
+          boss.atkT = 0;
+        }
+        hooks(g).updateEnemies(0);
+        const pattern = boss.pattern;
+        assert.ok(pattern);
+        render(g, 1);
+        if (pattern.kind === 'web') {
+          assert.equal(pattern.strands.length, enraged ? 6 : 3);
+          if (dodge) { g.px += 70; g.py += 70; }
+        } else if (dodge) {
+          g.px = pattern.x; g.py = pattern.y;
+        }
+        while (boss.windup > 0.02) hooks(g).updateEnemies(1 / 60);
+        assert.equal(g.hp, g.maxHp);
+        hooks(g).updateEnemies(0.03);
+        assert.equal(boss.pattern, undefined);
+        assert.equal(g.hp, dodge ? g.maxHp : g.maxHp - boss.dmg);
+        if (pattern.kind === 'eclipse' && dodge) {
+          assert.equal(g.hazards.some((h) => h.active), enraged);
+          hooks(g).updateHazards(1.2);
+          assert.equal(g.hp < g.maxHp, enraged);
+        }
+      }
+    }
+  });
+
+  test('Boss rotation visits every boss without repetition', () => {
     const g = game();
     const seen = new Set<string>();
     for (let i = 0; i < BOSS_IDS.length; i++) {
@@ -224,35 +402,101 @@ async function main() {
     assert.equal(seen.size, BOSS_IDS.length);
   });
 
-  test('Defeating every boss type ends the run and awards the clear bonuses exactly once', () => {
-    const g = game();
-    const states: any[] = [];
-    g.onState = (state) => states.push(state);
-
-    // A duplicate boss type does not count twice toward the clear condition.
-    const first = g.spawnEnemy(BOSS_IDS[0], g.px + 250, g.py, 1)!;
-    hooks(g).killEnemy(first);
-    const duplicate = g.spawnEnemy(BOSS_IDS[0], g.px + 250, g.py, 1)!;
-    hooks(g).killEnemy(duplicate);
-    assert.equal(g.phase, 'playing');
-    assert.equal(g.victory, false);
-
-    for (const id of BOSS_IDS.slice(1)) {
-      const boss = g.spawnEnemy(id, g.px + 250, g.py, 1)!;
-      hooks(g).killEnemy(boss);
+  const clearCampaign = (g: GameType) => {
+    const ids = [BOSS_IDS[0], ...BOSS_IDS];
+    let expectedScore = 0;
+    for (const [combo, id] of ids.entries()) {
+      expectedScore += ENEMIES[id].score * (1 + combo * 0.06);
+      hooks(g).killEnemy(g.spawnEnemy(id, g.px + 250, g.py, 1)!);
+      assert.equal(g.phase, 'playing');
     }
-
-    assert.equal(g.phase, 'dead');
+    g.frame(0);
+    assert.equal(g.phase, 'clear');
     assert.equal(g.victory, true);
     assert.equal(g.bonusScore, 5000);
     assert.equal(g.bonusCoins, 100);
-    const expectedPreBonusScore = ENEMIES[BOSS_IDS[0]].score * 2 + BOSS_IDS.slice(1).reduce((sum, id) => sum + ENEMIES[id].score, 0);
-    assert.equal(g.score, expectedPreBonusScore + 5000);
-    const expectedBaseCoins = Math.max(1, Math.floor((expectedPreBonusScore / 100 + g.kills * 0.5) * g.coinMul));
-    assert.equal(g.coinsEarned, expectedBaseCoins + 100);
-    assert.equal(states.at(-1)?.victory, true);
-    assert.equal(states.at(-1)?.bonusScore, 5000);
-    assert.equal(states.at(-1)?.bonusCoins, 100);
+    assert.ok(Math.abs(g.score - expectedScore - 5000) < 0.001);
+    assert.equal(g.coinsEarned, 0);
+  };
+
+  test('Campaign clear freezes play and cashing out saves one full result', () => {
+    clearScores();
+    const g = game();
+    const states: PublicState[] = [];
+    g.onState = (state) => states.push(state);
+    clearCampaign(g);
+    const time = g.elapsed;
+    g.frame(1 / 60);
+    assert.equal(g.elapsed, time);
+    assert.equal(loadScores().length, 0);
+    g.leaveRun();
+    g.leaveRun();
+    assert.equal(g.phase, 'menu');
+    const results = states.filter((state) => state.phase === 'dead');
+    assert.equal(results.length, 1);
+    assert.equal(results[0].coinsEarned, Math.floor((g.score - 5000) / 100 + g.kills * 0.5) + 100);
+    assert.deepEqual(loadScores().map((row) => row.score), [Math.floor(g.score)]);
+  });
+
+  test('Endless keeps the build, spawns bosses again and saves once on exit or death', () => {
+    for (const ending of ['paused', 'levelup', 'death'] as const) {
+      clearScores();
+      const g = game();
+      upgrade(g, 'salvage');
+      upgrade(g, 'dmg');
+      hooks(g).bossCount = BOSS_IDS.length;
+      clearCampaign(g);
+      const oldScore = g.score;
+      g.continueEndless();
+      g.continueEndless();
+      assert.equal(g.phase, 'playing');
+      assert.equal(g.endless, true);
+      assert.equal(g.owned.dmg, 1);
+      assert.equal(loadScores().length, 0);
+      g.elapsed += 61;
+      hooks(g).spawnDirector(1 / 60);
+      const boss = g.enemies.find((e) => e.active && e.def.boss)!;
+      assert.ok(boss.maxHp > ENEMIES[boss.def.id].hp * 1.5);
+      hooks(g).killEnemy(boss);
+      g.frame(0);
+      assert.equal(g.phase, 'playing');
+      assert.equal(g.bonusScore, 5000);
+      assert.ok(g.score > oldScore);
+      if (ending === 'paused') g.pause();
+      if (ending === 'levelup') hooks(g).gainXP(10);
+      if (ending === 'death') hooks(g).die();
+      else assert.equal(g.phase, ending);
+      g.leaveRun();
+      assert.equal(g.phase, 'menu');
+      assert.deepEqual(loadScores().map((row) => row.score), [Math.floor(g.score)]);
+      assert.equal(g.coinsEarned, Math.floor(((g.score - 5000) / 100 + g.kills * 0.5) * 1.12) + 100);
+      g.reset();
+      assert.equal(g.endless, false);
+      assert.equal(g.bonusScore, 0);
+    }
+  });
+
+  test('Dash pulse deals damage, collector pulls XP and mortar hits nearby enemies', () => {
+    const g = game();
+    upgrade(g, 'dash');
+    upgrade(g, 'dashNova');
+    const foe = g.spawnEnemy('esquare', g.px + 65, g.py, 4)!;
+    const beforeDash = foe.hp;
+    g.tryDash();
+    g.frame(1 / 60);
+    assert.ok(foe.hp < beforeDash);
+
+    upgrade(g, 'tractorDrone');
+    upgrade(g, 'mortarDrone');
+    const shard = g.pickups[0];
+    Object.assign(shard, { active: true, x: g.px + g.stats!.pickup + 80, y: g.py, vx: 0, vy: 0, heal: false, v: 5, life: 15 });
+    hooks(g).updateHelpers(0);
+    const splashTarget = g.spawnEnemy('esquare', g.px + 90, g.py, 4)!;
+    const beforeMortar = splashTarget.hp;
+    for (const helper of g.helpers) helper.cd = 0;
+    hooks(g).updateHelpers(0);
+    assert.ok(shard.vx < 0);
+    assert.ok(splashTarget.hp < beforeMortar);
   });
 
   test('Every upgrade, enemy and boss has Russian text and tactics', () => {
@@ -261,7 +505,15 @@ async function main() {
       assert.ok(RU_ENEMIES[e.id], e.id);
       assert.ok(enemyTactic('en', e.id) && enemyTactic('ru', e.id), e.id);
     }
-    assert.equal(EXPANSION_UPGRADES.length, 26);
+    for (const shape of Object.keys(SHAPES)) assert.ok(RU_SHAPES[shape]?.name && RU_SHAPES[shape]?.desc, shape);
+    for (const boss of BOSS_IDS) {
+      const key = 'atk_' + ENEMIES[boss].atk;
+      assert.notEqual(t('en', key), key);
+      assert.notEqual(t('ru', key), t('en', key));
+    }
+    assert.equal(BOSS_IDS.length, 8);
+    assert.equal(EXPANSION_UPGRADES.length, 42);
+    assert.equal(new Set(UPGRADES.map((item) => item.id)).size, UPGRADES.length);
     assert.equal(Object.keys(WEAPONS).length, 11);
     assert.equal(t('en', 'bnr_bossIn', { name: 'IRON MAW' }), 'IRON MAW INBOUND');
     assert.equal(t('ru', 'bossPhase', { n: 2 }), '\u0424\u0410\u0417\u0410 2');
