@@ -1,0 +1,58 @@
+import { readProgress, type Account, type Progress } from './progress.ts';
+
+export class AccountError extends Error {
+  code: string;
+  latest?: Account;
+  constructor(code: string, latest?: Account) {
+    super(code);
+    this.code = code;
+    this.latest = latest;
+  }
+}
+
+export function codeOf(error: unknown) {
+  return error instanceof AccountError ? error.code : 'unavailable';
+}
+
+export interface Credentials {
+  login: string;
+  password: string;
+  remember: boolean;
+}
+
+export function checkAccount(data: Account): Account {
+  if (!data?.user || typeof data.user.login !== 'string' || typeof data.user.id !== 'string' ||
+      !Number.isSafeInteger(data.revision) || data.revision < 0 || !Number.isFinite(data.updatedAt)) {
+    throw new AccountError('unavailable');
+  }
+  if (!data.revision && data.progress === null) return data;
+  const progress = readProgress(data.progress);
+  if (!progress) throw new AccountError('badSave');
+  return { ...data, progress };
+}
+
+async function request(path: string, body: object) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const response = await fetch('/api/' + path, {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+      headers: { 'Content-Type': 'application/json', 'X-Polygon': '1' },
+      body: JSON.stringify(body), signal: controller.signal, keepalive: path === 'progress',
+    });
+    const data = await response.json();
+    if (!response.ok) throw new AccountError(data.error || 'unavailable', data.latest && checkAccount(data.latest));
+    return data;
+  } finally { clearTimeout(timer); }
+}
+
+export const api = {
+  async session() { return checkAccount(await request('session', {})); },
+  async authenticate(mode: 'login' | 'register', credentials: Credentials) {
+    return checkAccount(await request(mode, credentials));
+  },
+  async save(userId: string, revision: number, progress: Progress) {
+    return checkAccount(await request('progress', { userId, revision, progress }));
+  },
+  async logout(userId: string) { await request('logout', { userId }); },
+};

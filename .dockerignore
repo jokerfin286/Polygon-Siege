@@ -1,0 +1,13 @@
+*
+!package.json
+!package-lock.json
+!vite.config.ts
+!tsconfig.json
+!index.html
+!server/
+!src/
+!public/
+**/*.sqlite*
+**/.env*
+**/node_modules/
+**/data/

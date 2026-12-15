@@ -4,7 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node server/dev.mjs",
+    "start": "node server/start.mjs",
+    "test": "node scripts/regression.mjs && node --test scripts/accounts.test.mjs scripts/hosting.test.mjs",
+    "typecheck": "tsc --noEmit",
     "build": "vite build",
     "preview": "vite preview"
   },

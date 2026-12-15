@@ -1,7 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { BOSS_IDS, CORE_LEVEL_INTERVAL, SHAPES, WEAPONS, SHAPE_ORDER, ENEMIES, TOTAL_TIERS, UPGRADES, shapeVertices, type UpgDef, type ShapeDef } from '../game/defs';
 import type { PublicState } from '../game/engine';
-import type { ScoreRow } from '../game/storage';
+import type { RunResult, ScoreRow } from '../game/storage';
 import {
   t, type Lang, shapeName, shapeBlurb, enemyName, weaponName, upgName, upgDesc,
 } from '../i18n';
@@ -56,8 +56,9 @@ export function LangToggle({ lang, onChange, className = '' }: { lang: Lang; onC
 
 /* ------------------------------------------------------- */
 
-export function StartScreen({ lang, best, scores, coins, onPlay, onShop, onLang, onGuide, onSettings }: {
-  lang: Lang; best: number; scores: ScoreRow[]; coins: number;
+export function StartScreen({ lang, best, scores, coins, recovered, profile, onPlay, onShop, onLang, onGuide, onSettings }: {
+  profile: ReactNode;
+  lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
   onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
 }) {
   useEffect(() => {
@@ -83,6 +84,14 @@ export function StartScreen({ lang, best, scores, coins, onPlay, onShop, onLang,
         </div>
 
         <div className="mt-5 flex flex-col items-center gap-3">
+          {recovered && (
+            <div role="status" className="rounded-2xl border border-emerald-300/30 bg-emerald-400/10 px-5 py-3 text-center text-sm text-emerald-100">
+              <p className="font-semibold">{t(lang, 'recoveredRun')}</p>
+              <p className="tnum mt-1 text-xs tracking-wide">
+                {t(lang, 'score')} {recovered.score.toLocaleString()} · {t(lang, 'coinsEarned', { n: recovered.coins.toLocaleString() })}
+              </p>
+            </div>
+          )}
           <button
             onClick={onPlay}
             className="anim-pulse group relative w-full max-w-xs rounded-2xl border border-cyan-300/60 bg-gradient-to-b from-cyan-400/25 to-cyan-600/10 px-8 py-4 font-display text-xl font-black tracking-widest text-cyan-100 transition active:scale-[0.97] hover:from-cyan-300/35"
@@ -106,6 +115,7 @@ export function StartScreen({ lang, best, scores, coins, onPlay, onShop, onLang,
             <LangToggle lang={lang} onChange={onLang} />
           </div>
           <div className="flex flex-wrap justify-center gap-2">
+            {profile}
             <button onClick={onGuide} className="rounded-xl border border-cyan-300/25 bg-cyan-300/5 px-4 py-2.5 font-display text-[11px] tracking-wider text-cyan-200 hover:bg-cyan-300/10">
               {t(lang, 'fieldGuide')}
             </button>

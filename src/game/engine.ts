@@ -4,7 +4,7 @@ import {
 } from './defs';
 import { FX } from './fx';
 import { sfx } from './sfx';
-import { saveScore, saveBest, type ScoreRow } from './storage';
+import { savePendingResult, settleResult, type RunResult } from './storage';
 import { THEMES, type ThemeDef, type StartConfig } from './meta';
 import { t as tr, shapeName, enemyName, type Lang } from '../i18n';
 import { adjacentMount, adjacentSlot, aimAngle, segmentDistanceSq, type WeaponMount } from './aim';
@@ -125,7 +125,13 @@ export class Game {
 
   phase: Phase = 'menu';
   onState: (s: PublicState) => void;
+  onResult: (result: RunResult) => void = settleResult;
+  onCheckpoint: (result: RunResult) => boolean = savePendingResult;
+  onSaveStatus?: (saved: boolean) => void;
   private stateT = 0;
+  private runId = '';
+  private checkpointTimer = 0;
+  private checkpointScore = 0;
 
   // player
   px = 0; py = 0; pvx = 0; pvy = 0;
@@ -263,6 +269,8 @@ export class Game {
   /* ------------------------------------------------ setup */
 
   reset() {
+    this.runId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    this.checkpointTimer = this.checkpointScore = 0;
     this.fx.reset();
     for (const e of this.enemies) e.active = false;
     for (const p of this.projs) p.active = false;
@@ -582,6 +590,14 @@ export class Game {
       if (this.fx.hitStop > 0) { this.fx.hitStop -= dt; }
       else this.update(sdt);
       if (!this.victory && this.defeatedBosses.size === BOSS_IDS.length) this.clearCampaign();
+      if (this.endless) {
+        this.checkpointTimer += dt;
+        // All pickups in a frame count, including those queuing more level-ups.
+        if (this.phase !== 'playing' || this.checkpointTimer >= 3 ||
+            Math.floor(this.score / 100_000) > Math.floor(this.checkpointScore / 100_000)) {
+          this.checkpoint();
+        }
+      }
       this.fx.update(dt);
       this.stateT += dt;
       if (this.stateT > 0.2) { this.stateT = 0; this.push(); }
@@ -830,6 +846,7 @@ export class Game {
     this.bonusScore = BOSS_CLEAR_BONUS_SCORE;
     this.bonusCoins = BOSS_CLEAR_BONUS_COINS;
     this.score += this.bonusScore;
+    this.checkpoint();
     this.banner(tr(this.lang, 'bnr_victory'), 3.2);
     this.fx.doFlash('#ffffff', 0.95, 0.65);
     this.fx.addShake(34);
@@ -856,9 +873,33 @@ export class Game {
     this.push();
   }
 
+  private result(): RunResult {
+    const base = (this.score - this.bonusScore) / 100 + this.kills * 0.5;
+    const coins = Math.max(1, Math.floor(base * this.coinMul * (1 + this.stats!.salvage)));
+    return {
+      runId: this.runId, name: 'YOU', score: Math.floor(this.score), level: this.level,
+      time: this.elapsed, shape: this.shapeId, kills: this.kills, date: Date.now(),
+      coins: coins + this.bonusCoins,
+    };
+  }
+
+  // A checkpoint never pays out while the run is still in progress.
+  checkpoint() {
+    if (!this.victory || this.phase === 'menu' || this.phase === 'dead') return;
+    this.checkpointTimer = 0;
+    this.checkpointScore = this.score;
+    const saved = this.onCheckpoint(this.result());
+    this.onSaveStatus?.(saved);
+  }
+
   private finishRun(died: boolean) {
     if (this.phase === 'dead' || this.phase === 'menu') return;
     this.phase = 'dead';
+    const result = this.result();
+    this.coinsEarned = result.coins;
+    if (this.victory) this.onCheckpoint(result);
+    this.onResult(result);
+    setBestCache(Math.max(getBestCache(), result.score));
     if (died) {
       this.fx.doFlash('#ffffff', 0.9, 0.5);
       this.fx.addShake(30);
@@ -866,15 +907,6 @@ export class Game {
       this.fx.ring(this.px, this.py, 10, 380, 0.9, 9, SHAPES[this.shapeId].color);
       sfx.dead();
     }
-    const scoreBeforeBonus = this.score - this.bonusScore;
-    const baseCoins = Math.max(1, Math.floor((scoreBeforeBonus / 100 + this.kills * 0.5) * this.coinMul * (1 + this.stats!.salvage)));
-    this.coinsEarned = baseCoins + this.bonusCoins;
-    const row: ScoreRow = {
-      name: 'YOU', score: Math.floor(this.score), level: this.level, time: this.elapsed,
-      shape: this.shapeId, kills: this.kills, date: Date.now(),
-    };
-    saveScore(row);
-    if (Math.floor(this.score) > getBestCache()) { setBestCache(Math.floor(this.score)); saveBest(Math.floor(this.score)); }
     this.push();
   }
 
@@ -2455,7 +2487,7 @@ export class Game {
   }
 
   pause() {
-    if (this.phase === 'playing') { this.phase = 'paused'; this.push(); }
+    if (this.phase === 'playing') { this.phase = 'paused'; this.checkpoint(); this.push(); }
   }
   resume() {
     if (this.phase === 'paused') { this.phase = 'playing'; this.push(); }

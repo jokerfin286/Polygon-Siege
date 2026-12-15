@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#05070f" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="data:," />
+    <title>404 · Polygon Siege</title>
+    <style>
+      * { box-sizing: border-box }
+      body { margin: 0; display: grid; place-items: center; min-height: 100vh; padding: 1.25rem; color: #e8f4ff;
+        background: radial-gradient(ellipse at 50% 30%, #12253e 0%, #05070f 72%); font: 1rem/1.5 system-ui, sans-serif }
+      main { max-width: 27rem; text-align: center }
+      small { color: #67e8f9; letter-spacing: .22em; font-weight: 700 }
+      h1 { margin: .55rem 0; line-height: 1.2; font-size: clamp(1.6rem, 6vw, 2rem) }
+      p { color: #bac9dc; margin: .75rem 0 1.6rem }
+      a { display: inline-block; padding: .85rem 2rem; background: #38f5e0; color: #071527; font-weight: 750;
+        text-decoration: none; border-radius: .85rem }
+      a:hover { background: #92fff2 }
+      a:focus-visible { outline: 3px solid white; outline-offset: 4px }
+    </style>
+  </head>
+  <body>
+    <main>
+      <svg width="76" height="76" viewBox="0 0 76 76" aria-hidden="true">
+        <path d="M38 3 68 20.5V55.5L38 73 8 55.5V20.5Z" fill="none" stroke="#38f5e0" stroke-width="3"/>
+        <path d="M38 20 56 38 38 56 20 38Z" fill="#ff4d6d"/>
+      </svg>
+      <div><small>POLYGON SIEGE · 404</small></div>
+      <h1>Page not found</h1>
+      <p>Return to the main menu to collect any rewards saved from an interrupted run in this browser.</p>
+      <a href="/Polygon-Siege/">Return to the game</a>
+    </main>
+    <script>
+      let language = navigator.language;
+      try { language = localStorage.getItem('polygon-siege-lang-v1') || language; } catch {}
+      if (/^(ru|be|uk|kk)/i.test(language)) {
+        document.documentElement.lang = 'ru';
+        document.querySelector('h1').textContent = 'Страница не найдена';
+        document.querySelector('p').textContent = 'Вернись в главное меню. Если в этом браузере сохранился результат прерванного забега, игра начислит награды.';
+        document.querySelector('a').textContent = 'Вернуться в игру';
+      }
+    </script>
+  </body>
+</html>

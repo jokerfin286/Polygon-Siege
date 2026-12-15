@@ -1,0 +1,164 @@
+import { randomBytes, randomUUID, createHash, timingSafeEqual, scrypt } from 'node:crypto';
+import { promisify } from 'node:util';
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { isIP } from 'node:net';
+import { loginPattern, passwordMin, passwordMax, readProgress, maxSaveBytes } from '../src/account/progress.ts';
+
+const derive = promisify(scrypt);
+const hashPassword = (password, salt) =>
+  derive(password, salt, 64, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 });
+const digest = value => createHash('sha256').update(value).digest('hex');
+const appRoot = fileURLToPath(new URL('../', import.meta.url));
+const defaultDb = resolve(appRoot, 'data', 'polygon.sqlite');
+const sessionSeconds = 30 * 24 * 3600;
+const authPaths = new Set(['/api/login', '/api/register']);
+const paths = new Set([...authPaths, '/api/session', '/api/logout', '/api/progress']);
+
+function send(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' });
+  res.end(JSON.stringify(body));
+}
+
+async function parseBody(req) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > maxSaveBytes) return null;
+    chunks.push(chunk);
+  }
+  try {
+    const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+  } catch { return null; }
+}
+
+export function createApi({ origin, database = process.env.POLYGON_DB || defaultDb, clock = Date.now, railway = false }) {
+  const host = new URL(origin);
+  const secure = host.protocol === 'https:';
+  if (origin !== host.origin || (!secure && (host.protocol !== 'http:' ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(host.hostname)))) {
+    throw new Error('Use an exact HTTPS origin without a trailing slash, or HTTP on localhost.');
+  }
+  const cookie = secure ? '__Host-ps_session' : 'ps_dev_' + host.port;
+  if (database !== ':memory:') mkdirSync(dirname(database), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(database);
+  db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=4000;');
+  db.exec([
+    'CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, login TEXT NOT NULL, login_key TEXT UNIQUE NOT NULL,',
+    'salt BLOB NOT NULL, password_hash BLOB NOT NULL, progress TEXT, revision INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0) STRICT;',
+    'CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE, expires INTEGER NOT NULL) STRICT;',
+    'CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);',
+  ].join(' '));
+  const selectUser = db.prepare('SELECT id, login, revision, updated_at, progress FROM players WHERE id=?');
+  const currentUser = db.prepare('SELECT player_id FROM sessions WHERE token_hash=? AND expires>?');
+  const update = db.prepare('UPDATE players SET progress=?, revision=revision+1, updated_at=? WHERE id=? AND revision=?');
+  const dropSession = db.prepare('DELETE FROM sessions WHERE token_hash=?');
+  const sessions = (token, maxAge) => cookie + '=' + token + '; HttpOnly; SameSite=Lax; Path=/' +
+    (secure ? '; Secure' : '') + (maxAge == null ? '' : '; Max-Age=' + maxAge);
+  function account(id) {
+    const row = selectUser.get(id);
+    return { user: { id, login: row.login }, revision: row.revision, updatedAt: row.updated_at,
+      progress: row.progress ? JSON.parse(row.progress) : null };
+  }
+
+  // Bounded work per process, per address and per normalized login.
+  let running = 0;
+  const limits = new Map();
+  function throttle(key, max) {
+    const now = clock();
+    if (limits.size > 2000) {
+      for (const [k,v] of limits) if (v.until <= now) limits.delete(k);
+      if (limits.size > 2000 && !limits.has(key)) return true;
+    }
+    let entry = limits.get(key);
+    if (!entry || entry.until <= now) {
+      entry = { count: 0, until: now + 60_000 };
+      limits.set(key, entry);
+    }
+    return ++entry.count > max;
+  }
+  const dummySalt = randomBytes(16);
+  async function handle(req, res) {
+    const route = req.url;
+    const fail = (status, error) => send(res, status, { error });
+    if (!paths.has(route)) return fail(404, 'missing');
+    if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['x-polygon'] !== '1' ||
+        req.headers['content-type']?.split(';')[0] !== 'application/json') return fail(403, 'origin');
+    const data = await parseBody(req);
+    if (!data) return fail(400, 'invalid');
+    const token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(cookie + '='))?.slice(cookie.length + 1);
+    const tokenHash = digest(token ?? '');
+    if (authPaths.has(route)) {
+      if (typeof data.login !== 'string' || typeof data.password !== 'string') return fail(400, 'invalid');
+      const login = data.login.trim().normalize('NFKC');
+      if (!loginPattern.test(login)) return fail(400, 'badLogin');
+      const length = Array.from(data.password).length;
+      if (length < passwordMin || length > passwordMax) return fail(400, 'badPassword');
+      const key = login.toLowerCase();
+      const proxyIP = req.headers['x-real-ip'];
+      const ip = railway && typeof proxyIP === 'string' && isIP(proxyIP) ? proxyIP : req.socket.remoteAddress;
+      if (running >= 4 || throttle('ip:' + ip, 40) || throttle('login:' + key, 10)) {
+        return fail(429, 'rate');
+      }
+      const register = route === '/api/register';
+      const row = db.prepare('SELECT id,salt,password_hash FROM players WHERE login_key=?').get(key);
+      const salt = register ? randomBytes(16) : row?.salt ?? dummySalt;
+      let secret;
+      running++;
+      try { secret = await hashPassword(data.password, salt); }
+      finally { running--; }
+      const id = register ? randomUUID() : row?.id;
+      if (register) {
+        const created = db.prepare('INSERT INTO players (id,login,login_key,salt,password_hash) VALUES (?,?,?,?,?) ON CONFLICT(login_key) DO NOTHING')
+          .run(id, login, key, salt, secret);
+        if (!created.changes) return fail(409, 'taken');
+      } else if (!row || !timingSafeEqual(secret, row.password_hash)) {
+        return fail(401, 'credentials');
+      }
+      const next = randomBytes(32).toString('base64url');
+      const remember = data.remember === true;
+      db.prepare('DELETE FROM sessions WHERE expires<=?').run(clock());
+      dropSession.run(tokenHash);
+      db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(digest(next), id, clock() + (remember ? sessionSeconds : 43200) * 1000);
+      res.setHeader('Set-Cookie', sessions(next, remember ? sessionSeconds : null));
+      return send(res, 200, account(id));
+    }
+    const id = currentUser.get(tokenHash, clock())?.player_id;
+    if (route === '/api/logout') {
+      if (id && data.userId !== id) return fail(401, 'expired');
+      dropSession.run(tokenHash);
+      res.setHeader('Set-Cookie', sessions('', 0));
+      return send(res, 200, { ok: true });
+    }
+    if (!id) return fail(401, 'expired');
+    if (route === '/api/session') return send(res, 200, account(id));
+    // The cookie chooses the account. The payload must also match, so an old tab
+    // can never submit its pending progress under a newly signed-in account.
+    if (data.userId !== id) return fail(401, 'expired');
+    const progress = readProgress(data.progress);
+    if (!progress || !Number.isSafeInteger(data.revision) || data.revision < 0) return fail(400, 'badSave');
+    const json = JSON.stringify(progress);
+    const result = update.run(json, clock(), id, data.revision);
+    const latest = account(id);
+    if (!result.changes && JSON.stringify(latest.progress) !== json) {
+      return send(res, 409, { error: 'conflict', latest });
+    }
+    return send(res, 200, latest);
+  }
+
+  return {
+    handle(req, res) {
+      return handle(req, res).catch(error => {
+        console.error('Account request failed', error.code ?? error.name);
+        if (!res.headersSent) send(res, 500, { error: 'unavailable' });
+        else res.end();
+      });
+    },
+    close() { db.close(); },
+  };
+}

@@ -10,7 +10,8 @@
 - Every fifth level offers at least one eligible core while any remain. Rerolling preserves the guarantee. Each of the ten shapes has two masteries that work only while that shape is active.
 - The first boss arrives at **2:30**. Encounters are scheduled 90 seconds apart and never overlap. At half health each boss changes its attack pattern. Open the **Field Guide** from the menu or pause screen for counters.
 - Defeat all eight bosses to earn a one-time bonus of **5,000 points and 100 coins**. Collect your rewards or take your current build into **Endless mode**. Waves get denser and stronger bosses return at 60-second intervals.
-- In Endless mode, choose **Save rewards and return to menu** from pause or the upgrade screen to finish the run. Death also settles the full run. Closing the tab loses the active run.
+- In Endless mode, choose **Save rewards and return to menu** from pause or the upgrade screen to finish the run. Death also settles the full run.
+- From campaign victory onward the game checkpoints the score and earned coins locally. After an interruption, open the same address in the same browser profile. Startup credits the last checkpoint and ends that run. The checkpoint contains no live battlefield state.
 
 | Action | Keyboard | Pointer or touch |
 | --- | --- | --- |
@@ -25,21 +26,21 @@
 
 ## Local development
 
-Use Node.js matching Vite's engine range `^20.19.0 || >=22.12.0` and npm. From the project root, install the locked dependencies and start the dev server.
+Use Node.js 24 LTS (tested with 24.13.1) and npm. The account server uses built-in SQLite and direct TypeScript imports. From the project root, install the locked dependencies and start the dev server.
 
 ```bash
 npm ci
 npm run dev
 ```
 
-Open the local URL Vite prints. The single-file plugin uses a relative base, so the local server serves the game at `/`. Use the following commands to build and serve the production version.
+Open [the dev server](http://127.0.0.1:5173/). To build and serve the production game with accounts on [port 4174](http://127.0.0.1:4174/), run the following commands.
 
 ```bash
 npm run build
-npm run preview
+npm start
 ```
 
-Vite bundles the app into `dist/index.html`. You can also open the file directly. Fonts fall back to local system fonts when Google Fonts is unavailable. The dev server, preview server, hosted game and local file can each have separate browser storage. If progress seems missing, reopen the original address in the same browser profile.
+The dev and production servers use `data/polygon.sqlite` by default. Set `POLYGON_DB` to an isolated path for experiments. Sessions and local guest data are separate for each server address. The static `dist/index.html`, GitHub Pages and `npm run preview` only offer guest mode. Export guest progress as JSON before moving to a new address. Import it during initial profile setup.
 
 ## Project map
 
@@ -52,6 +53,8 @@ The game uses React, TypeScript, Vite, Tailwind CSS, Canvas 2D and the Web Audio
 | [engine.ts](../src/game/engine.ts), [aim.ts](../src/game/aim.ts), [bossPatterns.ts](../src/game/bossPatterns.ts) | Update combat, progression, targeting, collision geometry and run state. |
 | [render.ts](../src/game/render.ts), [fx.ts](../src/game/fx.ts), [sfx.ts](../src/game/sfx.ts) | Draw the arena and HUD, pool effects and synthesize audio. |
 | [meta.ts](../src/game/meta.ts), [storage.ts](../src/game/storage.ts) | Save coins, armory purchases, unlocks, scores and preferences in local storage. |
+| [Account dialog](../src/ui/Account.tsx), [sync.ts](../src/account/sync.ts) | Sign in, import guest saves, retry offline changes and resolve competing revisions. |
+| [API](../server/api.mjs), [progress.ts](../src/account/progress.ts) | Manage SQLite players and sessions, validate saves and check ownership and revisions. |
 | [Screens](../src/ui/Screens.tsx), [Shop](../src/ui/Shop.tsx), [Field Guide](../src/ui/FieldGuide.tsx), [Settings](../src/ui/Settings.tsx) | Render the run screens and dialogs. Send actions back through callbacks. |
 
 ## Adding content
@@ -63,18 +66,23 @@ The game uses React, TypeScript, Vite, Tailwind CSS, Canvas 2D and the Web Audio
 
 ### Verification
 
-Run the [regression suite](../scripts/README.md) and the [simulation](../scripts/sim.ts) with the locally installed esbuild binary.
+The recovery tests in `scripts/regression.ts` cross 13 million points, simulate failed storage writes and replay a pending result. The run ID links the score row to the payout. When changing the payout formula, update `Game.result()` so normal and interrupted runs still use the same calculation.
+
+Run the [tests](../scripts/README.md) and the [simulation](../scripts/sim.ts) from the project root.
 
 ```bash
-node scripts/regression.mjs
+npm run typecheck
+npm test
 npx --no-install esbuild scripts/sim.ts --bundle --platform=node | node
 ```
 
-Both use isolated storage and a stub canvas. Check rendering and input in a real browser, including touch controls, the settings dialog and both exits from the campaign. Run a production build after source changes.
+The gameplay tests use a stub canvas. The account tests use a temporary database and local HTTP sessions. Check rendering and input in a real browser, including touch controls, the profile and settings dialogs and both exits from the campaign. Run a production build after source changes.
 
 ### Deployment
 
-The [GitHub Pages workflow](../.github/workflows/deploy.yml) builds with `npm ci` and `npm run build`, then deploys `dist/`. It runs on pushes to `main` and supports manual dispatch. See [vite.config.ts](../vite.config.ts) for the plugin configuration.
+The [GitHub Pages workflow](../.github/workflows/deploy.yml) publishes the guest build from `dist/`. The profile dialog links to [the account server](https://polygon-siege-production.up.railway.app/). To change that link for your own instance, set `POLYGON_ACCOUNT_SITE` to your HTTPS origin when building or update [the default](../vite.config.ts).
+
+Railway builds the [Dockerfile](../Dockerfile) automatically. Attach one persistent volume at `/data`, generate a public domain on port 8080, set `PORT=8080`, and set the service health check to `/healthz`. Keep one replica for SQLite. See [the hosting guide](ACCOUNTS.md) for private backups and trial limits.
 
 ## Project ideas
 

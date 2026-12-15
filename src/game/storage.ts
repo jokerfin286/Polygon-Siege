@@ -1,4 +1,8 @@
+import { SHAPES } from './defs';
+import { loadMeta, saveMeta, type Meta } from './meta';
+
 export interface ScoreRow {
+  runId?: string;
   name: string;
   score: number;
   level: number;
@@ -8,7 +12,13 @@ export interface ScoreRow {
   date: number;
 }
 
+export interface RunResult extends ScoreRow {
+  runId: string;
+  coins: number;
+}
+
 const KEY = 'polygon-siege-scores-v1';
+const PENDING_KEY = 'polygon-siege-pending-result-v1';
 const MUTE_KEY = 'polygon-siege-muted-v1';
 const SHAKE_KEY = 'polygon-siege-shake-v1';
 const BEST_KEY = 'polygon-siege-best-v1';
@@ -19,17 +29,78 @@ export function loadScores(): ScoreRow[] {
     if (!raw) return [];
     const rows = JSON.parse(raw);
     if (!Array.isArray(rows)) return [];
-    return rows.slice(0, 10);
+    return rows.filter(validScore).slice(0, 10);
   } catch { return []; }
 }
 
-export function saveScore(row: ScoreRow): ScoreRow[] {
-  const rows = loadScores();
-  rows.push(row);
-  rows.sort((a, b) => b.score - a.score);
-  const top = rows.slice(0, 10);
-  try { localStorage.setItem(KEY, JSON.stringify(top)); } catch { /* ignore */ }
-  return top;
+function validScore(r: ScoreRow): boolean {
+  return !!r &&
+    typeof r.shape === 'string' && Object.prototype.hasOwnProperty.call(SHAPES, r.shape) &&
+    Number.isFinite(r.time) && r.time >= 0 && r.level > 0 &&
+    [r.score, r.kills, r.level].every(n => Number.isSafeInteger(n) && n >= 0);
+}
+
+function validResult(r: RunResult): boolean {
+  return validScore(r) && typeof r.runId === 'string' && r.runId.length > 0 && r.name === 'YOU' &&
+    [r.coins, r.date].every(n => Number.isSafeInteger(n) && n >= 0);
+}
+
+// Only the earned result is needed for a payout. The size stays constant even
+// in long runs with hundreds of entities on screen.
+function pendingKey(owner?: string) {
+  return owner ? PENDING_KEY + ':' + owner : PENDING_KEY;
+}
+
+export function savePendingResult(result: RunResult, owner?: string): boolean {
+  if (!validResult(result)) return false;
+  try { localStorage.setItem(pendingKey(owner), JSON.stringify(result)); return true; }
+  catch { return false; }
+}
+
+export function loadPendingResult(owner?: string): RunResult | null {
+  try {
+    const raw = localStorage.getItem(pendingKey(owner));
+    if (!raw) return null;
+    const result = JSON.parse(raw);
+    return validResult(result) ? result : null;
+  } catch { return null; }
+}
+
+export function clearPendingResult(runId: string, owner?: string) {
+  try {
+    if (loadPendingResult(owner)?.runId === runId) localStorage.removeItem(pendingKey(owner));
+  } catch { /* a retry is safe for the same payout */ }
+}
+
+// Guest and account results use exactly the same scoring and payout rules.
+export function addResult(result: RunResult, profile: Meta, rows: ScoreRow[], previousBest: number) {
+  const { coins, ...row } = result;
+  const previous = rows.find(s => s.runId === row.runId);
+  const scores = rows.filter(s => s.runId !== row.runId);
+  scores.push(previous && previous.score > row.score ? previous : row);
+  scores.sort((a, b) => b.score - a.score);
+  scores.length = Math.min(scores.length, 10);
+  const best = Math.max(previousBest, scores[0].score);
+  const paid = profile.lastPayout?.runId === row.runId ? profile.lastPayout.coins : 0;
+  const credit = Math.max(0, coins - paid);
+  const meta = {
+    ...profile,
+    coins: profile.coins + credit,
+    lastPayout: { runId: row.runId, coins: Math.max(paid, coins) },
+  };
+  return { meta, scores, best, credit };
+}
+
+export function settleResult(result: RunResult, profile: Meta = loadMeta()) {
+  const { meta, scores, best, credit } = addResult(result, profile, loadScores(), loadBest());
+  let saved = false;
+  try {
+    localStorage.setItem(KEY, JSON.stringify(scores));
+    localStorage.setItem(BEST_KEY, String(best));
+    saved = saveMeta(meta);
+    if (saved) clearPendingResult(result.runId);
+  } catch { /* keep the pending result available for retry */ }
+  return { meta, scores, best, credit, saved };
 }
 
 export function clearScores() {
@@ -38,10 +109,6 @@ export function clearScores() {
 
 export function loadBest(): number {
   try { return parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0; } catch { return 0; }
-}
-
-export function saveBest(v: number) {
-  try { localStorage.setItem(BEST_KEY, String(Math.floor(v))); } catch { /* ignore */ }
 }
 
 export function loadMuted(): boolean {

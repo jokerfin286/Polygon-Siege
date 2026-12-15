@@ -127,18 +127,24 @@ export interface Meta {
   upgrades: Record<string, number>;
   /** consumable reroll tokens, capped at REROLL_MAX */
   rerollStock: number;
+  // Stored with the balance in a single write so a recovery can safely retry.
+  lastPayout?: { runId: string; coins: number };
 }
 
 const KEY = 'polygon-siege-meta-v1';
 
-export function loadMeta(): Meta {
-  const def: Meta = {
+export function newMeta(): Meta {
+  return {
     coins: 0, colorId: 'teal', themeId: 'nebula',
     unlockedColors: COLORS.filter((c) => c.cost === 0).map((c) => c.id),
     unlockedThemes: THEMES.filter((t) => t.cost === 0).map((t) => t.id),
     upgrades: {},
     rerollStock: 0,
   };
+}
+
+export function loadMeta(): Meta {
+  const def = newMeta();
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return def;
@@ -155,12 +161,14 @@ export function loadMeta(): Meta {
       unlockedThemes: Array.from(new Set([...def.unlockedThemes, ...(m.unlockedThemes || [])])),
       upgrades,
       rerollStock: Math.max(0, Math.min(REROLL_MAX, Math.floor(m.rerollStock ?? migrated))),
+      lastPayout: typeof m.lastPayout?.runId === 'string' && Number.isSafeInteger(m.lastPayout.coins) &&
+        m.lastPayout.coins >= 0 ? m.lastPayout : undefined,
     };
   } catch { return def; }
 }
 
 export function saveMeta(m: Meta) {
-  try { localStorage.setItem(KEY, JSON.stringify(m)); } catch { /* ignore */ }
+  try { localStorage.setItem(KEY, JSON.stringify(m)); return true; } catch { return false; }
 }
 
 export function shopCost(def: ShopDef, level: number): number {

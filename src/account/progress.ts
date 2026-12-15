@@ -1,0 +1,86 @@
+import { COLORS, SHOP, THEMES, REROLL_MAX, newMeta, type Meta } from '../game/meta.ts';
+import { SHAPES } from '../game/defs.ts';
+import type { ScoreRow } from '../game/storage.ts';
+
+export interface Progress {
+  version: 1;
+  meta: Meta;
+  scores: ScoreRow[];
+  best: number;
+}
+
+export interface Player { id: string; login: string }
+export interface Account {
+  user: Player;
+  revision: number;
+  updatedAt: number;
+  progress: Progress | null;
+}
+
+export const loginPattern = /^[\p{L}\p{N}][\p{L}\p{N}_-]{2,19}$/u;
+export const passwordMin = 12;
+export const passwordMax = 128;
+export const maxSaveBytes = 32 * 1024;
+
+export function blankProgress(): Progress {
+  return { version: 1, meta: newMeta(), scores: [], best: 0 };
+}
+
+export function hasProgress(p: Progress) {
+  const m = p.meta;
+  return !!(p.best || p.scores.length || m.coins || m.rerollStock || Object.values(m.upgrades).some(Boolean)
+    || m.colorId !== 'teal' || m.themeId !== 'nebula'
+    || COLORS.some(c => c.cost && m.unlockedColors.includes(c.id))
+    || THEMES.some(t => t.cost && m.unlockedThemes.includes(t.id)));
+}
+
+function count(n: unknown, max = Number.MAX_SAFE_INTEGER): n is number {
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= max;
+}
+function isId(id: unknown): id is string {
+  return typeof id === 'string' && /^[a-z0-9-]{1,80}$/i.test(id);
+}
+
+function unlocks(input: unknown, defs: { id: string; cost: number }[]) {
+  if (!Array.isArray(input) || input.length > defs.length ||
+    !input.every(id => defs.some(d => d.id === id))) return null;
+  return defs.filter(d => !d.cost || input.includes(d.id)).map(d => d.id);
+}
+
+// Keep only supported fields when importing a file or accepting a cloud save.
+// This checks the format of a personal save. It does not certify competitive scores.
+export function readProgress(input: unknown): Progress | null {
+  const p = input as Progress;
+  if (p?.version !== 1 || !count(p.best) || !Array.isArray(p.scores) || p.scores.length > 10) return null;
+  const m = p.meta;
+  if (!m || !count(m.coins) || !count(m.rerollStock, REROLL_MAX) || !m.upgrades ||
+      typeof m.upgrades !== 'object' || Array.isArray(m.upgrades)) return null;
+  const unlockedColors = unlocks(m.unlockedColors, COLORS);
+  const unlockedThemes = unlocks(m.unlockedThemes, THEMES);
+  if (!unlockedColors?.includes(m.colorId) || !unlockedThemes?.includes(m.themeId)) return null;
+  const upgrades: Record<string, number> = {};
+  for (const [id, level] of Object.entries(m.upgrades)) {
+    const item = SHOP.find(u => u.id === id);
+    if (!item || !count(level, item.max)) return null;
+    if (level) upgrades[id] = level;
+  }
+  const meta: Meta = {
+    coins: m.coins, colorId: m.colorId, themeId: m.themeId,
+    unlockedColors, unlockedThemes, upgrades, rerollStock: m.rerollStock,
+  };
+  if (m.lastPayout != null) {
+    if (!isId(m.lastPayout.runId) || !count(m.lastPayout.coins)) return null;
+    meta.lastPayout = { runId: m.lastPayout.runId, coins: m.lastPayout.coins };
+  }
+  const scores: ScoreRow[] = [];
+  for (const row of p.scores) {
+    if (!row || !count(row.score) || !count(row.level) || !row.level || !count(row.kills) ||
+        !Number.isFinite(row.time) || row.time < 0 || !count(row.date) ||
+        typeof row.shape !== 'string' || !Object.prototype.hasOwnProperty.call(SHAPES, row.shape) ||
+        (row.runId != null && !isId(row.runId))) return null;
+    const { score, level, time, shape, kills, date, runId } = row;
+    scores.push({ name: 'YOU', score, level, time, shape, kills, date, ...(runId ? { runId } : {}) });
+  }
+  scores.sort((a, b) => b.score - a.score);
+  return { version: 1, meta, scores, best: Math.max(p.best, scores[0]?.score ?? 0) };
+}

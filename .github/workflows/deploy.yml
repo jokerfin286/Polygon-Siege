@@ -22,11 +22,15 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: 'npm'
 
       - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
       - run: npm run build
+        env:
+          POLYGON_ACCOUNT_SITE: ${{ vars.POLYGON_ACCOUNT_SITE }}
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

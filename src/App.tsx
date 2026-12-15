@@ -1,21 +1,58 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Game, type PublicState, setBestCache, getBestCache } from './game/engine';
+import { Game, type PublicState, setBestCache } from './game/engine';
 import { render } from './game/render';
 import { sfx } from './game/sfx';
-import { loadScores, loadMuted, saveMuted, loadBest, loadShakeEnabled, saveShakeEnabled, type ScoreRow } from './game/storage';
+import {
+  loadScores, loadMuted, saveMuted, loadBest, loadShakeEnabled, saveShakeEnabled,
+  addResult, clearPendingResult, loadPendingResult, savePendingResult, settleResult, type RunResult, type ScoreRow,
+} from './game/storage';
 import { loadMeta, saveMeta, buildStartConfig, type Meta } from './game/meta';
 import { StartScreen, LevelUpScreen, PauseScreen, GameOverScreen, CampaignClearScreen, DashButton } from './ui/Screens';
 import { ShopModal } from './ui/Shop';
 import { FieldGuide } from './ui/FieldGuide';
 import { Settings } from './ui/Settings';
 import { loadLang, saveLang, t, type Lang } from './i18n';
+import { api, codeOf } from './account/api';
+import { CloudSave } from './account/sync';
+import { copy } from './account/copy';
+import { AccountDialog, ProfileButton } from './ui/Account';
 
 const INITIAL: PublicState = {
   phase: 'menu', score: 0, best: 0, level: 1, kills: 0, time: 0, hp: 100, maxHp: 100,
   shapeId: 'circle', weapons: ['disc'], choices: [], rerolls: 0, wave: 1, combo: 0, owned: {}, paused: false, coinsEarned: 0, bonusScore: 0, bonusCoins: 0, victory: false, endless: false,
 };
 
+const available = typeof document !== 'undefined' && document.documentElement.dataset.accounts === 'enabled';
+
 export default function App() {
+  const [cloud, setCloud] = useState<CloudSave | null>(null);
+  const [loading, setLoading] = useState(available);
+  const [unreachable, setUnreachable] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  useEffect(() => {
+    if (!available) return;
+    let active = true;
+    api.session().then(account => {
+      if (active) setCloud(new CloudSave(account));
+    }).catch(error => {
+      if (active && codeOf(error) !== 'expired') setUnreachable(true);
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  const switchProfile = useCallback((next: CloudSave | null) => {
+    setCloud(next);
+    setUnreachable(false);
+    setGeneration(n => n + 1);
+  }, []);
+
+  if (loading) return <div role="status" className="grid h-full place-items-center text-cyan-200">{copy(loadLang()).loading}</div>;
+  return <GameShell key={generation} cloud={cloud} onSwitch={switchProfile} unreachable={unreachable} />;
+}
+
+function GameShell({ cloud, onSwitch, unreachable }: {
+  cloud: CloudSave | null; onSwitch: (next: CloudSave | null) => void; unreachable: boolean;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const gameRef = useRef<Game | null>(null);
   const dashRing = useRef<SVGCircleElement | null>(null);
@@ -23,51 +60,81 @@ export default function App() {
   const ptrId = useRef<number | null>(null);
 
   const [st, setSt] = useState<PublicState>(INITIAL);
-  const [scores, setScores] = useState<ScoreRow[]>(() => loadScores());
+  const [scores, setScores] = useState<ScoreRow[]>(() => cloud?.progress?.scores ?? loadScores());
+  const [accountOpen, setAccountOpen] = useState(!!cloud && !cloud.progress);
+  const [best, setBest] = useState(() => cloud?.progress?.best ?? loadBest());
+  const [recovered, setRecovered] = useState<RunResult | null>(null);
+  const [canSave, setCanSave] = useState(true);
+  const [interrupted, setInterrupted] = useState(false);
   const [muted, setMuted] = useState<boolean>(() => loadMuted());
   const [shakeEnabled, setShakeEnabled] = useState(loadShakeEnabled);
   const [highlight, setHighlight] = useState(-1);
-  const [meta, setMeta] = useState<Meta>(() => loadMeta());
+  const [meta, setMeta] = useState<Meta>(() => cloud?.progress?.meta ?? loadMeta());
   const [shopOpen, setShopOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const overlayRef = useRef(false);
-  overlayRef.current = shopOpen || guideOpen || settingsOpen;
+  overlayRef.current = shopOpen || guideOpen || settingsOpen || accountOpen;
   const [lang, setLang] = useState<Lang>(() => loadLang());
   const metaRef = useRef<Meta>(meta);
   metaRef.current = meta;
 
+  const persistMeta = useCallback((next: Meta) => {
+    const stored = cloud?.progress ? cloud.change({ ...cloud.progress, meta: next }) : saveMeta(next);
+    setCanSave(stored);
+    metaRef.current = next;
+    setMeta(next);
+  }, [cloud]);
+
+  useEffect(() => {
+    if (!cloud) return;
+    const retry = () => {
+      if (cloud.snapshot().status === 'offline') void cloud.flush();
+    };
+    retry();
+    const timer = window.setInterval(retry, 15000);
+    window.addEventListener('online', retry);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('online', retry);
+    };
+  }, [cloud]);
+
   /* ---------------- boot: game + loop + input ---------------- */
   useEffect(() => {
-    setBestCache(loadBest());
+    setBestCache(cloud?.progress?.best ?? loadBest());
     try { document.documentElement.lang = loadLang(); } catch { /* ignore */ }
     const canvas = canvasRef.current!;
-    let lastPhase: PublicState['phase'] = 'menu';
-    const g = new Game(canvas, (s) => {
-      if (s.phase !== lastPhase) {
-        lastPhase = s.phase;
-        if (s.phase === 'dead') {
-          const rows = loadScores();
-          setScores(rows);
-          setHighlight(rows.findIndex((r) => r.score === s.score && r.time === s.time && r.kills === s.kills));
-          if (s.coinsEarned > 0) {
-            const next = { ...metaRef.current, coins: metaRef.current.coins + s.coinsEarned };
-            saveMeta(next);
-            metaRef.current = next;
-            setMeta(next);
-          }
-        } else if (s.phase === 'menu') {
-          setScores(loadScores());
-        }
-      }
-      setSt(s);
-    });
+    const g = new Game(canvas, setSt);
     gameRef.current = g;
+    g.onSaveStatus = setCanSave;
+    const owner = cloud?.user.id;
+    g.onCheckpoint = result => savePendingResult(result, owner);
+    g.onResult = result => {
+      const current = cloud?.progress;
+      const saved = current
+        ? addResult(result, current.meta, current.scores, current.best)
+        : settleResult(result, metaRef.current);
+      const stored = cloud && current
+        ? cloud.change({ version: 1, meta: saved.meta, scores: saved.scores, best: saved.best })
+        : 'saved' in saved && saved.saved === true;
+      if (stored && owner) clearPendingResult(result.runId, owner);
+      setScores(saved.scores);
+      setHighlight(saved.scores.findIndex(row => row.runId === result.runId));
+      setBestCache(saved.best);
+      setBest(saved.best);
+      metaRef.current = saved.meta;
+      setMeta(saved.meta);
+      setCanSave(stored);
+    };
+    const pending = cloud && !cloud.progress ? null : loadPendingResult(owner);
+    if (pending) {
+      g.onResult(pending);
+      setRecovered(pending);
+    }
     g.onSpendReroll = () => {
       const next = { ...metaRef.current, rerollStock: Math.max(0, metaRef.current.rerollStock - 1) };
-      saveMeta(next);
-      metaRef.current = next;
-      setMeta(next);
+      persistMeta(next);
     };
     g.lang = loadLang();
     g.applyMeta(buildStartConfig(metaRef.current));
@@ -75,11 +142,26 @@ export default function App() {
 
     let raf = 0;
     let last = performance.now();
+    let failed = false;
     const loop = (t: number) => {
       const dt = (t - last) / 1000;
       last = t;
-      g.frame(dt);
-      render(g, t / 1000);
+      // Keep the React controls available if a frame fails. Retry only after
+      // the player resumes or leaves the interrupted run.
+      if (!failed || g.phase === 'playing' || g.phase === 'menu') {
+        try {
+          g.frame(dt);
+          render(g, t / 1000);
+          if (failed) { failed = false; setInterrupted(false); }
+        } catch (error) {
+          if (!g.victory || g.phase === 'menu' || g.phase === 'dead') throw error;
+          console.error('Polygon Siege frame failed', error);
+          failed = true;
+          if (g.phase === 'playing') g.pause();
+          else g.checkpoint();
+          setInterrupted(true);
+        }
+      }
       // dash UI (direct DOM for 60fps smoothness)
       if (dashRing.current) {
         const cd = g.dashCd;
@@ -154,7 +236,11 @@ export default function App() {
     ro.observe(canvas);
 
     const vis = () => { if (document.hidden) g.pause(); };
+    const checkpoint = () => g.checkpoint();
     document.addEventListener('visibilitychange', vis);
+    window.addEventListener('pagehide', checkpoint);
+    window.addEventListener('error', checkpoint);
+    window.addEventListener('unhandledrejection', checkpoint);
 
     return () => {
       cancelAnimationFrame(raf);
@@ -169,27 +255,29 @@ export default function App() {
       window.removeEventListener('orientationchange', onResize);
       ro.disconnect();
       document.removeEventListener('visibilitychange', vis);
+      window.removeEventListener('pagehide', checkpoint);
+      window.removeEventListener('error', checkpoint);
+      window.removeEventListener('unhandledrejection', checkpoint);
       gameRef.current = null;
     };
-  }, []);
+  }, [cloud, persistMeta]);
 
   /* ---------------- actions ---------------- */
   const play = useCallback(() => {
     sfx.resume();
     sfx.select();
     setHighlight(-1);
+    setRecovered(null);
     const g = gameRef.current;
     if (g) { g.applyMeta(buildStartConfig(metaRef.current)); g.reset(); }
   }, []);
 
   const updateMeta = useCallback((m: Meta) => {
-    saveMeta(m);
-    metaRef.current = m;
-    setMeta(m);
+    persistMeta(m);
     // live-apply cosmetics so the menu reflects the choice immediately
     const g = gameRef.current;
     if (g) { g.applyMeta(buildStartConfig(m)); g.push(); }
-  }, []);
+  }, [persistMeta]);
 
   const changeLang = useCallback((l: Lang) => {
     saveLang(l);
@@ -278,8 +366,15 @@ export default function App() {
       {st.phase === 'playing' && <DashButton onPress={dash} ringRef={dashRing} fillRef={dashFill} />}
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (
-        <StartScreen lang={lang} best={getBestCache()} scores={scores} coins={meta.coins} onPlay={play} onShop={openShop} onLang={changeLang} onGuide={openGuide} onSettings={openSettings} />
+        <StartScreen lang={lang} best={best} scores={scores} coins={meta.coins} recovered={recovered}
+          profile={<>
+            <ProfileButton lang={lang} cloud={cloud} open={() => setAccountOpen(true)} />
+            {unreachable && <span className="w-full text-center text-xs text-amber-200">{copy(lang).sessionFailed}</span>}
+          </>}
+          onPlay={play} onShop={openShop} onLang={changeLang} onGuide={openGuide} onSettings={openSettings} />
       )}
+      {accountOpen && <AccountDialog lang={lang} cloud={cloud} available={available}
+        guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onClose={() => setAccountOpen(false)} />}
       {st.phase === 'menu' && shopOpen && (
         <ShopModal lang={lang} meta={meta} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
       )}
@@ -291,6 +386,11 @@ export default function App() {
       {guideOpen && <FieldGuide lang={lang} onClose={closeGuide} />}
       {st.phase === 'dead' && (
         <GameOverScreen lang={lang} st={st} scores={scores} onRestart={play} onQuit={quit} highlight={highlight} />
+      )}
+      {(!canSave || interrupted) && (
+        <div role="alert" className="pointer-events-none absolute inset-x-3 top-2 z-50 mx-auto max-w-md rounded-xl border border-amber-400/40 bg-slate-950/95 px-3 py-2 text-center text-sm text-amber-200">
+          {!canSave ? t(lang, 'saveUnavailable') : t(lang, 'runInterrupted')}
+        </div>
       )}
     </div>
   );

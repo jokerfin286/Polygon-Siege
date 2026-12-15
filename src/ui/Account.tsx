@@ -1,0 +1,256 @@
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { AccountError, api, codeOf } from '../account/api';
+import { copy, problem } from '../account/copy';
+import { blankProgress, hasProgress, loginPattern, maxSaveBytes, passwordMax, passwordMin,
+  readProgress, type Progress } from '../account/progress';
+import { CloudSave } from '../account/sync';
+import type { Lang } from '../i18n';
+
+declare const __ACCOUNT_SITE__: string;
+const accountSite = typeof __ACCOUNT_SITE__ === 'string' ? __ACCOUNT_SITE__ : '';
+
+interface Props {
+  lang: Lang;
+  cloud: CloudSave | null;
+  available: boolean;
+  guest: Progress;
+  onSwitch: (next: CloudSave | null) => void;
+  onClose: () => void;
+}
+
+const idle = () => () => {};
+const noStatus = () => null;
+function useProfileStatus(cloud: CloudSave | null) {
+  const snapshot = cloud?.snapshot ?? noStatus;
+  return useSyncExternalStore(cloud?.subscribe ?? idle, snapshot, snapshot);
+}
+const primary = 'w-full rounded-xl border border-cyan-300/45 bg-cyan-400/15 px-3 py-3 text-sm font-bold tracking-wide text-cyan-100 transition hover:bg-cyan-400/25 disabled:opacity-50';
+const secondary = 'w-full rounded-xl border border-white/15 bg-white/[0.03] px-3 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-white/10 disabled:opacity-50';
+const field = 'mt-1.5 block w-full rounded-xl border border-white/15 bg-black/35 px-3.5 py-3 text-base text-white outline-none focus:border-cyan-300 focus:ring-2 focus:ring-cyan-400/15';
+
+function ProfileIcon() {
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+    <path d="M12 1.8 21 7v10l-9 5.2L3 17V7Z" strokeLinejoin="round" />
+    <circle cx="12" cy="9.5" r="2.8" />
+    <path d="M6.5 18a5.6 4.5 0 0 1 11 0" />
+  </svg>;
+}
+
+export function ProfileButton({ lang, cloud, open }: Pick<Props, 'lang' | 'cloud'> & { open: () => void }) {
+  const view = useProfileStatus(cloud);
+  const c = copy(lang);
+  return <button onClick={open} className="flex max-w-full items-center gap-2 rounded-xl border border-cyan-300/20 bg-cyan-300/5 px-4 py-2 text-sm text-cyan-100 transition hover:border-cyan-300/50 hover:bg-cyan-400/10">
+    <ProfileIcon />
+    <span className="max-w-40 truncate font-bold">{cloud?.user.login ?? c.account}</span>
+    {view && <span className={'text-xs ' + (view.status === 'synced' ? 'text-emerald-300' : 'text-amber-200')}>{c[view.status]}</span>}
+  </button>;
+}
+
+function Summary({ lang, data, label }: { lang: Lang; data: Progress; label: string }) {
+  const c = copy(lang);
+  const ranks = Object.values(data.meta.upgrades).reduce((a,b) => a+b, 0);
+  return <div className="rounded-2xl border border-white/10 bg-black/25 p-3.5">
+    <h3 className="mb-2 truncate text-sm font-bold text-cyan-200">{label}</h3>
+    <dl className="grid grid-cols-2 gap-3">
+      {([[c.coins, data.meta.coins], [c.best, data.best], [c.upgrades, ranks], [c.rerolls, data.meta.rerollStock]] as const).map(([name,value]) =>
+        <div key={name}><dt className="text-xs text-slate-400">{name}</dt>
+          <dd className="tnum break-all text-base font-bold text-white">{value.toLocaleString(lang)}</dd></div>)}
+    </dl>
+  </div>;
+}
+
+function download(progress: Progress) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(progress)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'polygon-siege-save.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose }: Props) {
+  const c = copy(lang);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const view = useProfileStatus(cloud);
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [username, setUsername] = useState(cloud?.user.login ?? '');
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [checked, setChecked] = useState(false);
+  const [imported, setImported] = useState<Progress | null>(null);
+  const setup = cloud && !cloud.progress;
+  const expired = view?.status === 'expired';
+  const registration = mode === 'register';
+  useEffect(() => {
+    const modal = dialog.current!;
+    modal.showModal();
+    return () => modal.close();
+  }, []);
+
+  async function act(work: () => Promise<void>) {
+    if (busy) return;
+    setError(''); setChecked(false); setBusy(true);
+    try { await work(); }
+    catch (e) {
+      if (cloud && codeOf(e) === 'expired') cloud.expire();
+      else setError(codeOf(e));
+    }
+    finally { setBusy(false); }
+  }
+
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const login = username.trim().normalize('NFKC');
+    const password = String(form.get('password') ?? '');
+    if (!loginPattern.test(login)) return setError('badLogin');
+    if (Array.from(password).length < passwordMin || Array.from(password).length > passwordMax) return setError('badPassword');
+    if (registration && password !== form.get('again')) return setError('mismatch');
+    void act(async () => {
+      const account = await api.authenticate(mode, { login, password, remember: form.has('remember') });
+      try {
+        const session = await api.session();
+        if (session.user.id !== account.user.id) throw new AccountError('different');
+        onSwitch(new CloudSave(session));
+      } catch (e) {
+        if (codeOf(e) === 'expired') throw new AccountError('blocked');
+        throw e;
+      }
+    });
+  }
+
+  async function readFile(file: File) {
+    if (file.size > maxSaveBytes) throw new AccountError('fileTooLarge');
+    const text = await file.text();
+    let data: Progress | null;
+    try { data = readProgress(JSON.parse(text)); }
+    catch { throw new AccountError('badSave'); }
+    if (!data) throw new AccountError('badSave');
+    setImported(data);
+  }
+
+  function begin(data: Progress) {
+    if (!cloud || cloud.progress) return;
+    const valid = readProgress(data);
+    if (!valid) return setError('badSave');
+    cloud.change(valid);
+    onSwitch(cloud);
+  }
+
+  function logout() {
+    if (!cloud) return;
+    void act(async () => {
+      if (cloud.dirty) await cloud.flush();
+      if (cloud.dirty) throw new AccountError('unsynced');
+      await api.logout(cloud.user.id);
+      onSwitch(null);
+    });
+  }
+
+  function sync() {
+    if (!cloud) return;
+    void act(async () => {
+      if (cloud.dirty) {
+        await cloud.flush();
+        if (cloud.dirty && cloud.snapshot().status === 'offline') throw new AccountError('unavailable');
+        return;
+      }
+      const latest = await api.session();
+      if (latest.user.id !== cloud.user.id) throw new AccountError('different');
+      if (latest.revision !== cloud.snapshotRevision) onSwitch(new CloudSave(latest));
+      else setChecked(true);
+    });
+  }
+
+  const exportButton = (data: Progress) => <button type="button" className={secondary} onClick={() => download(data)}>{c.export}</button>;
+  return <dialog ref={dialog} aria-labelledby="account-title" onCancel={e => { e.preventDefault(); if (!busy && !setup) onClose(); }}
+    className="glass anim-in scroll-thin m-auto max-h-[92dvh] w-[min(26rem,94vw)] overflow-y-auto rounded-3xl border border-cyan-300/25 p-5 text-slate-100 backdrop:bg-[#030813]/85 backdrop:backdrop-blur-sm sm:p-6">
+    <header className="mb-4 flex items-center justify-between gap-2">
+      <h2 id="account-title" className="flex min-w-0 items-center gap-2.5 text-xl font-bold text-cyan-100">
+        <span className="rounded-xl border border-cyan-300/25 bg-cyan-300/10 p-2 text-cyan-300"><ProfileIcon /></span>
+        <span className="truncate">{cloud?.user.login || c.title}</span>
+      </h2>
+      {!setup && <button className="h-9 w-9 shrink-0 rounded-xl bg-white/5 text-xl text-slate-300 hover:bg-white/15" disabled={busy} onClick={onClose} aria-label={c.close}>×</button>}
+    </header>
+    <fieldset disabled={busy} className="min-w-0 space-y-3">
+      {!available ? <>
+        <p className="text-sm leading-relaxed text-slate-300">{c.localOnly}</p>
+        <Summary lang={lang} data={guest} label={c.guest} />
+        {exportButton(guest)}
+        {accountSite && <a className={primary + ' block text-center'} href={accountSite} target="_blank" rel="noopener noreferrer">{c.openSite}</a>}
+      </> : !cloud || expired ? <>
+        {!expired && <div className="grid grid-cols-2 rounded-xl border border-white/10 bg-black/30 p-1">
+          {(['login','register'] as const).map(m => <button type="button" key={m} aria-pressed={mode === m}
+            onClick={() => { setMode(m); setError(''); setShow(false); }}
+            className={'rounded-lg py-2 text-sm font-bold transition ' + (mode === m ? 'bg-cyan-300/15 text-cyan-100' : 'text-slate-400 hover:text-white')}>{c[m]}</button>)}
+        </div>}
+        <p className="text-sm leading-relaxed text-slate-300">{expired ? c.loginAgain : c.guestInfo}</p>
+        <form key={mode} method="post" onSubmit={submit} className="space-y-3">
+          <label className="block text-sm font-semibold">{c.username}
+            <input name="username" required readOnly={expired} autoComplete="username" autoCapitalize="off" spellCheck={false}
+              value={username} maxLength={40} onChange={e => setUsername(e.target.value)} className={field} />
+            {registration && <span className="mt-1.5 block text-xs font-normal text-slate-400">{c.loginHint}</span>}
+          </label>
+          <div className="relative">
+            <label className="block text-sm font-semibold">{c.password}
+              <input name="password" required type={show ? 'text' : 'password'} autoComplete={registration ? 'new-password' : 'current-password'}
+                maxLength={256} className={field + ' pr-12'} />
+            </label>
+            <button type="button" className="absolute bottom-1 right-1 rounded-lg p-2.5 text-cyan-200" aria-label={show ? c.shown : c.hidden} aria-pressed={show} onClick={() => setShow(!show)}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                <path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3" />{show && <path d="M3 3 21 21"/>}
+              </svg>
+            </button>
+          </div>
+          {registration && <label className="block text-sm font-semibold">{c.again}
+            <input name="again" required type={show ? 'text' : 'password'} autoComplete="new-password" maxLength={256} className={field} />
+            <span className="mt-1.5 block text-xs font-normal text-slate-400">{c.passwordHint}</span>
+          </label>}
+          <label className="flex items-center gap-2 py-1 text-sm text-slate-200">
+            <input type="checkbox" name="remember" defaultChecked className="h-4 w-4 accent-cyan-300" />{c.remember}
+          </label>
+          <button type="submit" className={primary}>{busy ? c.waiting : c[mode]}</button>
+        </form>
+        {expired && <button className={secondary} onClick={() => onSwitch(null)}>{c.returnGuest}</button>}
+        {!expired && hasProgress(guest) && exportButton(guest)}
+      </> : setup ? <>
+        <h3 className="text-lg font-bold">{c.transfer}</h3>
+        <p className="text-sm text-slate-300">{c.transferInfo}</p>
+        {(imported || hasProgress(guest)) && <>
+          <Summary data={imported ?? guest} label={imported ? c.selected : c.guest} lang={lang} />
+          <button className={primary} onClick={() => begin(imported ?? guest)}>{imported ? c.useFile : c.import}</button>
+        </>}
+        {imported ? <button className={secondary} onClick={() => setImported(null)}>{c.close}</button> :
+          <label className={secondary + ' block cursor-pointer text-center focus-within:ring-2 focus-within:ring-cyan-300'}>{c.fromFile}
+            <input type="file" accept=".json,application/json" className="sr-only" onChange={e => {
+              const file = e.target.files?.[0]; e.target.value = '';
+              if (file) void act(() => readFile(file));
+            }} />
+          </label>}
+        <button className={hasProgress(guest) || imported ? secondary : primary} onClick={() => begin(blankProgress())}>{c.fresh}</button>
+        <button className="w-full py-2 text-sm text-slate-400 hover:text-white" onClick={logout}>{c.logout}</button>
+      </> : view?.conflict ? <>
+        <h3 className="font-bold text-amber-200">{c.choose}</h3>
+        <p className="text-sm text-slate-300">{c.conflictInfo}</p>
+        <Summary data={cloud.progress!} label={c.local} lang={lang} />
+        <button className={secondary} onClick={() => void act(() => cloud.chooseDevice())}>{c.keepLocal}</button>
+        <Summary data={view.conflict.progress!} label={c.server} lang={lang} />
+        <button className={secondary} onClick={() => onSwitch(new CloudSave(cloud.chooseServer()))}>{c.keepCloud}</button>
+        {exportButton(cloud.progress!)}
+      </> : <>
+        <Summary data={cloud.progress!} label={c.progress} lang={lang} />
+        <div role="status" className="rounded-xl bg-white/5 p-3 text-sm text-slate-300">
+          <div className={view?.status === 'synced' ? 'text-emerald-300' : 'text-amber-200'}>{view && c[view.status]}</div>
+          <div className="mt-1 text-xs">{c.saved} · {view?.updatedAt ? new Date(view.updatedAt).toLocaleString(lang) : c.never}</div>
+        </div>
+        <p className="text-sm text-slate-300">{c.ready}</p>
+        <button className={primary} onClick={sync}>{busy ? c.waiting : checked ? c.upToDate : c.sync}</button>
+        {exportButton(cloud.progress!)}
+        <button className={secondary} onClick={logout}>{c.logout}</button>
+      </>}
+    </fieldset>
+    {error && <p role="alert" className="mt-3 text-sm font-semibold text-rose-300">{problem(lang, error)}</p>}
+    {error === 'different' && <button className={secondary + ' mt-3'} onClick={() => onSwitch(null)}>{c.returnGuest}</button>}
+  </dialog>;
+}

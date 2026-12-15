@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { adjacentMount, segmentDistanceSq } from '../src/game/aim';
 import { BOSS_IDS, ENEMIES, EXPANSION_UPGRADES, SHAPES, UPGRADES, WEAPONS } from '../src/game/defs';
 import { RU_ENEMIES, RU_SHAPES, RU_UPGRADES, enemyTactic, t } from '../src/i18n';
-import { THEMES } from '../src/game/meta';
+import { THEMES, loadMeta, saveMeta } from '../src/game/meta';
+import { blankProgress, readProgress } from '../src/account/progress';
 import type { PublicState, Game as GameType } from '../src/game/engine';
 
 const storage = new Map<string, string>();
@@ -54,7 +55,8 @@ const upgrade = (game: GameType, id: string, ranks = 1) => {
 async function main() {
   const { Game } = await import('../src/game/engine');
   const { render } = await import('../src/game/render');
-  const { loadScores, clearScores, loadShakeEnabled, saveShakeEnabled } = await import('../src/game/storage');
+  const { loadScores, clearScores, loadShakeEnabled, saveShakeEnabled, loadBest,
+    addResult, clearPendingResult, loadPendingResult, savePendingResult, settleResult } = await import('../src/game/storage');
   let passed = 0;
   const test = (name: string, run: () => void) => {
     run(); passed++; console.log(`PASS ${name}`);
@@ -453,6 +455,7 @@ async function main() {
       assert.equal(g.endless, true);
       assert.equal(g.owned.dmg, 1);
       assert.equal(loadScores().length, 0);
+      assert.equal(loadPendingResult()?.score, Math.floor(oldScore));
       g.elapsed += 61;
       hooks(g).spawnDirector(1 / 60);
       const boss = g.enemies.find((e) => e.active && e.def.boss)!;
@@ -468,12 +471,149 @@ async function main() {
       else assert.equal(g.phase, ending);
       g.leaveRun();
       assert.equal(g.phase, 'menu');
+      assert.equal(loadPendingResult(), null);
       assert.deepEqual(loadScores().map((row) => row.score), [Math.floor(g.score)]);
       assert.equal(g.coinsEarned, Math.floor(((g.score - 5000) / 100 + g.kills * 0.5) * 1.12) + 100);
       g.reset();
       assert.equal(g.endless, false);
       assert.equal(g.bonusScore, 0);
     }
+  });
+
+  test('Crossing 13 million in Endless survives a reload with one score and one payout', () => {
+    storage.clear();
+    saveMeta({ ...loadMeta(), coins: 375, rerollStock: 2 });
+    const g = game();
+    upgrade(g, 'salvage');
+    g.coinMul = 1.3;
+    clearCampaign(g);
+    g.continueEndless();
+    g.score = 12_999_999;
+    g.checkpoint();
+    assert.equal(loadPendingResult()?.score, 12_999_999);
+    hooks(g).killEnemy(g.spawnEnemy('ecircle', g.px + 80, g.py, 1)!);
+    g.frame(1 / 60);
+    render(g, g.elapsed);
+    assert.ok(g.score > 13_000_000);
+    const pending = loadPendingResult()!;
+    assert.equal(pending.score, Math.floor(g.score));
+    assert.equal(pending.coins, Math.floor(((g.score - 5000) / 100 + g.kills * 0.5) * 1.3 * 1.12) + 100);
+    assert.equal(loadScores().length, 0);
+    assert.equal(loadMeta().coins, 375);
+    assert.equal(settleResult(pending).credit, pending.coins);
+    assert.equal(loadPendingResult(), null);
+    assert.equal(settleResult(pending).credit, 0);
+    assert.equal(loadBest(), pending.score);
+    assert.equal(loadMeta().coins, 375 + pending.coins);
+    assert.equal(loadMeta().rerollStock, 2);
+    assert.deepEqual(loadScores().map(r => r.score), [pending.score]);
+  });
+
+  test('Endless credits only the signed-in player while preserving guest and other player saves', () => {
+    storage.clear();
+    const guest = game();
+    clearCampaign(guest);
+    const guestRun = loadPendingResult()!;
+    const g = game();
+    g.onCheckpoint = result => savePendingResult(result, 'alice');
+    clearCampaign(g);
+    g.continueEndless();
+    g.score = 13_123_456;
+    g.checkpoint();
+    const result = loadPendingResult('alice')!;
+    assert.equal(result.score, 13_123_456);
+    assert.equal(loadPendingResult('bob'), null);
+    assert.deepEqual(loadPendingResult(), guestRun);
+    const p = blankProgress();
+    p.meta.coins = 550;
+    const saved = addResult(result, p.meta, p.scores, p.best);
+    const account = readProgress({ ...p, ...saved })!;
+    assert.equal(account.meta.coins, 550 + result.coins);
+    assert.equal(account.best, result.score);
+    assert.equal(addResult(result, account.meta, account.scores, account.best).credit, 0);
+    clearPendingResult(result.runId, 'alice');
+    assert.equal(loadPendingResult('alice'), null);
+    assert.deepEqual(loadPendingResult(), guestRun);
+    assert.equal(loadMeta().coins, 0);
+    assert.deepEqual(loadScores(), []);
+  });
+
+  test('Checkpoints update on the timer, pause and level-up, never before victory', () => {
+    storage.clear();
+    const g = game();
+    g.pause(); g.checkpoint();
+    assert.equal(loadPendingResult(), null);
+    g.resume();
+    clearCampaign(g);
+    g.continueEndless();
+    for (const pickup of g.pickups) pickup.active = false;
+    g.score += 300;
+    for (let i = 0; i < 62; i++) g.frame(0.05);
+    assert.equal(loadPendingResult()?.score, Math.floor(g.score));
+    g.score += 10;
+    g.pause();
+    assert.equal(loadPendingResult()?.score, Math.floor(g.score));
+    g.resume();
+    for (const p of g.pickups.slice(0, 3)) {
+      Object.assign(p, { active: true, x: g.px, y: g.py, life: 3, v: 50, heal: false });
+    }
+    g.frame(1 / 60);
+    assert.ok(g.pendingLevels > 0);
+    assert.equal(g.phase, 'levelup');
+    assert.equal(loadPendingResult()?.level, g.level);
+    assert.equal(loadPendingResult()?.score, Math.floor(g.score));
+    g.leaveRun();
+    assert.equal(loadPendingResult(), null);
+    assert.equal(loadMeta().coins, g.coinsEarned);
+  });
+
+  test('A failed write leaves a retriable checkpoint and invalid data cannot replace it', () => {
+    storage.clear();
+    const g = game();
+    clearCampaign(g);
+    const pending = loadPendingResult()!;
+    assert.equal(savePendingResult({ ...pending, score: NaN }), false);
+    const write = localStorage.setItem;
+    const status: boolean[] = [];
+    g.onSaveStatus = ok => status.push(ok);
+    try {
+      localStorage.setItem = () => { throw new Error('Storage unavailable'); };
+      g.checkpoint();
+      assert.deepEqual(status, [false]);
+      assert.equal(settleResult(pending).saved, false);
+    } finally { localStorage.setItem = write; }
+    assert.deepEqual(loadPendingResult(), pending);
+    const remove = localStorage.removeItem;
+    try {
+      localStorage.removeItem = () => { throw new Error('Interrupted after credit'); };
+      settleResult(pending);
+    } finally { localStorage.removeItem = remove; }
+    assert.equal(loadMeta().coins, pending.coins);
+    assert.equal(settleResult(loadPendingResult()!).credit, 0);
+    assert.equal(loadScores().length, 1);
+    assert.equal(loadPendingResult(), null);
+    assert.equal(loadMeta().coins, pending.coins);
+    storage.set('polygon-siege-pending-result-v1', '{');
+    assert.equal(loadPendingResult(), null);
+    storage.set('polygon-siege-pending-result-v1', JSON.stringify({ ...pending, coins: -1 }));
+    assert.equal(loadPendingResult(), null);
+    storage.clear();
+  });
+
+  test('Recovery preserves earlier records and purchases even with a damaged score row', () => {
+    storage.clear();
+    const legacy = { name: 'YOU', score: 20_000_000, time: 1600, level: 210, kills: 12000, shape: 'star', date: 1 };
+    storage.set('polygon-siege-scores-v1', JSON.stringify([legacy, null]));
+    saveMeta({ ...loadMeta(), coins: 25, upgrades: { s_hp: 2 } });
+    const g = game();
+    clearCampaign(g);
+    const result = loadPendingResult()!;
+    settleResult(result);
+    assert.equal(loadBest(), legacy.score);
+    assert.deepEqual(loadScores().map(r => r.score), [legacy.score, result.score]);
+    assert.equal(loadMeta().coins, 25 + result.coins);
+    assert.deepEqual(loadMeta().upgrades, { s_hp: 2 });
+    storage.clear();
   });
 
   test('Dash pulse deals damage, collector pulls XP and mortar hits nearby enemies', () => {

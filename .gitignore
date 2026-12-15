@@ -1,0 +1,10 @@
+node_modules/
+.railway/
+*.log
+*.zip
+data/
+*.sqlite
+*.sqlite-*
+.env
+.env.*
+!.env.example
