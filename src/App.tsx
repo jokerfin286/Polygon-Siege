@@ -13,9 +13,12 @@ import { FieldGuide } from './ui/FieldGuide';
 import { Settings } from './ui/Settings';
 import { loadLang, saveLang, t, type Lang } from './i18n';
 import { api, codeOf } from './account/api';
+import { transferUrl } from './account/migration';
 import { CloudSave } from './account/sync';
 import { copy } from './account/copy';
 import { AccountDialog, ProfileButton } from './ui/Account';
+import { RunLog, command, type Ticket } from './ranking/run';
+import { startRanked, Submissions, type RankStatus } from './ranking/client';
 
 const INITIAL: PublicState = {
   phase: 'menu', score: 0, best: 0, level: 1, kills: 0, time: 0, hp: 100, maxHp: 100,
@@ -55,13 +58,24 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const gameRef = useRef<Game | null>(null);
+  const log = useRef<RunLog | null>(null);
+  const [rankStatus, setRankStatus] = useState<RankStatus | null>(null);
+  const [submissions] = useState(() => cloud ? new Submissions(cloud.user.id, setRankStatus) : null);
+  const rankingKey = 'polygon-siege-ranked:' + cloud?.user.id;
+  const [ranked, setRanked] = useState(() => {
+    try { return !!cloud && localStorage.getItem(rankingKey) !== 'off'; }
+    catch { return !!cloud; }
+  });
+  const [starting, setStarting] = useState<'waiting' | 'failed' | null>(null);
+  const launching = useRef(false);
   const dashRing = useRef<SVGCircleElement | null>(null);
   const dashFill = useRef<HTMLDivElement | null>(null);
   const ptrId = useRef<number | null>(null);
 
   const [st, setSt] = useState<PublicState>(INITIAL);
   const [scores, setScores] = useState<ScoreRow[]>(() => cloud?.progress?.scores ?? loadScores());
-  const [accountOpen, setAccountOpen] = useState(!!cloud && !cloud.progress);
+  const [accountOpen, setAccountOpen] = useState((!!cloud && !cloud.progress) || location.href === transferUrl);
+  const [legacy, setLegacy] = useState(available && location.hash === '#from-pages');
   const [best, setBest] = useState(() => cloud?.progress?.best ?? loadBest());
   const [recovered, setRecovered] = useState<RunResult | null>(null);
   const [canSave, setCanSave] = useState(true);
@@ -74,7 +88,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [guideOpen, setGuideOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const overlayRef = useRef(false);
-  overlayRef.current = shopOpen || guideOpen || settingsOpen || accountOpen;
+  overlayRef.current = shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
   const [lang, setLang] = useState<Lang>(() => loadLang());
   const metaRef = useRef<Meta>(meta);
   metaRef.current = meta;
@@ -90,6 +104,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (!cloud) return;
     const retry = () => {
       if (cloud.snapshot().status === 'offline') void cloud.flush();
+      void submissions?.retry();
     };
     retry();
     const timer = window.setInterval(retry, 15000);
@@ -98,7 +113,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       window.clearInterval(timer);
       window.removeEventListener('online', retry);
     };
-  }, [cloud]);
+  }, [cloud, submissions]);
 
   /* ---------------- boot: game + loop + input ---------------- */
   useEffect(() => {
@@ -109,7 +124,12 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     gameRef.current = g;
     g.onSaveStatus = setCanSave;
     const owner = cloud?.user.id;
-    g.onCheckpoint = result => savePendingResult(result, owner);
+    g.onCheckpoint = result => {
+      const saved = savePendingResult(result, owner);
+      const proof = log.current?.proof(result);
+      if (saved && proof) submissions?.checkpoint(proof);
+      return saved;
+    };
     g.onResult = result => {
       const current = cloud?.progress;
       const saved = current
@@ -118,6 +138,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       const stored = cloud && current
         ? cloud.change({ version: 1, meta: saved.meta, scores: saved.scores, best: saved.best })
         : 'saved' in saved && saved.saved === true;
+      if (log.current?.full) setRankStatus('limit');
+      else submissions?.finish(result, log.current?.proof(result));
       if (stored && owner) clearPendingResult(result.runId, owner);
       setScores(saved.scores);
       setHighlight(saved.scores.findIndex(row => row.runId === result.runId));
@@ -150,7 +172,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       // the player resumes or leaves the interrupted run.
       if (!failed || g.phase === 'playing' || g.phase === 'menu') {
         try {
-          g.frame(dt);
+          if (log.current) log.current.frame(g, dt);
+          else g.frame(dt);
           render(g, t / 1000);
           if (failed) { failed = false; setInterrupted(false); }
         } catch (error) {
@@ -260,17 +283,40 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       window.removeEventListener('unhandledrejection', checkpoint);
       gameRef.current = null;
     };
-  }, [cloud, persistMeta]);
+  }, [cloud, persistMeta, submissions]);
 
   /* ---------------- actions ---------------- */
-  const play = useCallback(() => {
+  const launch = useCallback(async (competitive: boolean) => {
+    const g = gameRef.current;
+    if (!g || launching.current) return;
+    launching.current = true;
     sfx.resume();
     sfx.select();
+    let ticket: Ticket | undefined;
+    if (competitive && cloud) {
+      setStarting('waiting');
+      try { ticket = await startRanked(cloud); }
+      catch (error) {
+        if (codeOf(error) === 'expired') cloud.expire();
+        if (gameRef.current === g) setStarting('failed');
+        return;
+      }
+    }
+    if (gameRef.current !== g) return;
+    if (g.phase === 'paused' && g.endless) g.leaveRun();
+    launching.current = false;
+    setStarting(null);
+    log.current = ticket ? new RunLog(ticket) : null;
+    setRankStatus(!ticket && cloud ? 'local' : null);
     setHighlight(-1);
     setRecovered(null);
-    const g = gameRef.current;
-    if (g) { g.applyMeta(buildStartConfig(metaRef.current)); g.reset(); }
-  }, []);
+    g.applyMeta(buildStartConfig(metaRef.current));
+    g.reset(ticket);
+    if (document.hidden) g.pause();
+  }, [cloud]);
+  const play = useCallback(() => {
+    if (!overlayRef.current) void launch(ranked);
+  }, [launch, ranked]);
 
   const updateMeta = useCallback((m: Meta) => {
     persistMeta(m);
@@ -308,15 +354,25 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const quit = useCallback(() => {
     sfx.select();
     gameRef.current?.leaveRun();
+    log.current = null;
   }, []);
 
   const continueEndless = useCallback(() => {
     sfx.select();
+    if (gameRef.current?.phase === 'clear') log.current?.record(command.endless);
     gameRef.current?.continueEndless();
   }, []);
 
-  const pick = useCallback((k: string) => { gameRef.current?.pick(k); }, []);
-  const reroll = useCallback(() => { gameRef.current?.reroll(); }, []);
+  const pick = useCallback((k: string) => {
+    const g = gameRef.current;
+    if (!g || g.phase !== 'levelup') return;
+    const index = g.choices.findIndex(c => c.key === k);
+    if (index >= 0) { log.current?.record(command.pick + index); g.pick(k); }
+  }, []);
+  const reroll = useCallback(() => {
+    const g = gameRef.current;
+    if (g?.phase === 'levelup' && g.rerolls > 0) { log.current?.record(command.reroll); g.reroll(); }
+  }, []);
   const dash = useCallback(() => { gameRef.current?.tryDash(); }, []);
 
   const toggleMute = useCallback(() => setMuted((m) => !m), []);
@@ -367,7 +423,24 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (
         <StartScreen lang={lang} best={best} scores={scores} coins={meta.coins} recovered={recovered}
+          online={available} signedIn={!!cloud} status={rankStatus}
+          options={cloud && <label className="flex items-center gap-2 text-xs text-cyan-100">
+            <input type="checkbox" className="h-4 w-4 accent-cyan-300" checked={ranked} onChange={e => {
+              setRanked(e.target.checked);
+              try { localStorage.setItem(rankingKey, e.target.checked ? 'on' : 'off'); } catch { /* session only */ }
+            }} />
+            {lang === 'ru' ? 'Мировой рейтинг · логин и рекорд видны всем' : 'World ranking · your login and best run are public'}
+          </label>}
           profile={<>
+            {legacy && <div className="flex w-full items-center justify-center gap-2 text-sm text-amber-200">
+              <button className="rounded-xl border border-amber-300/30 bg-amber-300/10 px-4 py-2" onClick={() => setAccountOpen(true)}>
+                {lang === 'ru' ? 'Перенести прогресс с GitHub Pages' : 'Transfer my GitHub Pages save'}
+              </button>
+              <button className="p-2" aria-label={copy(lang).close} onClick={() => {
+                history.replaceState(null, '', location.pathname);
+                setLegacy(false);
+              }}>×</button>
+            </div>}
             <ProfileButton lang={lang} cloud={cloud} open={() => setAccountOpen(true)} />
             {unreachable && <span className="w-full text-center text-xs text-amber-200">{copy(lang).sessionFailed}</span>}
           </>}
@@ -385,8 +458,19 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         onShake={changeShake} onLang={changeLang} onClose={() => setSettingsOpen(false)} />}
       {guideOpen && <FieldGuide lang={lang} onClose={closeGuide} />}
       {st.phase === 'dead' && (
-        <GameOverScreen lang={lang} st={st} scores={scores} onRestart={play} onQuit={quit} highlight={highlight} />
+        <GameOverScreen lang={lang} st={st} scores={scores} onRestart={play} onQuit={quit} highlight={highlight} status={rankStatus} />
       )}
+      {starting && <div className="absolute inset-0 z-50 grid place-items-center bg-slate-950/85 p-4">
+        <div role="status" className="glass max-w-sm space-y-4 rounded-2xl border border-cyan-400/25 p-6 text-center text-sm text-cyan-100">
+          {starting === 'waiting' ? (lang === 'ru' ? 'Подключаемся к рейтингу…' : 'Starting ranked run…') : <>
+            <p>{lang === 'ru' ? 'Рейтинговый старт недоступен. Проверь связь и синхронизацию профиля.' : 'Ranked start unavailable. Check your connection and profile sync.'}</p>
+            <button className="block w-full rounded-xl bg-cyan-400/15 py-3 font-bold" onClick={() => { launching.current = false; void launch(false); }}>
+              {lang === 'ru' ? 'Играть без рейтинга' : 'Play unranked'}
+            </button>
+            <button className="py-1" onClick={() => { launching.current = false; setStarting(null); }}>{lang === 'ru' ? 'Назад' : 'Back'}</button>
+          </>}
+        </div>
+      </div>}
       {(!canSave || interrupted) && (
         <div role="alert" className="pointer-events-none absolute inset-x-3 top-2 z-50 mx-auto max-w-md rounded-xl border border-amber-400/40 bg-slate-950/95 px-3 py-2 text-center text-sm text-amber-200">
           {!canSave ? t(lang, 'saveUnavailable') : t(lang, 'runInterrupted')}

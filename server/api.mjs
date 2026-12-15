@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { isIP } from 'node:net';
+import { ranking } from './ranking.mjs';
 import { loginPattern, passwordMin, passwordMax, readProgress, maxSaveBytes } from '../src/account/progress.ts';
 
 const derive = promisify(scrypt);
@@ -15,7 +16,8 @@ const appRoot = fileURLToPath(new URL('../', import.meta.url));
 const defaultDb = resolve(appRoot, 'data', 'polygon.sqlite');
 const sessionSeconds = 30 * 24 * 3600;
 const authPaths = new Set(['/api/login', '/api/register']);
-const paths = new Set([...authPaths, '/api/session', '/api/logout', '/api/progress']);
+const paths = new Set([...authPaths, '/api/session', '/api/logout', '/api/progress',
+  '/api/leaderboard', '/api/runs/start', '/api/runs/finish']);
 
 function send(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
@@ -23,12 +25,12 @@ function send(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-async function parseBody(req) {
+async function parseBody(req, limit = maxSaveBytes) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > maxSaveBytes) return null;
+    if (size > limit) return null;
     chunks.push(chunk);
   }
   try {
@@ -54,6 +56,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     'CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE, expires INTEGER NOT NULL) STRICT;',
     'CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);',
   ].join(' '));
+  const ranks = ranking(db, clock);
   const selectUser = db.prepare('SELECT id, login, revision, updated_at, progress FROM players WHERE id=?');
   const currentUser = db.prepare('SELECT player_id FROM sessions WHERE token_hash=? AND expires>?');
   const update = db.prepare('UPDATE players SET progress=?, revision=revision+1, updated_at=? WHERE id=? AND revision=?');
@@ -89,7 +92,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     if (!paths.has(route)) return fail(404, 'missing');
     if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['x-polygon'] !== '1' ||
         req.headers['content-type']?.split(';')[0] !== 'application/json') return fail(403, 'origin');
-    const data = await parseBody(req);
+    const data = await parseBody(req, route === '/api/runs/finish' ? 3 * 1024 * 1024 : maxSaveBytes);
     if (!data) return fail(400, 'invalid');
     const token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(cookie + '='))?.slice(cookie.length + 1);
     const tokenHash = digest(token ?? '');
@@ -129,6 +132,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       return send(res, 200, account(id));
     }
     const id = currentUser.get(tokenHash, clock())?.player_id;
+    if (route === '/api/leaderboard') return send(res, 200, ranks.board(id));
     if (route === '/api/logout') {
       if (id && data.userId !== id) return fail(401, 'expired');
       dropSession.run(tokenHash);
@@ -140,6 +144,12 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     // The cookie chooses the account. The payload must also match, so an old tab
     // can never submit its pending progress under a newly signed-in account.
     if (data.userId !== id) return fail(401, 'expired');
+    if (route === '/api/runs/start' || route === '/api/runs/finish') {
+      if (throttle(route + ':' + id, 15)) return fail(429, 'rate');
+      const response = route === '/api/runs/start' ? ranks.start(account(id), data) : await ranks.finish(id, data);
+      if (response.error) return fail(response.error === 'busy' ? 503 : 400, response.error);
+      return send(res, 200, response);
+    }
     const progress = readProgress(data.progress);
     if (!progress || !Number.isSafeInteger(data.revision) || data.revision < 0) return fail(400, 'badSave');
     const json = JSON.stringify(progress);

@@ -31,9 +31,9 @@ export function checkAccount(data: Account): Account {
   return { ...data, progress };
 }
 
-async function request(path: string, body: object) {
+export async function request(path: string, body: object) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
+  const timer = setTimeout(() => controller.abort(), path === 'runs/finish' ? 100_000 : 9000);
   try {
     const response = await fetch('/api/' + path, {
       method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',

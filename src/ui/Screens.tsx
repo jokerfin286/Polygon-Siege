@@ -1,4 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
+import { Leaderboard, RankNotice } from './Leaderboard';
+import type { RankStatus } from '../ranking/client';
 import { BOSS_IDS, CORE_LEVEL_INTERVAL, SHAPES, WEAPONS, SHAPE_ORDER, ENEMIES, TOTAL_TIERS, UPGRADES, shapeVertices, type UpgDef, type ShapeDef } from '../game/defs';
 import type { PublicState } from '../game/engine';
 import type { RunResult, ScoreRow } from '../game/storage';
@@ -56,7 +58,8 @@ export function LangToggle({ lang, onChange, className = '' }: { lang: Lang; onC
 
 /* ------------------------------------------------------- */
 
-export function StartScreen({ lang, best, scores, coins, recovered, profile, onPlay, onShop, onLang, onGuide, onSettings }: {
+export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, status, options, onPlay, onShop, onLang, onGuide, onSettings }: {
+  online: boolean; signedIn: boolean; status: RankStatus | null; options: ReactNode;
   profile: ReactNode;
   lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
   onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
@@ -101,6 +104,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onP
               {best > 0 ? t(lang, 'best', { n: best.toLocaleString() }) : t(lang, 'firstRun')}
             </span>
           </button>
+          {options}
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               onClick={onShop}
@@ -131,6 +135,8 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onP
           </div>
         </div>
 
+        <RankNotice lang={lang} status={status} />
+        <Leaderboard lang={lang} scores={scores} online={online} signedIn={signedIn} status={status} />
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <div className="rounded-2xl border border-white/10 bg-black/25 p-4">
             <h3 className="font-display text-xs tracking-[0.25em] text-cyan-300/80">{t(lang, 'yourCores')}</h3>
@@ -177,7 +183,6 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onP
                 {t(lang, 'guideEnemies')} / {t(lang, 'guideBosses')} &gt;
               </button>
             </div>
-            <HighScores lang={lang} scores={scores} />
           </div>
         </div>
         <p className="mt-4 text-center text-[11px] text-slate-400">{t(lang, 'footer', { n: BOSS_IDS.length })}</p>
@@ -457,7 +462,8 @@ export function CampaignClearScreen({ lang, st, onContinue, onQuit }: {
   );
 }
 
-export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight }: {
+export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight, status }: {
+  status: RankStatus | null;
   lang: Lang; st: PublicState; scores: ScoreRow[]; onRestart: () => void; onQuit: () => void; highlight: number;
 }) {
   useEffect(() => {
@@ -521,6 +527,7 @@ export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight 
           </div>
         </div>
         <div className="mt-4">
+          <RankNotice lang={lang} status={status} />
           <HighScores lang={lang} scores={scores} highlight={highlight} />
         </div>
         <div className="mt-4 space-y-2">

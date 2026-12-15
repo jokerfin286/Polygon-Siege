@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node server/dev.mjs",
     "start": "node server/start.mjs",
-    "test": "node scripts/regression.mjs && node --test scripts/accounts.test.mjs scripts/hosting.test.mjs",
+    "test:long": "node scripts/long-ranking.mjs",
+    "test": "node scripts/regression.mjs && node --test scripts/accounts.test.mjs scripts/hosting.test.mjs scripts/ranking.test.mjs",
     "typecheck": "tsc --noEmit",
     "build": "vite build",
     "preview": "vite preview"

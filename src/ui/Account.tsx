@@ -4,10 +4,9 @@ import { copy, problem } from '../account/copy';
 import { blankProgress, hasProgress, loginPattern, maxSaveBytes, passwordMax, passwordMin,
   readProgress, type Progress } from '../account/progress';
 import { CloudSave } from '../account/sync';
-import type { Lang } from '../i18n';
-
-declare const __ACCOUNT_SITE__: string;
-const accountSite = typeof __ACCOUNT_SITE__ === 'string' ? __ACCOUNT_SITE__ : '';
+import { t, type Lang } from '../i18n';
+import { accountSite, importProgress, pages, transferUrl } from '../account/migration';
+import { importGuest } from '../game/storage';
 
 interface Props {
   lang: Lang;
@@ -79,9 +78,31 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
   const [error, setError] = useState('');
   const [checked, setChecked] = useState(false);
   const [imported, setImported] = useState<Progress | null>(null);
+  const source = useRef<Window | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const ru = lang === 'ru';
+  const fromPages = location.href === transferUrl;
+  const onServer = location.origin === accountSite && available;
+  const current = cloud?.progress ?? guest;
   const setup = cloud && !cloud.progress;
   const expired = view?.status === 'expired';
   const registration = mode === 'register';
+  useEffect(() => {
+    if (!onServer) return;
+    const receive = (event: MessageEvent) => {
+      if (!source.current || event.source !== source.current || event.origin !== pages.origin ||
+          event.data?.type !== 'polygon-siege-save-v1') return;
+      const save = readProgress(event.data.progress);
+      if (!save) { setError('badSave'); return; }
+      source.current.close();
+      source.current = null;
+      setError('');
+      setWaiting(false);
+      setImported(save);
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [onServer]);
   useEffect(() => {
     const modal = dialog.current!;
     modal.showModal();
@@ -138,6 +159,19 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
     onSwitch(cloud);
   }
 
+  function useImport(data: Progress) {
+    if (cloud?.dirty) return setError('unsynced');
+    const chosen = setup ? data : importProgress(current, data);
+    if (cloud) {
+      if (setup) begin(chosen);
+      else { cloud.change(chosen); onSwitch(cloud); }
+    } else {
+      if (!importGuest(chosen.meta, chosen.scores, chosen.best)) return setError('storage');
+      onSwitch(null);
+    }
+    if (location.hash === '#from-pages') history.replaceState(null, '', location.pathname);
+  }
+
   function logout() {
     if (!cloud) return;
     void act(async () => {
@@ -164,6 +198,23 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
   }
 
   const exportButton = (data: Progress) => <button type="button" className={secondary} onClick={() => download(data)}>{c.export}</button>;
+  const loadSave = <div className="space-y-2 rounded-xl border border-cyan-300/15 p-3">
+    {onServer && <button type="button" className={secondary} onClick={() => {
+      source.current = window.open(transferUrl, '_blank');
+      setWaiting(true);
+    }}>{ru ? 'Перенести с GitHub Pages' : 'Transfer from GitHub Pages'}</button>}
+    {waiting && <p className="text-xs text-slate-300">{ru
+      ? 'Подтверди перенос в старой вкладке. Если она не открылась, скачай там файл и загрузи его здесь.'
+      : 'Confirm in the old tab. If it did not open, download the old save and load it here.'}
+      {' '}<a className="text-cyan-200 underline" href={transferUrl} target="_blank" rel="noopener noreferrer">GitHub Pages</a>
+    </p>}
+    <label className={secondary + ' block cursor-pointer text-center focus-within:ring-2 focus-within:ring-cyan-300'}>{c.fromFile}
+      <input type="file" accept=".json,application/json" className="sr-only" onChange={e => {
+        const file = e.target.files?.[0]; e.target.value = '';
+        if (file) void act(() => readFile(file));
+      }} />
+    </label>
+  </div>;
   return <dialog ref={dialog} aria-labelledby="account-title" onCancel={e => { e.preventDefault(); if (!busy && !setup) onClose(); }}
     className="glass anim-in scroll-thin m-auto max-h-[92dvh] w-[min(26rem,94vw)] overflow-y-auto rounded-3xl border border-cyan-300/25 p-5 text-slate-100 backdrop:bg-[#030813]/85 backdrop:backdrop-blur-sm sm:p-6">
     <header className="mb-4 flex items-center justify-between gap-2">
@@ -175,11 +226,32 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
     </header>
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       {!available ? <>
-        <p className="text-sm leading-relaxed text-slate-300">{c.localOnly}</p>
+        <p className="text-sm leading-relaxed text-slate-300">{fromPages ?
+          (ru ? 'Сверь прогресс и отправь копию в игру на Railway. Исходное сохранение останется здесь. Можно также скачать файл.' :
+            'Check your save and send a copy to the game on Railway. The original stays here. You can also download a file.') : c.localOnly}</p>
         <Summary lang={lang} data={guest} label={c.guest} />
+        {fromPages && window.opener && hasProgress(guest) && <button className={primary} onClick={() => {
+          window.opener.postMessage({ type: 'polygon-siege-save-v1', progress: guest }, accountSite);
+        }}>{ru ? 'Отправить копию в игру' : 'Send a copy to the game'}</button>}
+        {fromPages && !hasProgress(guest) && <p className="text-xs text-amber-200">{ru
+          ? 'Нет сохранения. Открой эту страницу на прежнем устройстве и в том же браузере.'
+          : 'No save found. Open this page in the original browser on the same device.'}</p>}
         {exportButton(guest)}
         {accountSite && <a className={primary + ' block text-center'} href={accountSite} target="_blank" rel="noopener noreferrer">{c.openSite}</a>}
+      </> : imported && !expired && !view?.conflict ? <>
+        <Summary data={imported} label={ru ? 'Выбранное сохранение' : 'Selected save'} lang={lang} />
+        {!setup && hasProgress(current) && <>
+          <Summary data={current} label={cloud ? c.progress : c.guest} lang={lang} />
+          <p className="text-sm text-amber-200">{ru ?
+            'Монеты, жетоны и покупки заменятся выбранными. Останутся десять лучших личных результатов из обеих копий. Скачай резервную копию перед заменой.' :
+            'Coins, tokens and purchases will be replaced. The ten best personal scores from both saves will remain. Download a backup first.'}</p>
+          {exportButton(current)}
+        </>}
+        <p className="text-xs text-slate-300">{ru ? 'Старые рекорды останутся личными.' : 'Old scores stay private.'}</p>
+        <button className={primary} onClick={() => useImport(imported)}>{cloud ? c.useFile : (ru ? 'Сохранить для гостя на этом устройстве' : 'Save as guest on this device')}</button>
+        <button className={secondary} onClick={() => setImported(null)}>{ru ? 'Отмена' : 'Cancel'}</button>
       </> : !cloud || expired ? <>
+        {!expired && location.hash === '#from-pages' && loadSave}
         {!expired && <div className="grid grid-cols-2 rounded-xl border border-white/10 bg-black/30 p-1">
           {(['login','register'] as const).map(m => <button type="button" key={m} aria-pressed={mode === m}
             onClick={() => { setMode(m); setError(''); setShow(false); }}
@@ -214,21 +286,16 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
         </form>
         {expired && <button className={secondary} onClick={() => onSwitch(null)}>{c.returnGuest}</button>}
         {!expired && hasProgress(guest) && exportButton(guest)}
+        {!expired && location.hash !== '#from-pages' && loadSave}
       </> : setup ? <>
         <h3 className="text-lg font-bold">{c.transfer}</h3>
         <p className="text-sm text-slate-300">{c.transferInfo}</p>
-        {(imported || hasProgress(guest)) && <>
-          <Summary data={imported ?? guest} label={imported ? c.selected : c.guest} lang={lang} />
-          <button className={primary} onClick={() => begin(imported ?? guest)}>{imported ? c.useFile : c.import}</button>
+        {hasProgress(guest) && <>
+          <Summary data={guest} label={c.guest} lang={lang} />
+          <button className={primary} onClick={() => begin(guest)}>{c.import}</button>
         </>}
-        {imported ? <button className={secondary} onClick={() => setImported(null)}>{c.close}</button> :
-          <label className={secondary + ' block cursor-pointer text-center focus-within:ring-2 focus-within:ring-cyan-300'}>{c.fromFile}
-            <input type="file" accept=".json,application/json" className="sr-only" onChange={e => {
-              const file = e.target.files?.[0]; e.target.value = '';
-              if (file) void act(() => readFile(file));
-            }} />
-          </label>}
-        <button className={hasProgress(guest) || imported ? secondary : primary} onClick={() => begin(blankProgress())}>{c.fresh}</button>
+        {loadSave}
+        <button className={hasProgress(guest) ? secondary : primary} onClick={() => begin(blankProgress())}>{c.fresh}</button>
         <button className="w-full py-2 text-sm text-slate-400 hover:text-white" onClick={logout}>{c.logout}</button>
       </> : view?.conflict ? <>
         <h3 className="font-bold text-amber-200">{c.choose}</h3>
@@ -246,11 +313,12 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
         </div>
         <p className="text-sm text-slate-300">{c.ready}</p>
         <button className={primary} onClick={sync}>{busy ? c.waiting : checked ? c.upToDate : c.sync}</button>
+        {loadSave}
         {exportButton(cloud.progress!)}
         <button className={secondary} onClick={logout}>{c.logout}</button>
       </>}
     </fieldset>
-    {error && <p role="alert" className="mt-3 text-sm font-semibold text-rose-300">{problem(lang, error)}</p>}
+    {error && <p role="alert" className="mt-3 text-sm font-semibold text-rose-300">{error === 'storage' ? t(lang, 'saveUnavailable') : problem(lang, error)}</p>}
     {error === 'different' && <button className={secondary + ' mt-3'} onClick={() => onSwitch(null)}>{c.returnGuest}</button>}
   </dialog>;
 }

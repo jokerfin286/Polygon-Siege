@@ -1,0 +1,64 @@
+import { Game } from '../src/game/engine.ts';
+import { hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
+
+const noop = () => {};
+
+export function headlessGame() {
+  const canvas = {
+    getContext: () => ({ setTransform: noop }),
+    getBoundingClientRect: () => ({ width: 1200, height: 900 }),
+  };
+  const game = new Game(canvas, noop);
+  game.onCheckpoint = () => true;
+  // Hit stop is simulation state. Particles, sound and the camera don't affect inputs.
+  for (const effect of ['update', 'burst', 'lightning', 'beam', 'ring', 'text', 'doFlash', 'addShake']) {
+    game.fx[effect] = noop;
+  }
+  return game;
+}
+
+export function validProof({ ticks, actions, outcome }) {
+  return Number.isSafeInteger(ticks) && ticks > 0 && ticks <= maxTicks &&
+    Array.isArray(actions) && actions.length > 0 && actions.length <= maxInputs &&
+    actions.every(n => Number.isSafeInteger(n) && n >= 0 && n < (ticks + 1) * radix) &&
+    typeof outcome?.shape === 'string' && outcome.shape.length <= 32 &&
+    ['score','level','ms','kills'].every(k => Number.isSafeInteger(outcome[k]) && outcome[k] >= 0);
+}
+
+function apply(game, code) {
+  if (code < 63 * 63 && game.phase === 'playing') game.rankedMove = move(code);
+  else if (code === command.dash && game.phase === 'playing') game.tryDash();
+  else if (code >= command.pick && code < command.reroll && game.phase === 'levelup') {
+    const choice = game.choices[code - command.pick];
+    if (!choice) return false;
+    game.pick(choice.key);
+  } else if (code === command.reroll && game.phase === 'levelup' && game.rerolls > 0) game.reroll();
+  else if (code === command.endless && game.phase === 'clear') game.continueEndless();
+  else return false;
+  return true;
+}
+
+export function replay(ticket, config, proof) {
+  if (!validProof(proof) || ticket.runId !== proof.runId) return null;
+  let result;
+  const game = headlessGame();
+  game.onResult = r => { result = summary(r); };
+  game.applyMeta(config);
+  game.reset(ticket);
+  const { ticks, actions, outcome } = proof;
+  let i = 0, at = Math.floor(actions[0] / radix);
+  for (let tick = 0; tick <= ticks; tick++) {
+    while (i < actions.length && at === tick) {
+      if (!apply(game, actions[i++] % radix)) return null;
+      if (i < actions.length) at += Math.floor(actions[i] / radix);
+    }
+    if (tick === ticks) break;
+    if (game.phase !== 'playing' || !game.rankedMove) return null;
+    game.frame(1 / hz);
+  }
+  if (i !== actions.length) return null;
+  // A checkpoint is payable only after all campaign bosses have been defeated.
+  if (!result && game.victory) game.leaveRun();
+  if (!result || !Object.keys(result).every(k => result[k] === outcome[k])) return null;
+  return result;
+}

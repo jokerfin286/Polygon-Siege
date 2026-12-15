@@ -80,13 +80,15 @@ The gameplay tests use a stub canvas. The account tests use a temporary database
 
 ### Deployment
 
-The [GitHub Pages workflow](../.github/workflows/deploy.yml) publishes the guest build from `dist/`. The profile dialog links to [the account server](https://polygon-siege-production.up.railway.app/). To change that link for your own instance, set `POLYGON_ACCOUNT_SITE` to your HTTPS origin when building or update [the default](../vite.config.ts).
+The [GitHub Pages workflow](../.github/workflows/deploy.yml) publishes a static build. On this project's Pages origin it redirects to [the account server](https://polygon-siege-production.up.railway.app/). Use `?transfer=1` for the old save or `?guest=1` for local play. For a fork, change the Pages URL in [migration.ts](../src/account/migration.ts) and set `POLYGON_ACCOUNT_SITE` to the server's HTTPS origin at build time.
+
+The [input journal](../src/ranking/run.ts) uses 60 simulation ticks per second. Increment `rules` when changing the simulation or action format. The server verifies main game runs in [worker threads](../server/verify-worker.mjs). To review a standing record on the matching server revision, run `node server/review.mjs LOGIN`.
 
 Railway builds the [Dockerfile](../Dockerfile) automatically. Attach one persistent volume at `/data`, generate a public domain on port 8080, set `PORT=8080`, and set the service health check to `/healthz`. Keep one replica for SQLite. See [the hosting guide](ACCOUNTS.md) for private backups and trial limits.
 
 ## Project ideas
 
-The existing roadmap includes additional shapes, weapons, enemies and bosses, more themes and effects, balance work, expanded audio, automated tests and possible online leaderboards. A Unity prototype for PC and mobile is also exploratory. This repository contains the browser version.
+The existing roadmap includes additional shapes, weapons, enemies and bosses, more themes and effects, balance work, expanded audio and automated tests. A Unity prototype for PC and mobile is also exploratory. This repository contains the browser version.
 
 <details>
 <summary>Possible Unity port</summary>

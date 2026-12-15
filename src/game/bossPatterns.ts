@@ -1,4 +1,4 @@
-import { segmentDistanceSq } from './aim';
+import { segmentDistanceSq } from './aim.ts';
 
 interface Strand {
   x1: number;

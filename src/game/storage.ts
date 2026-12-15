@@ -1,5 +1,5 @@
-import { SHAPES } from './defs';
-import { loadMeta, saveMeta, type Meta } from './meta';
+import { SHAPES } from './defs.ts';
+import { loadMeta, saveMeta, type Meta } from './meta.ts';
 
 export interface ScoreRow {
   runId?: string;
@@ -105,6 +105,22 @@ export function settleResult(result: RunResult, profile: Meta = loadMeta()) {
 
 export function clearScores() {
   try { localStorage.removeItem(KEY); } catch { /* ignore */ }
+}
+
+export function importGuest(meta: Meta, scores: ScoreRow[], best: number): boolean {
+  try {
+    const old = [KEY, BEST_KEY].map(key => [key, localStorage.getItem(key)] as const);
+    try {
+      localStorage.setItem(KEY, JSON.stringify(scores));
+      localStorage.setItem(BEST_KEY, String(best));
+      if (saveMeta(meta)) return true;
+    } catch { /* restore old records if the import cannot be persisted */ }
+    for (const [key, value] of old) {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+  } catch { /* storage blocked */ }
+  return false;
 }
 
 export function loadBest(): number {

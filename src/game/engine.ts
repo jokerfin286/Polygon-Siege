@@ -1,14 +1,14 @@
 import {
   SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CORE_LEVEL_INTERVAL, buildPool,
   type EnemyDef, type WeaponId, type UpgDef, type PoolEntry,
-} from './defs';
-import { FX } from './fx';
-import { sfx } from './sfx';
-import { savePendingResult, settleResult, type RunResult } from './storage';
-import { THEMES, type ThemeDef, type StartConfig } from './meta';
-import { t as tr, shapeName, enemyName, type Lang } from '../i18n';
-import { adjacentMount, adjacentSlot, aimAngle, segmentDistanceSq, type WeaponMount } from './aim';
-import { eclipsePattern, webPattern, patternHits, type BossPattern } from './bossPatterns';
+} from './defs.ts';
+import { FX } from './fx.ts';
+import { sfx } from './sfx.ts';
+import { savePendingResult, settleResult, type RunResult } from './storage.ts';
+import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
+import { t as tr, shapeName, enemyName, type Lang } from '../i18n.ts';
+import { adjacentMount, adjacentSlot, aimAngle, segmentDistanceSq, type WeaponMount } from './aim.ts';
+import { eclipsePattern, webPattern, patternHits, type BossPattern } from './bossPatterns.ts';
 
 export type Phase = 'menu' | 'playing' | 'paused' | 'levelup' | 'clear' | 'dead';
 
@@ -130,6 +130,19 @@ export class Game {
   onSaveStatus?: (saved: boolean) => void;
   private stateT = 0;
   private runId = '';
+  private seed: number | null = null;
+  rankedMove: [number, number] | null = null;
+
+  // Only gameplay consumes this per-run stream. Sound, stars and particles
+  // use their own randomness and are not required to reproduce a result.
+  private random() {
+    if (this.seed === null) return Math.random();
+    let n = this.seed = (this.seed + 0x6d2b79f5) | 0;
+    n = Math.imul(n ^ n >>> 15, n | 1);
+    n ^= n + Math.imul(n ^ n >>> 7, n | 61);
+    return ((n ^ n >>> 14) >>> 0) / 4294967296;
+  }
+  private range(a: number, b: number) { return a + this.random() * (b - a); }
   private checkpointTimer = 0;
   private checkpointScore = 0;
 
@@ -226,9 +239,9 @@ export class Game {
   resize() {
     const c = this.canvas;
     const rect = c.getBoundingClientRect();
-    const w = Math.max(320, Math.round(rect.width || window.innerWidth));
-    const h = Math.max(320, Math.round(rect.height || window.innerHeight));
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(320, Math.round(rect.width || globalThis.innerWidth));
+    const h = Math.max(320, Math.round(rect.height || globalThis.innerHeight));
+    this.dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
     if (this.W === w && this.H === h && this.canvas.width === Math.floor(w * this.dpr)) return;
     c.width = Math.floor(w * this.dpr);
     c.height = Math.floor(h * this.dpr);
@@ -236,19 +249,29 @@ export class Game {
 
     // Zoom out on small screens so there is room to manoeuvre; the world is
     // always noticeably larger than the visible slice and a camera follows you.
-    const smallSide = Math.min(w, h);
-    const zoom = clamp(smallSide / 900, 0.6, 1);
-    this.viewScale = zoom;
-    const viewW = w / zoom, viewH = h / zoom;
-    this.worldW = Math.round(Math.max(1200, viewW * 1.85));
-    this.worldH = Math.round(Math.max(900, viewH * 1.85));
+    this.sizeArena();
 
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.stars = [];
     const n = Math.floor((w * h) / 8500);
     for (let i = 0; i < n; i++) this.stars.push({ x: Math.random() * w, y: Math.random() * h, z: rnd(0.3, 1) });
-    this.px = clamp(this.px, 30, this.worldW - 30); this.py = clamp(this.py, 30, this.worldH - 30);
+    if (this.seed === null) {
+      this.px = clamp(this.px, 30, this.worldW - 30); this.py = clamp(this.py, 30, this.worldH - 30);
+    }
     this.centerCamera();
+  }
+
+  private sizeArena() {
+    const zoom = clamp(Math.min(this.W, this.H) / 900, 0.6, 1);
+    // Resizing the window must not move entities or change ranked spawn points.
+    if (this.seed !== null) {
+      this.worldW = 2220; this.worldH = 1665;
+      this.viewScale = Math.max(zoom, this.W / 1600, this.H / 1200);
+    } else {
+      this.viewScale = zoom;
+      this.worldW = Math.round(Math.max(1200, this.W / zoom * 1.85));
+      this.worldH = Math.round(Math.max(900, this.H / zoom * 1.85));
+    }
   }
 
   private centerCamera() {
@@ -268,8 +291,12 @@ export class Game {
 
   /* ------------------------------------------------ setup */
 
-  reset() {
-    this.runId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+  reset(ticket?: { runId: string; seed: number }) {
+    this.seed = ticket?.seed ?? null;
+    this.rankedMove = null;
+    this.eid = 1; this.aimA = this.moveX = this.moveY = this.stateT = 0;
+    this.sizeArena();
+    this.runId = ticket?.runId ?? globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
     this.checkpointTimer = this.checkpointScore = 0;
     this.fx.reset();
     for (const e of this.enemies) e.active = false;
@@ -299,7 +326,7 @@ export class Game {
     this.score = 0; this.level = 1; this.xp = 0; this.xpNeed = 8;
     this.kills = 0; this.elapsed = 0; this.combo = 0; this.comboT = 0; this.bestCombo = 0;
     this.spawnT = 0.5; this.bossT = 150; this.bossCount = 0; this.wave = 1;
-    this.bossRotation = Math.floor(Math.random() * BOSS_IDS.length);
+    this.bossRotation = Math.floor(this.random() * BOSS_IDS.length);
     this.invuln = 1; this.dashCd = 0; this.dashT = 0; this.hasDash = false;
     this.pendingLevels = 0; this.choices = []; this.rerolls = this.rerollTokens;
     this.timeScale = 1; this.slowT = 0;
@@ -505,7 +532,7 @@ export class Game {
       const candidates = reserveCore && i === 0 ? bag.filter((choice) => choice.def.kind === 'shape') : bag;
       let total = 0;
       for (const b of candidates) total += wgt[b.def.rarity];
-      let r = Math.random() * total;
+      let r = this.random() * total;
       let choice = candidates[0];
       for (const candidate of candidates) {
         r -= wgt[candidate.def.rarity];
@@ -675,8 +702,7 @@ export class Game {
 
   /* ------------------------------------------------ player */
 
-  private updatePlayer(dt: number) {
-    const st = this.stats!;
+  readMovement(): [number, number] {
     let ix = 0, iy = 0;
     const k = this.keys;
     if (k.has('a') || k.has('arrowleft')) ix -= 1;
@@ -690,6 +716,13 @@ export class Game {
     }
     const mag = Math.hypot(ix, iy);
     if (mag > 1) { ix /= mag; iy /= mag; }
+    return [ix, iy];
+  }
+
+  private updatePlayer(dt: number) {
+    const st = this.stats!;
+    const [ix, iy] = this.rankedMove ?? this.readMovement();
+    const mag = Math.hypot(ix, iy);
     this.moveX = ix; this.moveY = iy;
 
     const accel = 2600;
@@ -697,7 +730,7 @@ export class Game {
     if (this.dashT > 0) {
       const ds = st.speed * 3.1;
       this.pvx = this.dashDx * ds; this.pvy = this.dashDy * ds;
-      if (Math.random() < 0.9) {
+      if (this.random() < 0.9) {
         this.fx.burst(this.px, this.py, 2, SHAPES[this.shapeId].accent, { spd: 90, size: 3.4, life: 0.3, drag: 0.86 });
       }
     } else {
@@ -763,7 +796,7 @@ export class Game {
         for (let i = 0; i < st.turret; i++) {
           const h = this.freeHelper();
           if (!h) break;
-          const a = Math.random() * 6.28;
+          const a = this.random() * 6.28;
           h.active = true; h.kind = 0; h.r = 13; h.color = '#fbbf24';
           h.x = clamp(this.px + Math.cos(a) * 60, 20, this.worldW - 20);
           h.y = clamp(this.py + Math.sin(a) * 60, 20, this.worldH - 20);
@@ -1026,7 +1059,7 @@ export class Game {
         this.fx.beam(ox, oy, x2, y2, bw, col, 0.16);
         for (const e of this.enemies) {
           if (!e.active || segmentDistanceSq(e.x, e.y, ox, oy, x2, y2) > (e.r + bw) ** 2) continue;
-          const crit = Math.random() < st.crit;
+          const crit = this.random() < st.crit;
           this.damageEnemy(e, dmgBase * (crit ? st.critd : 1), crit, Math.cos(baseA) * 40 * st.knock, Math.sin(baseA) * 40 * st.knock);
         }
       } else if (w.kind === 'chain') {
@@ -1068,7 +1101,7 @@ export class Game {
           p.homing = w.kind === 'orb' || w.kind === 'missile' ? 4.2 + st.homing : st.homing * 1.6;
           const blastBonus = w.id === 'shell' ? st.octagonSiege * 0.20 : w.id === 'missile' ? st.starFlare * 0.18 : 0;
           p.aoe = (w.aoe || 0) * st.aoe * (1 + blastBonus);
-          p.crit = Math.random() < st.crit;
+          p.crit = this.random() < st.crit;
           if (p.crit) p.dmg *= st.critd;
           p.hits.length = 0; p.bounced = st.ricochet + (w.id === 'disc' ? st.circleGyro : 0); p.split = st.bloom;
           p.trail = 0;
@@ -1158,7 +1191,7 @@ export class Game {
           for (let k = 0; k < 4; k++) {
             const np = this.freeProj();
             if (!np) break;
-            const a = (k / 4) * Math.PI * 2 + Math.random();
+            const a = (k / 4) * Math.PI * 2 + this.random();
             np.active = true;
             np.x = p.x; np.y = p.y;
             np.vx = Math.cos(a) * 300; np.vy = Math.sin(a) * 300;
@@ -1513,13 +1546,13 @@ export class Game {
       if (e.burn > 0) {
         e.burn -= dt;
         e.hp -= e.burnDps * dt;
-        if (Math.random() < dt * 8) this.fx.burst(e.x, e.y, 1, '#ff7a45', { spd: 40, size: 2, life: 0.25, drag: 0.9 });
+        if (this.random() < dt * 8) this.fx.burst(e.x, e.y, 1, '#ff7a45', { spd: 40, size: 2, life: 0.25, drag: 0.9 });
         if (e.hp <= 0) { this.killEnemy(e); continue; }
       }
       if (e.poison > 0) {
         e.poison -= dt;
         e.hp -= e.poisonDps * dt;
-        if (Math.random() < dt * 5) this.fx.burst(e.x, e.y, 1, '#a3e635', { spd: 30, size: 2.2, life: 0.3, drag: 0.92 });
+        if (this.random() < dt * 5) this.fx.burst(e.x, e.y, 1, '#a3e635', { spd: 30, size: 2.2, life: 0.3, drag: 0.92 });
         if (e.hp <= 0) { this.killEnemy(e); continue; }
       }
       if (e.marked > 0) e.marked -= dt;
@@ -1621,7 +1654,7 @@ export class Game {
           if (e.atkT <= 0 && dist < 620) {
             e.atkT = e.def.atkCd;
             for (let s = 0; s < 2; s++) {
-              const a = Math.random() * 6.28;
+              const a = this.random() * 6.28;
               this.spawnEnemy('ecircle', e.x + Math.cos(a) * 30, e.y + Math.sin(a) * 30, 0.6);
             }
             this.fx.ring(e.x, e.y, e.r, e.r + 34, 0.35, 3, e.def.color);
@@ -1735,7 +1768,7 @@ export class Game {
     }
     if (primary && (st.frost > 0 || st.freeze > 0)) {
       const chance = Math.min(0.85, 0.22 * (st.frost || 0) * st.frostpow + (st.freeze || 0));
-      if (Math.random() < chance) {
+      if (this.random() < chance) {
         const duration = (0.7 + 0.35 * Math.max(1, st.frost) * st.frostpow) * (e.def.boss ? 0.4 : 1);
         e.frozen = Math.max(e.frozen, duration);
         this.fx.burst(e.x, e.y, 3, '#7dd3fc', { spd: 90, size: 2.4, life: 0.3 });
@@ -1765,7 +1798,7 @@ export class Game {
     // Secondary hits cannot start fresh proc trees. Each lightning cast visits
     // an enemy only once, and all secondary work shares a bounded frame budget.
     if (!primary) return;
-    if (st.explode > 0 && Math.random() < 0.15 * st.explode) this.explode(sourceX, sourceY, 46 * st.aoe, d * 0.6, '#ffb347');
+    if (st.explode > 0 && this.random() < 0.15 * st.explode) this.explode(sourceX, sourceY, 46 * st.aoe, d * 0.6, '#ffb347');
     if (st.shock > 0 || st.chainhit > 0) {
       const visited = new Set<number>([sourceId]);
       const jumps = Math.min(8, st.shock + st.chainhit + st.heptagonRelay);
@@ -1826,13 +1859,13 @@ export class Game {
         const a = (i / shards) * Math.PI * 2;
         this.dropPickup(e.x + Math.cos(a) * 22, e.y + Math.sin(a) * 22, per, false);
       }
-      for (let i = 0; i < 3; i++) this.dropPickup(e.x + rnd(-34, 34), e.y + rnd(-34, 34), 0, true);
+      for (let i = 0; i < 3; i++) this.dropPickup(e.x + this.range(-34, 34), e.y + this.range(-34, 34), 0, true);
     } else {
       // XP orb: ~38% of kills, carries the enemy's full XP value
-      if (Math.random() < 0.38) this.dropPickup(e.x, e.y, e.xp * st.xpMul, false);
+      if (this.random() < 0.38) this.dropPickup(e.x, e.y, e.xp * st.xpMul, false);
       // Heal orb: rare, slightly more likely from bigger shapes
       const healChance = 0.038 + Math.min(0.05, e.r * 0.0016);
-      if (Math.random() < healChance) this.dropPickup(e.x, e.y, 0, true);
+      if (this.random() < healChance) this.dropPickup(e.x, e.y, 0, true);
     }
 
     if (st.regenkill > 0) this.hp = Math.min(this.maxHp, this.hp + st.regenkill);
@@ -1840,7 +1873,7 @@ export class Game {
 
     if (e.def.id === 'epentagon') {
       for (let i = 0; i < 2; i++) {
-        const a = Math.random() * 6.28;
+        const a = this.random() * 6.28;
         this.spawnEnemy('ecircle', e.x + Math.cos(a) * 20, e.y + Math.sin(a) * 20, 0.7);
       }
     }
@@ -1853,8 +1886,8 @@ export class Game {
       const p = this.pickups[i];
       if (p.active) continue;
       p.active = true; p.x = x; p.y = y; p.v = v; p.heal = heal; p.life = 17;
-      const a = Math.random() * 6.28;
-      p.vx = Math.cos(a) * rnd(30, 110); p.vy = Math.sin(a) * rnd(30, 110);
+      const a = this.random() * 6.28;
+      p.vx = Math.cos(a) * this.range(30, 110); p.vy = Math.sin(a) * this.range(30, 110);
       return;
     }
   }
@@ -1916,7 +1949,7 @@ export class Game {
     this.hp = Math.min(this.maxHp, this.hp + this.maxHp * (0.06 + this.stats!.levelRepair));
     if (this.stats!.xpwave > 0) {
       for (let i = 0; i < 6 * this.stats!.xpwave; i++) {
-        const a = Math.random() * 6.28;
+        const a = this.random() * 6.28;
         this.dropPickup(this.px, this.py, 1.5 * this.stats!.xpMul, false);
         void a;
       }
@@ -1973,7 +2006,7 @@ export class Game {
         if (dx * dx + dy * dy <= rr * rr) {
           e.hitCd = 0.28;
           const a = Math.atan2(dy, dx);
-          this.damageEnemy(e, o.dmg, Math.random() < st.crit, Math.cos(a) * 180 * st.knock, Math.sin(a) * 180 * st.knock);
+          this.damageEnemy(e, o.dmg, this.random() < st.crit, Math.cos(a) * 180 * st.knock, Math.sin(a) * 180 * st.knock);
           this.fx.burst(ox, oy, 3, o.color, { spd: 150, size: 2.4, life: 0.22 });
         }
       }
@@ -2013,8 +2046,8 @@ export class Game {
       for (let i = have; i < w.n; i++) {
         const h = this.freeHelper();
         if (!h) break;
-        h.active = true; h.kind = w.kind; h.r = w.r; h.life = Infinity; h.cd = rnd(0, 0.6);
-        h.dmg = w.dmg; h.color = w.col; h.x = this.px + rnd(-20, 20); h.y = this.py + rnd(-20, 20);
+        h.active = true; h.kind = w.kind; h.r = w.r; h.life = Infinity; h.cd = this.range(0, 0.6);
+        h.dmg = w.dmg; h.color = w.col; h.x = this.px + this.range(-20, 20); h.y = this.py + this.range(-20, 20);
         h.vx = h.vy = 0; h.rot = 0;
       }
     }
@@ -2025,7 +2058,7 @@ export class Game {
         this.sniperT = 20;
         for (let i = 0; i < st.sniper; i++) {
           const h = this.freeHelper(); if (!h) break;
-          const a = Math.random() * 6.28;
+          const a = this.random() * 6.28;
           h.active = true; h.kind = 9; h.r = 12; h.life = 20; h.color = '#e2e8f0';
           h.x = clamp(this.px + Math.cos(a) * 70, 20, this.worldW - 20);
           h.y = clamp(this.py + Math.sin(a) * 70, 20, this.worldH - 20);
@@ -2040,7 +2073,7 @@ export class Game {
         this.flameT = 16;
         for (let i = 0; i < st.flamethrower; i++) {
           const h = this.freeHelper(); if (!h) break;
-          const a = Math.random() * 6.28;
+          const a = this.random() * 6.28;
           h.active = true; h.kind = 10; h.r = 14; h.life = 14; h.color = '#ff7a45';
           h.x = clamp(this.px + Math.cos(a) * 55, 20, this.worldW - 20);
           h.y = clamp(this.py + Math.sin(a) * 55, 20, this.worldH - 20);
@@ -2055,7 +2088,7 @@ export class Game {
         this.beaconT = 22;
         for (let i = 0; i < st.beacon; i++) {
           const h = this.freeHelper(); if (!h) break;
-          const a = Math.random() * 6.28;
+          const a = this.random() * 6.28;
           h.active = true; h.kind = 11; h.r = 16; h.life = 18; h.color = '#fde047';
           h.x = clamp(this.px + Math.cos(a) * 80, 20, this.worldW - 20);
           h.y = clamp(this.py + Math.sin(a) * 80, 20, this.worldH - 20);
@@ -2166,7 +2199,7 @@ export class Game {
               for (const e of this.enemies) {
                 if (!e.active) continue;
                 if (segDist(e.x, e.y, h.x, h.y, x2, y2) < e.r + 5) {
-                  this.damageEnemy(e, h.dmg * st.dmg, Math.random() < st.crit, 0, 0);
+                  this.damageEnemy(e, h.dmg * st.dmg, this.random() < st.crit, 0, 0);
                 }
               }
               sfx.shoot('beam');
@@ -2191,7 +2224,7 @@ export class Game {
                 p.color = h.kind === 4 ? '#7dd3fc' : h.kind === 5 ? '#ff7a45' : '#8ef7ff';
                 p.rot = ang; p.spin = 8;
                 p.homing = st.homing + (h.kind === 4 ? 1.5 : 0); p.aoe = h.kind === 5 ? 22 : 0;
-                p.crit = Math.random() < st.crit;
+                p.crit = this.random() < st.crit;
                 if (p.crit) p.dmg *= st.critd;
                 p.hits.length = 0; p.bounced = st.ricochet; p.split = 0; p.trail = 0;
               }
@@ -2218,7 +2251,7 @@ export class Game {
               for (const e of this.enemies) {
                 if (!e.active) continue;
                 if (segDist(e.x, e.y, h.x, h.y, x2, y2) < e.r + 4) {
-                  this.damageEnemy(e, h.dmg * st.dmg, Math.random() < st.crit, 0, 0);
+                  this.damageEnemy(e, h.dmg * st.dmg, this.random() < st.crit, 0, 0);
                 }
               }
               sfx.shoot('beam');
@@ -2229,7 +2262,7 @@ export class Game {
                 p.vx = Math.cos(ang) * 640; p.vy = Math.sin(ang) * 640;
                 p.r = 4; p.dmg = h.dmg * st.dmg; p.pierce = 1; p.life = 1.1;
                 p.kind = 'bullet'; p.color = '#fbbf24'; p.rot = ang; p.spin = 8;
-                p.homing = st.homing; p.aoe = 0; p.crit = Math.random() < st.crit;
+                p.homing = st.homing; p.aoe = 0; p.crit = this.random() < st.crit;
                 if (p.crit) p.dmg *= st.critd;
                 p.hits.length = 0; p.bounced = st.ricochet; p.split = 0; p.trail = 0;
               }
@@ -2269,7 +2302,7 @@ export class Game {
         const d = Math.hypot(h.x - this.px, h.y - this.py);
         if (d < 160) {
           nearBeacon = true;
-          if (Math.random() < dt * 6) this.fx.burst(h.x, h.y, 1, '#fde047', { spd: 40, size: 2, life: 0.4 });
+          if (this.random() < dt * 6) this.fx.burst(h.x, h.y, 1, '#fde047', { spd: 40, size: 2, life: 0.4 });
         }
       } else if (h.kind === 2 || h.kind === 12 || h.kind === 13) {
         // companion / wolf / golem
@@ -2307,7 +2340,7 @@ export class Game {
             p.vx = Math.cos(ang) * 560; p.vy = Math.sin(ang) * 560;
             p.r = 4.6; p.dmg = h.dmg * st.dmg; p.pierce = 1; p.life = 1.3;
             p.kind = 'disc'; p.color = '#7dfcd6'; p.rot = ang; p.spin = 18;
-            p.homing = st.homing; p.aoe = 0; p.crit = Math.random() < st.crit;
+            p.homing = st.homing; p.aoe = 0; p.crit = this.random() < st.crit;
             if (p.crit) p.dmg *= st.critd;
             p.hits.length = 0; p.bounced = st.ricochet; p.split = 0; p.trail = 0;
           }
@@ -2383,7 +2416,7 @@ export class Game {
       list.push({ id: d.id, w });
     }
     if (!list.length) return null;
-    let r = Math.random() * total;
+    let r = this.random() * total;
     for (const l of list) { r -= l.w; if (r <= 0) return l.id; }
     return list[list.length - 1].id;
   }
@@ -2401,17 +2434,17 @@ export class Game {
   // spawn just outside the visible viewport, around the player, clamped to world
   private offscreenPoint(extra = 60): { x: number; y: number } {
     const viewW = this.W / this.viewScale, viewH = this.H / this.viewScale;
-    const rad = Math.hypot(viewW, viewH) * 0.5 + extra;
+    const rad = (this.seed === null ? Math.hypot(viewW, viewH) * 0.5 : 750) + extra;
     for (let tries = 0; tries < 8; tries++) {
-      const a = Math.random() * Math.PI * 2;
+      const a = this.random() * Math.PI * 2;
       const x = this.px + Math.cos(a) * rad;
       const y = this.py + Math.sin(a) * rad;
       if (x > 20 && x < this.worldW - 20 && y > 20 && y < this.worldH - 20) return { x, y };
     }
     // fallback: clamp onto a world edge
     return {
-      x: clamp(this.px + (Math.random() < 0.5 ? -rad : rad), 20, this.worldW - 20),
-      y: clamp(this.py + (Math.random() < 0.5 ? -rad : rad), 20, this.worldH - 20),
+      x: clamp(this.px + (this.random() < 0.5 ? -rad : rad), 20, this.worldW - 20),
+      y: clamp(this.py + (this.random() < 0.5 ? -rad : rad), 20, this.worldH - 20),
     };
   }
 
@@ -2435,9 +2468,9 @@ export class Game {
     e.dmg = d.dmg * (1 + this.elapsed / 400);
     e.speed = d.speed * (1 + Math.min(0.4, this.elapsed / 600));
     e.xp = d.xp; e.score = d.score;
-    e.rot = d.atk === 'bulwark' ? Math.atan2(this.py - y, this.px - x) : Math.random() * 6.28;
-    e.spin = d.atk === 'bulwark' ? 0 : d.boss ? 0.5 : rnd(-1.4, 1.4);
-    e.flash = 0; e.atk = d.atk; e.atkT = d.atkCd * rnd(0.5, 1.2);
+    e.rot = d.atk === 'bulwark' ? Math.atan2(this.py - y, this.px - x) : this.random() * 6.28;
+    e.spin = d.atk === 'bulwark' ? 0 : d.boss ? 0.5 : this.range(-1.4, 1.4);
+    e.flash = 0; e.atk = d.atk; e.atkT = d.atkCd * this.range(0.5, 1.2);
     e.windup = 0; e.state = 0; e.slow = 0; e.frozen = 0; e.hitCd = 0; e.age = 0;
     e.burn = 0; e.burnDps = 0; e.poison = 0; e.poisonDps = 0; e.marked = 0; e.voided = 0;
     e.enraged = false; e.auxT = 1; e.ax = 0; e.ay = 0;

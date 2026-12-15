@@ -13,6 +13,5 @@ ENV NODE_ENV=production
 COPY --from=build /app/dist/ dist/
 COPY package.json ./
 COPY server/ server/
-COPY src/account/progress.ts src/account/
-COPY src/game/defs.ts src/game/meta.ts src/game/
+COPY src/ src/
 CMD ["node", "server/start.mjs"]

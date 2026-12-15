@@ -1,6 +1,8 @@
 # Gameplay and account checks
 
-Run `npm test` with Node.js 24 to execute all three suites. For the account tests alone, use `node --test scripts/accounts.test.mjs`. They spin up a loopback HTTP server with a temporary SQLite database, check session lifetime, login, isolation, conflicting saves, delayed responses and offline retries, then close it.
+Run `npm test` with Node.js 24 to execute the standard suites. For the account tests alone, use `node --test scripts/accounts.test.mjs`. They spin up a loopback HTTP server with a temporary SQLite database, check session lifetime, login, isolation, conflicting saves, delayed responses and offline retries, then close it.
+
+Run `node --test scripts/ranking.test.mjs` to check transfers, replay validation, two devices, retries, public fields, tied ranks and a player outside the top 100. Run `npm run test:long` to play through all eight bosses with scripted controls, check the campaign checkpoint and replay the same run beyond 13 million points in Endless.
 
 Run `node --test scripts/hosting.test.mjs` to verify local settings and the public domain and volume requirements on Railway.
 
