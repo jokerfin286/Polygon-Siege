@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { request } from '../account/api';
+import { usePublicProfileDetails } from '../account/public-profile';
 import { SHAPES } from '../game/defs';
 import type { ScoreRow } from '../game/storage';
 import { shapeName, t, type Lang } from '../i18n';
@@ -150,6 +151,7 @@ export function Leaderboard({ lang, scores, online, signedIn, status }: Props) {
   }));
   const mine = world ? board?.mine : null;
   const selectedEntry = board?.top.find(row => row.name === selection?.name) ?? null;
+  const profile = usePublicProfileDetails(world && online && !failed ? selection : null, selectedEntry?.name ?? null, reload);
   const message = !world ? t(lang, 'noRuns')
     : !online ? (ru ? 'Мировой рейтинг доступен в онлайн-версии игры.' : 'Open the online game for world rankings.')
     : failed && !board ? (ru ? 'Не удалось загрузить рейтинг. Попробуй обновить.' : 'Could not load scores. Try refreshing.')
@@ -197,6 +199,6 @@ export function Leaderboard({ lang, scores, online, signedIn, status }: Props) {
       </p>)}
     {world && online && selection && <PublicProfile lang={lang} entry={selectedEntry}
       returnFocus={selection.opener} fallbackFocus={refreshButton.current ?? worldButton.current}
-      stale={failed} refreshing={refreshing} onRefresh={refresh} onClose={() => setSelection(null)} />}
+      stale={failed} refreshing={refreshing} {...profile} onRefresh={refresh} onClose={() => setSelection(null)} />}
   </section>;
 }

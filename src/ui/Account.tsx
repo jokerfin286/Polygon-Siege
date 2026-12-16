@@ -137,7 +137,7 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
     if (!cloud) return;
     let active = true;
     const refresh = () => {
-      void cloud.refreshCosmetics().catch(error => {
+      void cloud.refreshProfileOptions().catch(error => {
         if (active && codeOf(error) === 'expired') cloud.expire();
       });
     };
@@ -298,7 +298,9 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
           </div>
           <div className="ps-profile-name">
             <h3><TitleText variant={cosmetic}>{cloud.user.login}</TitleText></h3>
-            {titleOptions.length > 1 ? <ProfileTitlePicker label={c.titleChoice} description={c.privateTitle} disabled={busy}
+            {titleOptions.length > 1 ? <ProfileTitlePicker label={c.titleChoice} description={cloud.profilePublic
+                ? (ru ? 'В публичном профиле виден только выбранный титул.' : 'Only your selected title appears on the public profile.')
+                : c.privateTitle} disabled={busy}
               options={titleOptions} value={cosmetic ?? (equipped ? 'winter' : '')}
               onChange={value => {
                 if (cosmetics) return act(() => changeTitle(value));
@@ -326,6 +328,25 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
         <ProfileStats lang={lang} data={current} />
         <ProfileAwards lang={lang} meta={meta} cosmetics={!!cosmetics} />
         <ProfileRuns lang={lang} data={current} />
+        <section className="mb-4 rounded-xl border border-cyan-300/20 bg-cyan-900/10 px-4 py-3" aria-labelledby="profile-visibility-label">
+          <div className="flex items-center justify-between gap-3">
+            <h3 id="profile-visibility-label" className="text-sm font-bold text-cyan-100">{ru ? 'Публичный профиль' : 'Public profile'}</h3>
+            <button type="button" role="switch" aria-checked={cloud.profilePublic}
+              aria-labelledby="profile-visibility-label" aria-describedby="profile-visibility-details"
+              aria-disabled={busy || undefined}
+              onClick={() => { if (!busy) void act(() => cloud.setProfileVisibility(!cloud.profilePublic)); }}
+              className={'min-h-11 shrink-0 rounded-lg border px-3 text-xs font-semibold ' +
+                (cloud.profilePublic ? 'border-cyan-300/55 bg-cyan-300/15 text-cyan-100' :
+                  'border-slate-400/40 bg-slate-950/60 text-slate-200')}>
+              {cloud.profilePublic ? (ru ? 'Включён' : 'On') : (ru ? 'Выключен' : 'Off')}
+            </button>
+          </div>
+          <p id="profile-visibility-details" className="!mt-1 text-xs leading-relaxed text-slate-300">
+            {ru
+              ? 'Если включить, любой сможет увидеть выбранный титул, значки наград и до трёх лучших забегов из личной истории, пока ты в топ-100. Монеты, остальные титулы и настройки скрыты. Показ можно выключить в любой момент.'
+              : 'When enabled, anyone can see your selected title, award badges and up to three best runs from your personal history while you’re in the top 100. Coins, other titles and settings are hidden. Turn it off at any time.'}
+          </p>
+        </section>
         {error && <p role="alert" className="mt-3 text-sm text-rose-300">{problem(lang, error)}</p>}
         {error === 'different' && <button className={secondary + ' mt-3'} onClick={() => onSwitch(null)}>{c.returnGuest}</button>}
         <footer className="ps-profile-foot">

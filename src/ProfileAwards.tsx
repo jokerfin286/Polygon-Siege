@@ -5,6 +5,12 @@ import type { Lang } from './i18n';
 import './profile-awards.css';
 
 type Kind = 'winter' | 'trail' | 'owner-admin' | 'owner-creator' | 'owner-beta' | ResetReward;
+const MEDAL_KINDS = ['owner-admin', 'owner-creator', 'owner-beta', 'winter', 'trail', 'common', 'rare', 'epic', 'legendary'] as const satisfies readonly Kind[];
+export type PublicProfileMedal = { kind: (typeof MEDAL_KINDS)[number]; count?: number };
+type Props = { lang: Lang } & (
+  | { publicMedals: readonly PublicProfileMedal[]; meta?: never; cosmetics?: never }
+  | { publicMedals?: never; meta: Meta; cosmetics?: boolean }
+);
 type Award = { kind: Kind; name: string; detail: string };
 const labels = {
   ru: { common: 'Искра', rare: 'Орбита', epic: 'Пульсар', legendary: 'Сверхновая' },
@@ -53,30 +59,48 @@ function Insignia({ kind }: { kind: Kind }) {
   </svg>;
 }
 
-export function ProfileAwards({ lang, meta, cosmetics = false }: { lang: Lang; meta: Meta; cosmetics?: boolean }) {
+export function ProfileAwards(props: Props) {
+  const { lang } = props;
   const ru = lang === 'ru';
   const c = copy(lang);
   const id = useId();
   const row = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState<{ kind: Kind; x: number; y: number; arrow: number } | null>(null);
   const awards: Award[] = [];
-  if (cosmetics === true) awards.push(
+  const owners: Award[] = [
     { kind: 'owner-admin', name: ru ? 'Админ' : 'Admin',
       detail: ru ? 'Данная медаль выдается администраторам игры' : 'This medal is awarded to game administrators' },
     { kind: 'owner-creator', name: ru ? 'Создатель' : 'Creator',
       detail: ru ? 'Особая медаль создателя Polygon Siege.' : 'Special medal for the creator of Polygon Siege.' },
     { kind: 'owner-beta', name: 'Beta Tester',
       detail: ru ? 'Особая медаль за тестирование бета-версий Polygon Siege.' : 'Special medal for testing Polygon Siege beta builds.' },
-  );
-  if (meta.winter2026) awards.push({ kind: 'winter', name: c.winterMedal, detail: c.winterAchievement });
-  if (meta.winterTrail2026) awards.push({
+  ];
+  const winter: Award = { kind: 'winter', name: c.winterMedal, detail: c.winterAchievement };
+  const trail: Award = {
     kind: 'trail', name: ru ? 'Северное сияние' : 'Northern Lights',
     detail: ru ? 'След за победу в «Новогодней осаде». Арсенал → Стиль.' : 'Trail earned in New Year Siege. Armory → Style.',
-  });
-  for (const kind of RESET_REWARDS) {
-    const count = meta.resetRewards?.[kind] ?? 0;
-    if (count > 0) awards.push({ kind, name: labels[lang][kind],
-      detail: ru ? 'Знак за сброс покупок. Получено: ' + count : 'Shop reset badge. Owned: ' + count });
+  };
+  if (props.publicMedals !== undefined) {
+    // Public view only accepts server-projected IDs, never local progress or entitlements.
+    const kinds = new Set(props.publicMedals.map(medal => medal?.kind));
+    const catalog: Award[] = [...owners, winter, trail, ...RESET_REWARDS.map(kind => ({
+      kind, name: labels[lang][kind], detail: ru ? 'Знак за сброс покупок.' : 'Shop reset badge.',
+    }))];
+    for (const kind of MEDAL_KINDS) {
+      if (!kinds.has(kind)) continue;
+      const award = catalog.find(entry => entry.kind === kind);
+      if (award) awards.push(award);
+    }
+  } else {
+    const { meta, cosmetics } = props;
+    if (cosmetics === true) awards.push(...owners);
+    if (meta.winter2026) awards.push(winter);
+    if (meta.winterTrail2026) awards.push(trail);
+    for (const kind of RESET_REWARDS) {
+      const count = meta.resetRewards?.[kind] ?? 0;
+      if (count > 0) awards.push({ kind, name: labels[lang][kind],
+        detail: ru ? 'Знак за сброс покупок. Получено: ' + count : 'Shop reset badge. Owned: ' + count });
+    }
   }
   const active = awards.find(a => a.kind === shown?.kind);
   function show(kind: Kind, el: HTMLButtonElement) {

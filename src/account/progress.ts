@@ -22,6 +22,7 @@ export interface Account {
   updatedAt: number;
   progress: Progress | null;
   cosmetics?: AccountCosmetics;
+  profilePublic?: boolean;
 }
 
 export const loginPattern = /^[\p{L}\p{N}][\p{L}\p{N}_-]{2,19}$/u;

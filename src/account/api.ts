@@ -27,14 +27,18 @@ export function checkAccount(data: Account): Account {
   }
   const title = data.cosmetics?.title;
   const cosmetics = title === null || isCosmeticTitle(title) ? { title } : undefined;
-  if (!data.revision && data.progress === null) return { ...data, cosmetics };
+  const profilePublic = data.profilePublic === true;
+  if (!data.revision && data.progress === null) return { ...data, cosmetics, profilePublic };
   const progress = readProgress(data.progress);
   if (!progress) throw new AccountError('badSave');
-  return { ...data, progress, cosmetics };
+  return { ...data, progress, cosmetics, profilePublic };
 }
 
-export async function request(path: string, body: object) {
+export async function request(path: string, body: object, signal?: AbortSignal) {
   const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => controller.abort(), path === 'runs/finish' ? 100_000 : 9000);
   try {
     const response = await fetch('/api/' + path, {
@@ -45,7 +49,7 @@ export async function request(path: string, body: object) {
     const data = await response.json();
     if (!response.ok) throw new AccountError(data.error || 'unavailable', data.latest && checkAccount(data.latest));
     return data;
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', cancel); }
 }
 
 export const api = {
@@ -61,6 +65,9 @@ export const api = {
   },
   async setCosmeticTitle(userId: string, title: CosmeticTitle | null) {
     return checkAccount(await request('profile/cosmetic-title', { userId, title }));
+  },
+  async setProfileVisibility(userId: string, isPublic: boolean) {
+    return checkAccount(await request('profile/visibility', { userId, public: isPublic }));
   },
   async logout(userId: string) { await request('logout', { userId }); },
 };

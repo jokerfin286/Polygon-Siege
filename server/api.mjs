@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { isIP } from 'node:net';
 import { resetPurchases, sameReset } from '../src/game/meta.ts';
 import { ranking } from './ranking.mjs';
+import { projectPublicProfile } from './public-profile.mjs';
 import { loginPattern, passwordMin, passwordMax, readProgress, preserveWinter, maxSaveBytes } from '../src/account/progress.ts';
 
 const derive = promisify(scrypt);
@@ -18,10 +19,12 @@ const defaultDb = resolve(appRoot, 'data', 'polygon.sqlite');
 const sessionSeconds = 30 * 24 * 3600;
 const authPaths = new Set(['/api/login', '/api/register']);
 const titlePath = '/api/profile/cosmetic-title';
+const visibilityPath = '/api/profile/visibility';
+const publicProfilePath = '/api/profile/public';
 const cosmeticTitles = new Set(['admin', 'creator', 'beta']);
 const normalizeLogin = value => value.trim().normalize('NFKC');
 const paths = new Set([...authPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset',
-  '/api/leaderboard', '/api/runs/start', '/api/runs/finish', titlePath]);
+  '/api/leaderboard', '/api/runs/start', '/api/runs/finish', titlePath, visibilityPath, publicProfilePath]);
 
 function send(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
@@ -60,8 +63,15 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     'salt BLOB NOT NULL, password_hash BLOB NOT NULL, progress TEXT, revision INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0) STRICT;',
     'CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE, expires INTEGER NOT NULL) STRICT;',
     'CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);',
+    'CREATE TABLE IF NOT EXISTS profile_visibility (player_id TEXT PRIMARY KEY NOT NULL',
+    'REFERENCES players(id) ON DELETE CASCADE) STRICT;',
   ].join(' '));
   const ranks = ranking(db, clock);
+  const optedIn = db.prepare('SELECT 1 FROM profile_visibility WHERE player_id=?');
+  const publishProfile = db.prepare('INSERT INTO profile_visibility (player_id) VALUES (?) ON CONFLICT(player_id) DO NOTHING');
+  const unpublishProfile = db.prepare('DELETE FROM profile_visibility WHERE player_id=?');
+  const selectPublished = db.prepare(`SELECT p.id,p.login_key,p.progress FROM players p
+    JOIN profile_visibility v ON v.player_id=p.id WHERE p.login_key=? AND p.login=?`);
   const selectUser = db.prepare('SELECT id, login, login_key, revision, updated_at, progress FROM players WHERE id=?');
   // Resolve only an existing player at startup. A later registration of a
   // previously unclaimed login does not acquire cosmetic eligibility.
@@ -91,7 +101,23 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     const row = selectUser.get(id);
     return { user: { id, login: row.login }, revision: row.revision, updatedAt: row.updated_at,
       progress: row.progress ? JSON.parse(row.progress) : null,
+      profilePublic: !!optedIn.get(id),
       ...(mayChooseTitle(row) ? { cosmetics: { title: selectTitle.get(id)?.title ?? null } } : {}) };
+  }
+
+  function publicProfile(data) {
+    if (typeof data.name !== 'string' || Object.keys(data).length !== 1 || !loginPattern.test(data.name)) return null;
+    // Membership is physical top-100, not rank <= 100 (ties can cross the cut).
+    // Both membership and opt-in are read from the same SQLite snapshot.
+    db.exec('BEGIN DEFERRED');
+    let row, owner, title;
+    try {
+      if (ranks.board(null).top.some(entry => entry.name === data.name)) {
+        row = selectPublished.get(data.name.toLowerCase(), data.name);
+        if (row && (owner = mayChooseTitle(row))) title = selectTitle.get(row.id)?.title;
+      }
+    } finally { db.exec('COMMIT'); }
+    return row ? projectPublicProfile(row.progress, owner, title) : null;
   }
 
   // Bounded work per process, per address and per normalized login.
@@ -156,6 +182,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       res.setHeader('Set-Cookie', sessions(next, remember ? sessionSeconds : null));
       return send(res, 200, account(id));
     }
+    if (route === publicProfilePath) return send(res, 200, { profile: publicProfile(data) });
     const id = currentUser.get(tokenHash, clock())?.player_id;
     if (route === '/api/leaderboard') return send(res, 200, ranks.board(id));
     if (route === '/api/logout') {
@@ -169,6 +196,12 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     // The cookie chooses the account. The payload must also match, so an old tab
     // can never submit its pending progress under a newly signed-in account.
     if (data.userId !== id) return fail(401, 'expired');
+    if (route === visibilityPath) {
+      if (typeof data.public !== 'boolean') return fail(400, 'badVisibility');
+      if (data.public) publishProfile.run(id);
+      else unpublishProfile.run(id);
+      return send(res, 200, account(id));
+    }
     if (route === titlePath) {
       if (!mayChooseTitle(selectUser.get(id))) return fail(403, 'forbidden');
       if (data.title !== null && !cosmeticTitles.has(data.title)) return fail(400, 'badCosmeticTitle');

@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { createApi } from '../server/api.mjs';
 import { isRankingImprovement, ranking } from '../server/ranking.mjs';
 import { headlessGame, replay } from '../server/replay.mjs';
+import { projectPublicProfile } from '../server/public-profile.mjs';
 import { buildStartConfig, newMeta } from '../src/game/meta.ts';
 import { blankProgress } from '../src/account/progress.ts';
 import { migrationRoute, importProgress, pages, transferUrl } from '../src/account/migration.ts';
@@ -374,4 +375,37 @@ test('Ranking waits for an unambiguous receipt, preserving queued proof across r
   await retry.retry();
   assert.deepEqual(statuses, ['pending', 'worldRecord']);
   assert.equal(values.size, 0);
+});
+
+test('Public profile projects only eligible medals and three safe personal runs at UTC day precision', () => {
+  const personal = blankProgress();
+  Object.assign(personal.meta, {
+    coins: 888,
+    winter2026: true, winterTitle: true, winterTrail2026: true,
+    lastReset: { id: 'hidden-reset', reward: 'rare' }, resetRewards: { rare: 8 },
+  });
+  const run = (score, date, time = 1.2346) =>
+    ({ score, date, time, shape: 'circle', level: 2, kills: 16, runId: 'private-run' });
+  personal.scores = [
+    run(17, 0), run(20, Date.parse('2026-12-17T00:01:00+14:00')), run(19, Number.MAX_SAFE_INTEGER),
+    run(10_000, 0, Number.MAX_VALUE), run(18, 0),
+  ];
+  const json = JSON.stringify({ ...personal, cosmetics: { title: 'admin' }, profilePublic: true });
+  const outside = projectPublicProfile(json, false, 'admin');
+  assert.deepEqual(outside, {
+    title: 'winter',
+    medals: [{ kind: 'winter' }, { kind: 'trail' }, { kind: 'rare' }],
+    runs: [
+      { score: 20, shape: 'circle', level: 2, ms: 1235, date: Date.UTC(2026, 11, 16) },
+      { score: 19, shape: 'circle', level: 2, ms: 1235, date: 0 },
+      { score: 18, shape: 'circle', level: 2, ms: 1235, date: 0 },
+    ],
+  });
+  const owner = projectPublicProfile(json, true, 'creator');
+  assert.equal(owner.title, 'creator');
+  assert.deepEqual(owner.medals, [
+    { kind: 'owner-admin' }, { kind: 'owner-creator' }, { kind: 'owner-beta' }, ...outside.medals,
+  ]);
+  assert.equal(projectPublicProfile(json, true, 'unknown').title, 'winter');
+  assert.deepEqual(projectPublicProfile('unreadable', false, null), { title: null, medals: [], runs: [] });
 });
