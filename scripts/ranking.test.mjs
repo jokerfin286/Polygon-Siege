@@ -14,15 +14,16 @@ import { buildStartConfig, newMeta } from '../src/game/meta.ts';
 import { blankProgress } from '../src/account/progress.ts';
 import { migrationRoute, importProgress, pages, transferUrl } from '../src/account/migration.ts';
 import { RunLog, command, radix, rules } from '../src/ranking/run.ts';
-import { Submissions } from '../src/ranking/client.ts';
+import { startRanked, Submissions } from '../src/ranking/client.ts';
+import { CloudSave } from '../src/account/sync.ts';
 
 const config = buildStartConfig({ ...newMeta(), rerollStock: 1 });
-function play(ticket, offset = 0) {
+function play(ticket, offset = 0, loadout = config) {
   const g = headlessGame();
   const log = new RunLog(ticket);
   let result;
   g.onResult = r => { result = r; };
-  g.applyMeta(config);
+  g.applyMeta(loadout);
   g.reset(ticket);
   for (let i = 0; i < 25000 && !result; i++) {
     if (g.phase === 'levelup') {
@@ -95,22 +96,24 @@ test('Main game only, two devices, lost receipt, lower score, private data and r
   await first('runs/start', { ...start, mode: 'holiday' }, 400);
   await first('runs/start', { ...start, revision: 0 }, 400);
   const a = await first('runs/start', start), b = await second('runs/start', start);
+  assert.deepEqual(a.config, config);
+  assert.deepEqual(b.config, config);
   assert.notEqual(a.runId, b.runId);
-  const runs = [a,b].map((ticket, i) => ({ ...start, ...play(ticket, i * 200).proof }))
+  const runs = [a,b].map((ticket, i) => ({ ...start, ...play(ticket, i * 200, ticket.config).proof }))
     .sort((x, y) => y.outcome.score - x.outcome.score);
   await first('runs/finish', runs[0], 400); // too early
   now += 900_000;
   await second('runs/finish', { ...runs[0], mode: 'holiday' }, 400);
   const [best, duplicate] = await Promise.all([first('runs/finish', runs[0]), second('runs/finish', runs[0])]);
   assert.deepEqual(best, duplicate);
-  assert.deepEqual(best, { accepted: true, personalBest: true });
+  assert.deepEqual(best, { accepted: true, personalBest: true, worldRecord: true });
   assert.deepEqual(await second('runs/finish', runs[0]), best);
-  assert.deepEqual(await second('runs/finish', runs[1]), { accepted: true, personalBest: false });
+  assert.deepEqual(await second('runs/finish', runs[1]), { accepted: true, personalBest: false, worldRecord: false });
   const third = await first('runs/start', start);
   const forged = play(third).proof;
   forged.outcome.score += 999;
   now += 900_000;
-  assert.equal((await first('runs/finish', { ...start, ...forged })).accepted, false);
+  assert.deepEqual(await first('runs/finish', { ...start, ...forged }), { accepted: false, personalBest: false, worldRecord: false });
   const board = await second('leaderboard');
   assert.equal(board.top.length, 1);
   const { score, shape, level, ms } = runs[0].outcome;
@@ -123,6 +126,46 @@ test('Main game only, two devices, lost receipt, lower score, private data and r
   });
   assert.equal(check.status, 0, check.stderr);
   assert.equal(JSON.parse(check.stdout).matches, true);
+});
+
+test('Only a strictly higher verified result sets a world record; an earned receipt survives later bests', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('PRAGMA foreign_keys=ON; CREATE TABLE players(id TEXT PRIMARY KEY, login TEXT, login_key TEXT)');
+  const addPlayer = db.prepare('INSERT INTO players VALUES (?,?,?)');
+  addPlayer.run('a', 'PilotA', 'pilota');
+  addPlayer.run('b', 'PilotB', 'pilotb');
+  let now = Date.now();
+  const ranks = ranking(db, () => now);
+  const start = { mode: 'main', rules, revision: 1 };
+  const progress = blankProgress();
+  progress.meta.rerollStock = 1;
+  const samples = [11, 42, 99, 333, 809].map(seed => {
+    const { result } = play({ runId: randomUUID(), seed });
+    return { seed, score: result.score };
+  }).sort((a, b) => a.score - b.score);
+  const low = samples[0], mid = samples.find(n => n.score > low.score), high = samples.at(-1);
+  assert.ok(mid && high.score > mid.score);
+  function proof(id, seed) {
+    const ticket = ranks.start({ user: { id }, revision: 1, progress }, start);
+    // Fix only the seed in this isolated test, then play and replay normally.
+    db.prepare('UPDATE main_runs SET seed=? WHERE id=?').run(seed, ticket.runId);
+    return { mode: 'main', ...play({ ...ticket, seed }).proof };
+  }
+  const first = proof('a', low.seed), tie = proof('b', low.seed);
+  const better = proof('b', mid.seed), highest = proof('a', high.seed);
+  now += 900_000;
+  const firstReceipt = { accepted: true, personalBest: true, worldRecord: true };
+  assert.deepEqual(await ranks.finish('a', first), firstReceipt);
+  assert.deepEqual(await ranks.finish('b', tie), { accepted: true, personalBest: true, worldRecord: false });
+  assert.deepEqual(ranks.board().top.map(x => x.rank), [1, 1]);
+  assert.deepEqual(await ranks.finish('b', better), firstReceipt);
+  assert.equal(ranks.board('a').mine.score, low.score);
+  assert.deepEqual(await ranks.finish('a', first), firstReceipt);
+  assert.deepEqual(await ranks.finish('a', highest), firstReceipt);
+  assert.deepEqual(await ranks.finish('a', first), { accepted: true, personalBest: false, worldRecord: true });
+  assert.deepEqual(await ranks.finish('b', better), firstReceipt);
+  assert.deepEqual(ranks.board().top.map(x => x.score), [high.score, mid.score]);
 });
 
 test('Shared places, exactly 100 entries and pinned own place below the cut', () => {
@@ -197,4 +240,78 @@ test('A checkpoint and a queued finish survive a reload and retry only for the s
   assert.equal(calls, 1);
   assert.equal(states.at(-1), 'best');
   assert.equal(values.size, 0);
+});
+
+test('Client distinguishes world record receipts and keeps every status tied to its run', async t => {
+  const values = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    get length() { return values.size; }, key: i => [...values.keys()][i],
+    setItem: (k, v) => values.set(k, v), getItem: k => values.get(k), removeItem: k => values.delete(k),
+  } });
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; delete globalThis.localStorage; });
+  const receipts = [
+    { accepted: true, personalBest: false, worldRecord: true },
+    { accepted: true, personalBest: true, worldRecord: false },
+    { accepted: true, personalBest: false, worldRecord: 'true' },
+    { accepted: false, personalBest: false, worldRecord: true },
+  ];
+  const expected = ['worldRecord', 'best', 'verified', 'rejected'];
+  const runIds = receipts.map(() => randomUUID());
+  runIds.forEach((runId, i) => values.set('polygon-siege-finish-v1:player:' + runId, JSON.stringify({
+    runId, ticks: 100 + i, actions: [], outcome: { score: 100 + i },
+  })));
+  globalThis.fetch = async (_url, init) => Response.json(receipts[runIds.indexOf(JSON.parse(init.body).runId)]);
+  const states = [];
+  await new Submissions('player', (status, runId) => states.push([status, runId])).retry();
+  assert.deepEqual(states, runIds.flatMap((id, i) => [['pending', id], [expected[i], id]]));
+  assert.equal(values.size, 0);
+});
+
+test('Ranked start flushes queued progress and binds the immutable server loadout', async t => {
+  const values = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    setItem: (k, v) => values.set(k, v), getItem: k => values.get(k), removeItem: k => values.delete(k),
+  } });
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; delete globalThis.localStorage; });
+  const user = { id: 'ranked-player', login: 'Racer' };
+  const blank = blankProgress();
+  const paid = { ...blank, meta: { ...blank.meta, upgrades: { s_hp: 2 }, rerollStock: 1 } };
+  const ticket = { runId: randomUUID(), seed: 11 };
+  const account = { user, revision: 1, updatedAt: 0, progress: blank };
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  const cloud = new CloudSave(account, { save: async (id, revision, progress) => {
+    assert.equal(id, user.id);
+    assert.equal(revision, 1);
+    assert.deepEqual(progress, paid);
+    await wait;
+    return { ...account, revision: 2, progress: paid };
+  } });
+  cloud.change(paid);
+  let requests = 0;
+  let authoritative = true;
+  const config = buildStartConfig(paid.meta);
+  globalThis.fetch = async (url, init) => {
+    requests++;
+    assert.equal(url, '/api/runs/start');
+    assert.deepEqual(JSON.parse(init.body), { userId: user.id, mode: 'main', rules, revision: 2 });
+    // The local view may change by the time the start response arrives.
+    cloud.progress = blank;
+    return Response.json(authoritative ? { ...ticket, config } : ticket);
+  };
+  const starting = startRanked(cloud);
+  assert.equal(requests, 0);
+  release();
+  const locked = await starting;
+  assert.deepEqual(locked, { ...ticket, config });
+  assert.equal(requests, 1);
+  assert.equal(cloud.progress.meta.upgrades.s_hp, undefined);
+
+  authoritative = false;
+  cloud.progress = paid;
+  const legacy = await startRanked(cloud);
+  assert.deepEqual(legacy, locked);
+  assert.equal(requests, 2);
 });

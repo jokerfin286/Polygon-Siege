@@ -10,6 +10,7 @@ type Board = { top: Entry[]; mine: Entry | null };
 
 const labels = {
   ru: {
+    worldRecord: 'Новый мировой рекорд!', recordConfirmed: 'Результат подтверждён сервером',
     pending: 'Сервер проверяет забег…', best: 'Личный рекорд в мировом рейтинге!',
     verified: 'Забег проверен. Предыдущий рекорд сохранён.',
     retry: 'Нет связи с рейтингом. Отправим результат повторно.',
@@ -17,6 +18,7 @@ const labels = {
     limit: 'Достигнут лимит журнала. Этот результат останется в личной истории.',
   },
   en: {
+    worldRecord: 'New world record!', recordConfirmed: 'Verified by the server',
     pending: 'Verifying run…', best: 'New personal best on the world leaderboard!',
     verified: 'Verified. Your previous record stands.',
     retry: 'Leaderboard offline. Will retry automatically.',
@@ -26,9 +28,20 @@ const labels = {
 };
 
 export function RankNotice({ lang, status }: { lang: Lang; status: RankStatus | null }) {
-  if (!status) return null;
-  return <p role="status" className={'mt-2 text-center text-xs ' +
-    (status === 'best' || status === 'verified' ? 'text-emerald-300' : 'text-amber-200')}>{labels[lang][status]}</p>;
+  return <div role="status" aria-atomic="true">
+    {status === 'worldRecord' ? (
+      <div className="mx-auto my-2 flex w-fit max-w-full items-center gap-3 rounded-2xl border border-violet-300/50 bg-violet-950/80 px-4 py-2.5 text-left text-violet-100">
+        <svg aria-hidden="true" className="size-7 shrink-0 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M8 3h8v6a4 4 0 0 1-8 0V3ZM8 5H3v2a4 4 0 0 0 5 4m8-6h5v2a4 4 0 0 1-5 4m-4 2v5m-4 3h8m-7 0v-3h6v3"/>
+        </svg>
+        <div>
+          <p className="font-display text-sm font-bold">{labels[lang].worldRecord}</p>
+          <p className="mt-0.5 text-xs text-violet-200">{labels[lang].recordConfirmed}</p>
+        </div>
+      </div>
+    ) : status && <p className={'mt-2 text-center text-xs ' +
+      (status === 'best' || status === 'verified' ? 'text-emerald-300' : 'text-amber-200')}>{labels[lang][status]}</p>}
+  </div>;
 }
 
 function duration(ms: number) {

@@ -1,18 +1,27 @@
 import { codeOf, request } from '../account/api.ts';
 import type { CloudSave } from '../account/sync.ts';
+import { buildStartConfig, type StartConfig } from '../game/meta.ts';
 import type { RunResult } from '../game/storage.ts';
 import { rules, summary, type Proof, type Ticket } from './run.ts';
 
-export type RankStatus = 'pending' | 'best' | 'verified' | 'retry' | 'rejected' | 'limit';
+export type RankStatus = 'pending' | 'worldRecord' | 'best' | 'verified' | 'retry' | 'rejected' | 'limit';
 
-export async function startRanked(cloud: CloudSave): Promise<Ticket> {
+export interface RankedTicket extends Ticket { config: StartConfig }
+
+export async function startRanked(cloud: CloudSave): Promise<RankedTicket> {
   await cloud.flush();
   if (cloud.dirty || !cloud.progress) throw new Error('Pending profile');
+  // Older backends reply with only the seed and ID. Capture the synced profile
+  // revision and its config together rather than reading mutable UI state later.
+  const revision = cloud.snapshotRevision;
+  const fallback = buildStartConfig(cloud.progress.meta);
   const ticket = await request('runs/start', {
-    userId: cloud.user.id, mode: 'main', rules, revision: cloud.snapshotRevision,
+    userId: cloud.user.id, mode: 'main', rules, revision,
   });
-  if (!ticket?.runId || !Number.isInteger(ticket.seed)) throw new Error('Invalid ticket');
-  return ticket;
+  if (typeof ticket?.runId !== 'string' || !ticket.runId || !Number.isInteger(ticket.seed)) {
+    throw new Error('Invalid ticket');
+  }
+  return { runId: ticket.runId, seed: ticket.seed, config: ticket.config ?? fallback };
 }
 
 // Keep action logs outside the save and its payout queue. An unavailable leaderboard
@@ -23,9 +32,9 @@ export class Submissions {
   private readonly checkpointKey: string;
   private readonly queue = new Map<string, Proof>();
   private sending = false;
-  private status: (s: RankStatus) => void;
+  private status: (s: RankStatus, runId: string) => void;
 
-  constructor(userId: string, status: (s: RankStatus) => void) {
+  constructor(userId: string, status: (s: RankStatus, runId: string) => void) {
     this.userId = userId;
     this.status = status;
     this.prefix = 'polygon-siege-finish-v1:' + userId + ':';
@@ -67,13 +76,15 @@ export class Submissions {
     this.sending = true;
     try {
       for (const [runId, proof] of this.queue) {
-        this.status('pending');
+        this.status('pending', runId);
         try {
           const receipt = await request('runs/finish', { ...proof, mode: 'main', userId: this.userId });
-          this.status(receipt.accepted ? receipt.personalBest ? 'best' : 'verified' : 'rejected');
+          this.status(receipt.accepted !== true ? 'rejected'
+            : receipt.worldRecord === true ? 'worldRecord'
+            : receipt.personalBest === true ? 'best' : 'verified', runId);
         } catch (error) {
-          if (!['invalid', 'badRun'].includes(codeOf(error))) { this.status('retry'); return; }
-          this.status('rejected');
+          if (!['invalid', 'badRun'].includes(codeOf(error))) { this.status('retry', runId); return; }
+          this.status('rejected', runId);
         }
         this.queue.delete(runId);
         try { localStorage.removeItem(this.prefix + runId); } catch { /* duplicate receipts are safe */ }

@@ -58,8 +58,8 @@ export function LangToggle({ lang, onChange, className = '' }: { lang: Lang; onC
 
 /* ------------------------------------------------------- */
 
-export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, status, options, eventCard, onPlay, onShop, onLang, onGuide, onSettings }: {
-  online: boolean; signedIn: boolean; status: RankStatus | null; options: ReactNode; eventCard?: ReactNode;
+export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, status, eventCard, onPlay, onShop, onLang, onGuide, onSettings }: {
+  online: boolean; signedIn: boolean; status: RankStatus | null; eventCard?: ReactNode;
   profile: ReactNode;
   lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
   onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
@@ -78,6 +78,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
     <div className="absolute inset-0 flex items-center justify-center overflow-hidden px-3 py-4">
       <div className="glass scroll-thin anim-in max-h-full w-full max-w-4xl overflow-y-auto rounded-3xl border border-cyan-400/20 p-5 shadow-[0_0_80px_rgba(56,245,224,0.12)] sm:p-8">
         {eventCard}
+        {status === 'worldRecord' && <RankNotice lang={lang} status={status} />}
         <div className="text-center">
           <div className="mb-1 font-display text-[10px] tracking-[0.35em] text-cyan-300/70">
             {t(lang, 'tagline', { n: TOTAL_TIERS })}
@@ -105,7 +106,6 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
               {best > 0 ? t(lang, 'best', { n: best.toLocaleString() }) : t(lang, 'firstRun')}
             </span>
           </button>
-          {options}
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               onClick={onShop}
@@ -136,7 +136,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
           </div>
         </div>
 
-        <RankNotice lang={lang} status={status} />
+        {status !== 'worldRecord' && <RankNotice lang={lang} status={status} />}
         <Leaderboard lang={lang} scores={scores} online={online} signedIn={signedIn} status={status} />
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <div className="rounded-2xl border border-white/10 bg-black/25 p-4">
@@ -492,6 +492,7 @@ export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight,
               {t(lang, 'newBest')}
             </div>
           )}
+          <RankNotice lang={lang} status={status} />
           {victory && (
             <div className="mt-3 grid grid-cols-2 gap-2">
               <div className="rounded-xl border border-cyan-300/25 bg-cyan-300/10 px-3 py-2 text-center">
@@ -528,7 +529,6 @@ export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight,
           </div>
         </div>
         <div className="mt-4">
-          <RankNotice lang={lang} status={status} />
           <HighScores lang={lang} scores={scores} highlight={highlight} />
         </div>
         <div className="mt-4 space-y-2">

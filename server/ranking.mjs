@@ -44,9 +44,11 @@ export function ranking(db, clock) {
   const mine = db.prepare(`SELECT 1+(SELECT count(*) FROM world_best WHERE score>b.score) AS rank,
     ${fields} ${from} WHERE b.player_id=?`);
   const best = db.prepare('SELECT run_id,score FROM world_best WHERE player_id=?');
+  const highest = db.prepare('SELECT score FROM world_best ORDER BY score DESC LIMIT 1');
   const getRun = db.prepare('SELECT id,started,status,rules,seed,config FROM main_runs WHERE id=? AND player_id=?');
   const receipt = (id, run) => ({
     accepted: run.status === 'accepted', personalBest: best.get(id)?.run_id === run.id,
+    worldRecord: run.status === 'accepted' && JSON.parse(run.config ?? '{}').worldRecord === true,
   });
   const active = new Map();
   let nextCleanup = 0;
@@ -64,7 +66,7 @@ export function ranking(db, clock) {
     const config = buildStartConfig(account.progress.meta);
     db.prepare(`INSERT INTO main_runs (id,player_id,started,rules,seed,config)
       VALUES (?,?,?,?,?,?)`).run(ticket.runId, account.user.id, now, rules, ticket.seed, JSON.stringify(config));
-    return ticket;
+    return { ...ticket, config };
   }
 
   async function finish(id, data) {
@@ -87,7 +89,8 @@ export function ranking(db, clock) {
     const { runId, ticks, actions, outcome: { score, shape, level, kills, ms } } = data;
     const proof = { runId, ticks, actions, outcome: { score, shape, level, kills, ms } };
     const ticket = { runId, seed: run.seed };
-    const result = await verify({ ticket, proof, config: JSON.parse(run.config) });
+    const config = JSON.parse(run.config);
+    const result = await verify({ ticket, proof, config });
     const journal = gzipSync(JSON.stringify(proof), { level: 1 });
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -98,12 +101,18 @@ export function ranking(db, clock) {
       }
       const previous = best.get(id);
       const improved = result && (!previous || previous.score < result.score);
+      const globalBest = improved ? highest.get() : null;
+      const worldRecord = improved && (!globalBest || result.score > globalBest.score);
       if (improved) {
         db.prepare(`INSERT INTO world_best (player_id,run_id,score,level,shape,ms) VALUES (?,?,?,?,?,?)
           ON CONFLICT(player_id) DO UPDATE SET run_id=excluded.run_id,score=excluded.score,
           level=excluded.level,shape=excluded.shape,ms=excluded.ms WHERE excluded.score>world_best.score`)
           .run(id, runId, result.score, result.level, result.shape, result.ms);
-        if (previous) db.prepare('UPDATE main_runs SET config=NULL,journal=NULL WHERE id=?').run(previous.run_id);
+        // A superseded best no longer needs its replay, but may be retried
+        // within the ticket window. Preserve only its world-record flag.
+        if (previous) db.prepare(`UPDATE main_runs SET journal=NULL, config=
+          CASE WHEN json_extract(config, '$.worldRecord')=1 THEN '{"worldRecord":true}' ELSE NULL END WHERE id=?`)
+          .run(previous.run_id);
       }
       if (!result) {
         // Limit disk used by disputed submissions on the shared persistent volume.
@@ -113,7 +122,9 @@ export function ranking(db, clock) {
       }
       const keep = improved || !result;
       db.prepare('UPDATE main_runs SET status=?,config=?,journal=? WHERE id=?')
-        .run(result ? 'accepted' : 'rejected', keep ? run.config : null, keep ? journal : null, runId);
+        .run(result ? 'accepted' : 'rejected',
+          worldRecord ? JSON.stringify({ ...config, worldRecord: true }) : keep ? run.config : null,
+          keep ? journal : null, runId);
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');

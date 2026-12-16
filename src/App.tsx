@@ -19,8 +19,8 @@ import { transferUrl } from './account/migration';
 import { CloudSave } from './account/sync';
 import { copy } from './account/copy';
 import { AccountDialog, ProfileButton } from './ui/Account';
-import { RunLog, command, type Ticket } from './ranking/run';
-import { startRanked, Submissions, type RankStatus } from './ranking/client';
+import { RunLog, command } from './ranking/run';
+import { startRanked, Submissions, type RankedTicket, type RankStatus } from './ranking/client';
 
 const INITIAL: PublicState = {
   phase: 'menu', score: 0, best: 0, level: 1, kills: 0, time: 0, hp: 100, maxHp: 100,
@@ -64,8 +64,15 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const gameRef = useRef<Game | null>(null);
   const log = useRef<RunLog | null>(null);
+  const currentRankedRun = useRef<string | null>(null);
   const [rankStatus, setRankStatus] = useState<RankStatus | null>(null);
-  const [submissions] = useState(() => cloud ? new Submissions(cloud.user.id, setRankStatus) : null);
+  const [menuWorldRecord, setMenuWorldRecord] = useState(false);
+  const [submissions] = useState(() => cloud ? new Submissions(cloud.user.id, (status, runId) => {
+    // Background retries may confirm a record after a different run has started.
+    // Keep that news on the menu without attributing it to the current result.
+    if (status === 'worldRecord') setMenuWorldRecord(true);
+    if (!currentRankedRun.current || currentRankedRun.current === runId) setRankStatus(status);
+  }) : null);
   const [starting, setStarting] = useState<'waiting' | 'failed' | null>(null);
   const launching = useRef(false);
   const dashRing = useRef<SVGCircleElement | null>(null);
@@ -323,7 +330,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     launching.current = true;
     sfx.resume();
     sfx.select();
-    let ticket: Ticket | undefined;
+    let ticket: RankedTicket | undefined;
     if (!winter && cloud) {
       setStarting('waiting');
       try { ticket = await startRanked(cloud); }
@@ -338,14 +345,18 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     launching.current = false;
     setStarting(null);
     log.current = ticket ? new RunLog(ticket) : null;
-    if (!winter) setRankStatus(null);
+    if (!winter) {
+      currentRankedRun.current = ticket?.runId ?? null;
+      setRankStatus(null);
+      setMenuWorldRecord(false);
+    }
     setHighlight(-1);
     setRecovered(null);
     setWinterRun(winter);
     setWinterWon(false);
     g.applyMeta(winter
       ? { mods: {}, rerollTokens: 0, coinMul: 1, color: '#bfe8ff', theme: THEMES.find(theme => theme.id === 'ice') ?? THEMES[0] }
-      : buildStartConfig(metaRef.current));
+      : ticket?.config ?? buildStartConfig(metaRef.current));
     g.reset(ticket, winter);
     if (document.hidden) g.pause();
   }, [cloud]);
@@ -480,14 +491,10 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (
         <StartScreen lang={lang} best={best} scores={scores} coins={meta.coins} recovered={recovered}
-          online={available} signedIn={!!cloud} status={rankStatus}
+          online={available} signedIn={!!cloud} status={menuWorldRecord ? 'worldRecord' : rankStatus}
           eventCard={<WinterMenu lang={lang} owned={winterOwned} signedIn={!!cloud} choosing={choosingMode}
             onBack={() => setChoosingMode(false)}
             onStart={winter => { setChoosingMode(false); void launch(winter); }} />}
-          options={cloud && <p className="text-center text-xs text-cyan-100">
-            {lang === 'ru' ? 'В обычном режиме твой логин и лучший подтверждённый результат видны всем в мировом рейтинге.'
-              : 'In normal mode, your login and best verified score are public on the world leaderboard.'}
-          </p>}
           profile={<>
             {legacy && <div className="flex w-full items-center justify-center gap-2 text-sm text-amber-200">
               <button className="rounded-xl border border-amber-300/30 bg-amber-300/10 px-4 py-2" onClick={() => setAccountOpen(true)}>
