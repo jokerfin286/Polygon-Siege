@@ -18,8 +18,9 @@ db.close();
 if (!run) throw new Error('No stored replay for this player');
 if (run.rules !== rules) throw new Error('Use game rules version ' + run.rules);
 const proof = JSON.parse(gunzipSync(run.journal).toString('utf8'));
-const result = replay({ runId: run.id, seed: run.seed }, JSON.parse(run.config), proof);
+let mismatch;
+const result = replay({ runId: run.id, seed: run.seed }, JSON.parse(run.config), proof, reason => { mismatch = reason; });
 const matches = !!result && (rejected || ['score','level','ms','shape'].every(k => result[k] === run[k]));
 console.log(JSON.stringify({ runId: run.id, ticks: proof.ticks, actions: proof.actions.length,
-  claimed: proof.outcome, verified: result, matches }));
+  claimed: proof.outcome, verified: result, matches, mismatch }));
 if (!matches) process.exitCode = 1;

@@ -1,18 +1,49 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SHOP, COLORS, THEMES, shopCost, rerollCost, REROLL_MAX, shopSpent, type Meta, type ResetReward } from '../game/meta';
 import { sfx } from '../game/sfx';
-import { t, type Lang, shopName, shopDesc, themeName, colorName, RU_THEMES } from '../i18n';
+import { t, type Lang, shopName, shopDesc, themeName, colorName } from '../i18n';
 import { LangToggle } from './Screens';
 import { ResetPanel } from './ResetPanel';
 import { StylePanel } from './StylePanel';
+import './shop.css';
 
-function CoinPill({ coins }: { coins: number }) {
-  return (
-    <div className="flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1">
-      <span className="text-sm">🪙</span>
-      <span className="tnum font-display text-sm font-bold text-amber-300">{coins.toLocaleString()}</span>
-    </div>
-  );
+const tabs = ['shop', 'reroll', 'color', 'location', 'style', 'reset'] as const;
+const copy = {
+  ru: { title: 'Арсенал', tabs: ['Улучшения', 'Перебросы', 'Цвет', 'Арена', 'Стиль', 'Сброс'], close: 'Закрыть арсенал', done: 'Готово', balance: 'Монеты', upgrades: 'Постоянные бонусы с начала забега', color: 'Выбери цвет своей фигуры', arena: 'Выбери поле боя', active: 'Активно', select: 'Выбрать', reroll: 'Жетоны переброса', info: 'При повышении уровня жетон заменяет все три карты.', stock: 'В запасе', buy: 'Купить жетон', note: 'Жетон расходуется при использовании.' },
+  en: { title: 'Armory', tabs: ['Upgrades', 'Rerolls', 'Color', 'Arena', 'Style', 'Reset'], close: 'Close armory', done: 'Done', balance: 'Coins', upgrades: 'Permanent bonuses from the start of each run', color: 'Choose your shape’s color', arena: 'Choose your battleground', active: 'Active', select: 'Select', reroll: 'Reroll tokens', info: 'At level-up, a token redraws all three cards.', stock: 'In stock', buy: 'Buy token', note: 'A token is consumed when used.' },
+} as const;
+
+const octagon = '16,4 32,4 44,16 44,32 32,44 16,44 4,32 4,16';
+
+function Coin({ className = '' }: { className?: string }) {
+  return <svg className={'shop-coin ' + className} viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor">
+    <circle cx="12" cy="12" r="10" strokeWidth="1.5" /><circle cx="12" cy="12" r="7" strokeWidth="1" opacity=".65" />
+  </svg>;
+}
+
+const upgradeIcons: Record<string, [string, string]> = {
+  s_dmg: ['#ff96c5','M24 2l4 15 13-9-8 13 13 3-13 4 8 13-13-8-4 13-4-13-13 8 8-13-13-4 13-3-8-13 13 9Z'],
+  s_hp: ['#86afff','M24 3c6 4 11 5 19 5v10c0 12-8 21-19 27C13 39 5 30 5 18V8c8 0 13-1 19-5Z'],
+  s_regen: ['#6ff9db','M17 5h14v12h12v14H31v12H17V31H5V17h12Z'],
+  s_spd: ['#ffb16b','M4 5l19 19L4 43M24 5l19 19-19 19'],
+  s_crit: ['#ce9bff','M24 7a17 17 0 1 0 0 34 17 17 0 0 0 0-34Zm0-6v10m0 26v10M1 24h10m26 0h10m-13 0a2 2 0 1 0-4 0 2 2 0 0 0 4 0Z'],
+  s_rate: ['#69f6fb','M33 2 9 25l14 3-7 18 23-25-13-3Z'],
+  s_pickup: ['#fca5a5','M5 8h10v20a9 9 0 0 0 18 0V8h10v20a19 19 0 0 1-38 0ZM5 16h10m18 0h10'],
+  s_xp: ['#93c5fd','M24 13v29M24 13C17 8 9 8 4 10v29c7-2 14-1 20 3 6-4 13-5 20-3V10c-5-2-13-2-20 3Z'],
+  s_armor: ['#fdb698','M4 9h40v30H4ZM4 24h40M17 9v15m14 0v15'],
+  s_luck: ['#a7f3a5','M24 23C2 23 5 3 15 7c5-7 13-2 9 16Zm0 0C24 0 44 5 41 15c7 5 1 13-17 8Zm0 0c23-1 20 18 9 16-5 7-14 3-9-16Zm0 0C1 25 6 43 15 39c6 6 13-2 9-16Zm0 0c0 7 0 14-5 22'],
+};
+
+function UpgradeIcon({ id }: { id: string }) {
+  const [color, path] = upgradeIcons[id] ?? ['#6ff9db', 'M24 3v42M3 24h42'];
+  return <svg className="shop-upgrade-icon" aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={path} /></svg>;
+}
+
+function RerollIcon({ token }: { token?: boolean }) {
+  return <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    {token && <polygon points={octagon} fill="currentColor" fillOpacity=".08" />}
+    <path transform={token ? 'translate(9.6 9.6) scale(.6)' : undefined} d="M4 20a20 20 0 0 1 36-9l2 3m-9-2 9 2-1-9m3 23a20 20 0 0 1-36 9l-2-3m9 2-9-2 1 9" />
+  </svg>;
 }
 
 /** Miniature preview of an arena's style, drawn with plain CSS/SVG. */
@@ -25,46 +56,46 @@ function ArenaPreview({ id, accent, bg }: { id: string; accent: string; bg: [str
     });
 
   let motif: React.ReactNode = null;
-  if (id === 'nebula') motif = <>{dots(14, 1)}</>;
-  else if (id === 'void') motif = <>
-    <polygon points="18,20 30,26 24,40 12,34" fill={accent} opacity="0.18" />
-    <polygon points="70,58 84,62 80,76 66,72" fill={accent} opacity="0.14" />
-    {dots(6, 3)}
-  </>;
-  else if (id === 'sunset') motif = <>
-    <circle cx="70" cy="30" r="16" fill={accent} opacity="0.32" />
-    <path d="M0,68 Q25,58 50,68 T100,64 L100,100 L0,100 Z" fill={accent} opacity="0.22" />
-    <path d="M0,82 Q30,74 55,82 T100,79 L100,100 L0,100 Z" fill={accent} opacity="0.16" />
-  </>;
-  else if (id === 'toxic') motif = <>
-    {[0, 1, 2, 3].map((r) => [0, 1, 2, 3].map((c) => (
-      <polygon key={`${r}-${c}`}
-        points={hexPts(c * 28 + (r % 2 ? 14 : 0), r * 24, 12)}
-        fill="none" stroke={accent} strokeWidth="1" opacity="0.28" />
-    )))}
-    <circle cx="30" cy="70" r="5" fill="none" stroke={accent} strokeWidth="1.2" opacity="0.6" />
-    <circle cx="62" cy="44" r="3.4" fill="none" stroke={accent} strokeWidth="1.2" opacity="0.6" />
-  </>;
-  else if (id === 'ice') motif = <>
-    <polygon points="30,12 38,34 30,56 22,34" fill={accent} opacity="0.2" stroke={accent} strokeOpacity="0.4" />
-    <polygon points="72,44 79,62 72,80 65,62" fill={accent} opacity="0.16" stroke={accent} strokeOpacity="0.35" />
-    {dots(10, 5)}
-  </>;
-  else if (id === 'crimson') motif = <>
-    <rect x="12" y="58" width="26" height="14" fill={accent} opacity="0.2" />
-    <rect x="52" y="44" width="20" height="12" fill={accent} opacity="0.16" />
-    <rect x="66" y="70" width="24" height="10" fill={accent} opacity="0.18" />
-    {[0, 1, 2, 3, 4, 5].map((i) => <rect key={i} x="0" y={i * 18 + 6} width="100" height="1.4" fill={accent} opacity="0.12" />)}
-  </>;
-  else if (id === 'gold') motif = <>
-    {[18, 32, 46, 60].map((r, i) => <circle key={i} cx="50" cy="50" r={r} fill="none" stroke={accent} strokeWidth="1" opacity={0.3 - i * 0.05} />)}
-    <rect x="16" y="0" width="7" height="100" fill={accent} opacity="0.1" />
-    <rect x="78" y="0" width="7" height="100" fill={accent} opacity="0.1" />
-    {dots(6, 7)}
-  </>;
+  switch (id) {
+    case 'nebula':
+      motif = <>{dots(32, 1)}<g fill="none" stroke={accent} strokeWidth=".45" opacity=".8">
+        {[8, 12, 18].map(r => <circle key={r} cx="11" cy="61" r={r} />)}
+        {[4, 8, 13].map(r => <circle key={r} cx="87" cy="35" r={r} />)}
+      </g></>;
+      break;
+    case 'void':
+      motif = <>{dots(22, 3)}<path d="m7 53 13-9 5 13Zm28 1 4-6 7 3ZM59 36l17 1-15 13Zm26 15 4-5 7 8Z" fill={accent} fillOpacity=".18" stroke={accent} strokeWidth=".5" strokeOpacity=".7" /></>;
+      break;
+    case 'sunset':
+      motif = <g fill={accent}>{[12, 26, 31, 48, 61, 70, 87, 94].map((x, i) => <rect key={x}
+        x={x} y={41 + i * 7 % 17} width={i % 3 === 1 ? 4 : 2} height={i % 3 === 1 ? 4 : 2}
+        rx=".5" transform={`rotate(35 ${x} ${41 + i * 7 % 17})`} opacity={i % 3 === 1 ? '.9' : '.55'} />)}
+      </g>;
+      break;
+    case 'toxic':
+      motif = <g fill={accent} fillOpacity=".08" stroke={accent} strokeWidth=".45">{[0, 1, 2].map(r => [0, 1, 2, 3, 4, 5, 6, 7].map(c =>
+        <polygon key={`${r}-${c}`} points={hexPts(c * 15 + (r % 2 ? 7.5 : 0), 39 + r * 13, 8.7)}
+          opacity={(r + c) % 4 === 1 ? '.72' : '.3'} />
+      ))}</g>;
+      break;
+    case 'ice':
+      motif = <>{dots(20, 5)}<path d="m4 56 7-14 3 12Zm15 3 12-15 9 15Zm24-3 8-11 5 10 5 3Zm26 2 7-9 6 9Zm9-3 14-17 8 18Z" fill={accent} fillOpacity=".17" stroke={accent} strokeWidth=".5" strokeOpacity=".65" /></>;
+      break;
+    case 'crimson':
+      motif = <>{dots(10, 4)}<g stroke={accent} strokeWidth=".36" opacity=".65">
+        {[42, 44, 47, 51, 57, 64].map(y => <path key={y} d={`M0 ${y}h100`} />)}
+        {Array.from({ length: 13 }, (_, i) => <path key={i} d={`M${i * 8} 42l${(i - 6) * 7} 23`} />)}
+      </g></>;
+      break;
+    case 'gold':
+      motif = <>{dots(12, 7)}<g fill="none" stroke={accent} strokeWidth=".45">
+        {[9, 17, 26, 36, 46].map((r, i) => <circle key={r} cx="51" cy="65" r={r} opacity={.8 - i * .12} />)}
+      </g></>;
+      break;
+  }
 
   return (
-    <svg viewBox="0 0 100 100" className="h-14 w-full rounded-lg" preserveAspectRatio="none"
+    <svg viewBox="0 38 100 24" className="shop-arena-preview" aria-hidden="true" preserveAspectRatio="none"
       style={{ background: `linear-gradient(135deg, ${bg[0]}, ${bg[2]})` }}>
       {motif}
     </svg>
@@ -86,6 +117,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
 }) {
   const [tab, setTab] = useState<'shop' | 'reroll' | 'color' | 'location' | 'style' | 'reset'>('shop');
   const [flash, setFlash] = useState('');
+  const [footerActions, setFooterActions] = useState<HTMLDivElement | null>(null);
 
   const deny = (id: string) => { sfx.select(); setFlash(id); setTimeout(() => setFlash(''), 320); };
 
@@ -128,170 +160,127 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
   const nextCost = rerollCost(stock);
   const full = stock >= REROLL_MAX;
 
+  const x = copy[lang];
+  const modal = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = modal.current;
+    dialog?.showModal();
+    return () => { dialog?.close(); };
+  }, []);
+  const close = () => { sfx.select(); onClose(); };
+  const formatted = (n: number) => n.toLocaleString(lang);
+  const price = (n: number) => <><Coin />{formatted(n)}</>;
+
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#04070f]/85 px-3 py-4 backdrop-blur-md">
-      <div className="glass anim-in flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-cyan-400/25 shadow-[0_0_80px_rgba(56,245,224,0.12)]">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2 sm:px-4 sm:py-3">
-          <h2 className="font-display text-lg font-black tracking-widest text-cyan-100 sm:text-xl">{t(lang, 'shopTitle')}</h2>
-          <div className="flex items-center gap-2">
-            <CoinPill coins={meta.coins} />
-            <LangToggle lang={lang} onChange={onLang} />
-            <button onClick={() => { sfx.select(); onClose(); }} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-300 active:scale-95">✕</button>
-          </div>
-        </div>
+    <dialog ref={modal} className="shop-modal" aria-labelledby="shop-heading"
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        close();
+      }}>
+      <div className="shop-shell">
+        <header className="shop-head">
+          <svg aria-hidden="true" viewBox="0 0 44 44" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3 6h5l6 24h21l4-17H10" /><circle cx="16" cy="37" r="2.5" /><circle cx="32" cy="37" r="2.5" />
+          </svg>
+          <h2 id="shop-heading">{x.title}</h2>
+          <div className="shop-balance" aria-live="polite" aria-label={x.balance + ': ' + formatted(meta.coins)}>{price(meta.coins)}</div>
+          <button type="button" className="shop-close" onClick={close} aria-label={x.close}>×</button>
+        </header>
 
-        <div className="flex shrink-0 flex-wrap justify-center gap-1 border-b border-white/10 px-2 pt-2">
-          {(['shop', 'reroll', 'color', 'location', 'style', 'reset'] as const).map((id) => (
-            <button
-              key={id}
-              aria-pressed={tab === id}
-              onClick={() => { sfx.select(); setTab(id); }}
-              className={`shrink-0 rounded-t-lg px-2 py-2 sm:px-3.5 font-display text-[11px] font-bold tracking-widest transition ${tab === id ? 'bg-white/8 text-cyan-200' : 'text-slate-400 hover:text-slate-200'}`}
-            >
-              {t(lang, 'tab_' + id)}
-              {id === 'reroll' && stock > 0 && (
-                <span className="ml-1.5 rounded-full bg-violet-500/30 px-1.5 text-[10px] text-violet-200">{stock}</span>
-              )}
-            </button>
-          ))}
-        </div>
+        <nav className="shop-tabs" aria-label={x.title}>
+          {tabs.map((id, i) => <button key={id} type="button" aria-pressed={tab === id}
+            onClick={() => { sfx.select(); setTab(id); }}>{x.tabs[i]}</button>)}
+        </nav>
 
-        <div key={tab} className="scroll-thin overflow-y-auto p-3 sm:p-4">
+        <div key={tab} className="shop-content">
           {tab === 'style' && <StylePanel lang={lang} meta={meta} onChange={onChange} />}
-          {tab === 'reset' && <ResetPanel lang={lang} meta={meta} signedIn={signedIn} onReset={onReset} />}
-          {tab === 'shop' && (
-            <div className="grid gap-2 sm:grid-cols-2">
+          {tab === 'reset' && <ResetPanel lang={lang} meta={meta} signedIn={signedIn} onReset={onReset} actionTarget={footerActions} />}
+          {tab === 'shop' && <>
+            <p className="shop-hint">{x.upgrades}</p>
+            <div className="shop-upgrades">
               {SHOP.map((s) => {
                 const lv = meta.upgrades[s.id] || 0;
                 const maxed = lv >= s.max;
                 const cost = shopCost(s, lv);
-                const afford = meta.coins >= cost;
-                return (
-                  <div key={s.id} className={`rounded-2xl border ${maxed ? 'border-amber-400/40' : 'border-white/10'} bg-white/[0.03] p-3 ${flash === s.id ? 'animate-pulse border-rose-500/60' : ''}`}>
-                    <div className="flex items-start gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-black/40 text-xl">{s.icon}</div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="font-display text-sm font-bold text-white">{shopName(lang, s.id, s.name)}</h3>
-                          <div className="flex shrink-0 gap-0.5">
-                            {Array.from({ length: s.max }).map((_, k) => (
-                              <span key={k} className={`h-1.5 w-1.5 rounded-full ${k < lv ? 'bg-cyan-400' : 'bg-white/15'}`} />
-                            ))}
-                          </div>
-                        </div>
-                        <p className="mt-0.5 text-[11.5px] leading-snug text-slate-400">{shopDesc(lang, s.id, s.desc)}</p>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => buyUpgrade(s.id)}
-                      disabled={maxed}
-                      className={`mt-2.5 w-full rounded-xl py-2 text-xs font-bold tracking-wider transition active:scale-[0.98] ${
-                        maxed ? 'cursor-default border border-amber-400/40 bg-amber-400/10 text-amber-300'
-                        : afford ? 'border border-cyan-300/50 bg-cyan-400/15 text-cyan-100 hover:bg-cyan-400/25'
-                        : 'border border-white/10 bg-white/5 text-slate-500'
-                      }`}
-                    >
-                      {maxed ? t(lang, 'maxed') : <>🪙 {cost.toLocaleString()} · {t(lang, 'buyLv', { n: lv + 1 })}</>}
-                    </button>
+                return <article key={s.id} className="shop-card shop-upgrade" data-denied={flash === s.id}>
+                  <div className="shop-upgrade-info">
+                    <UpgradeIcon id={s.id} />
+                    <div><h3>{shopName(lang, s.id, s.name)}</h3><p>{shopDesc(lang, s.id, s.desc)}</p></div>
                   </div>
-                );
+                  <div className="shop-upgrade-actions">
+                    <span className="tnum">{lv} / {s.max}</span>
+                    <button type="button" disabled={maxed} className="shop-price" data-unaffordable={meta.coins < cost && !maxed}
+                      aria-label={maxed ? t(lang, 'maxed') : shopName(lang, s.id, s.name) + ': ' + formatted(cost)}
+                      onClick={() => buyUpgrade(s.id)}>{maxed ? t(lang, 'maxed') : price(cost)}</button>
+                  </div>
+                </article>;
               })}
             </div>
-          )}
+          </>}
 
-          {tab === 'reroll' && (
-            <div className="mx-auto max-w-md">
-              <div className={`rounded-2xl border p-5 text-center ${flash === 'reroll' ? 'animate-pulse border-rose-500/60' : 'border-violet-400/30'} bg-violet-500/[0.07]`}>
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-violet-400/40 bg-black/40 text-3xl text-violet-200">⟳</div>
-                <h3 className="mt-3 font-display text-lg font-black tracking-widest text-violet-100">{t(lang, 'rerollTitle')}</h3>
-                <p className="mt-2 text-[12.5px] leading-snug text-slate-400">{t(lang, 'rerollDesc')}</p>
-
-                <div className="mt-4 flex items-center justify-center gap-2">
-                  {Array.from({ length: REROLL_MAX }).map((_, k) => (
-                    <span
-                      key={k}
-                      className={`flex h-8 w-8 items-center justify-center rounded-full border text-sm transition ${
-                        k < stock
-                          ? 'border-violet-300/70 bg-violet-400/25 text-violet-100 shadow-[0_0_14px_rgba(167,139,250,0.4)]'
-                          : 'border-white/10 bg-white/[0.03] text-slate-600'
-                      }`}
-                    >⟳</span>
-                  ))}
-                </div>
-                <div className="mt-2 font-display text-[11px] tracking-[0.2em] text-slate-400">
-                  {t(lang, 'rerollStock')} {stock} / {REROLL_MAX}
-                </div>
-
-                <button
-                  onClick={buyReroll}
-                  disabled={full}
-                  className={`mt-4 w-full rounded-xl py-3 font-display text-sm font-bold tracking-widest transition active:scale-[0.98] ${
-                    full ? 'cursor-default border border-amber-400/40 bg-amber-400/10 text-amber-300'
-                    : meta.coins >= nextCost ? 'border border-violet-300/60 bg-violet-500/25 text-violet-50 hover:bg-violet-500/35'
-                    : 'border border-white/10 bg-white/5 text-slate-500'
-                  }`}
-                >
-                  {full ? t(lang, 'rerollFull') : <>🪙 {nextCost.toLocaleString()} · {t(lang, 'rerollBuy')}</>}
-                </button>
-                <p className="mt-2 text-[10.5px] text-slate-500">{t(lang, 'rerollNote', { n: REROLL_MAX })}</p>
-              </div>
+          {tab === 'reroll' && <section className="shop-card shop-reroll" data-denied={flash === 'reroll'}>
+            <div className="shop-reroll-icon"><RerollIcon /></div>
+            <h3>{x.reroll}</h3>
+            <p>{x.info}</p>
+            <div className="shop-tokens" aria-hidden="true">
+              {Array.from({ length: REROLL_MAX }, (_, k) => <span key={k} data-owned={k < stock}>
+                {k < stock ? <RerollIcon token /> :
+                  <svg viewBox="0 0 48 48" fill="currentColor" fillOpacity=".08" stroke="currentColor" strokeWidth="1.5"><polygon points={octagon} /></svg>}
+              </span>)}
             </div>
-          )}
+            <p className="tnum">{x.stock} {stock} / {REROLL_MAX}</p>
+            <button type="button" onClick={buyReroll} disabled={full} className="shop-price" data-unaffordable={meta.coins < nextCost && !full}>
+              {full ? t(lang, 'rerollFull') : <>{price(nextCost)} <span>· {x.buy}</span></>}
+            </button>
+            <p>{x.note}</p>
+          </section>}
 
-          {tab === 'color' && (
-            <>
-              <p className="mb-3 text-center text-[12px] text-slate-400">{t(lang, 'colorHint')}</p>
-              <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
-                {COLORS.map((c) => {
-                  const unlocked = meta.unlockedColors.includes(c.id);
-                  const selected = meta.colorId === c.id;
-                  return (
-                    <button
-                      key={c.id}
-                      onClick={() => selectColor(c.id)}
-                      className={`relative flex flex-col items-center gap-2 rounded-2xl border p-3 transition active:scale-95 ${selected ? 'border-white bg-white/10' : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'} ${flash === c.id ? 'animate-pulse border-rose-500/60' : ''}`}
-                    >
-                      <span className="h-9 w-9 rounded-full shadow-lg" style={{ background: c.hex, boxShadow: `0 0 16px ${c.hex}` }} />
-                      <span className="text-[11px] font-bold text-slate-200">{colorName(lang, c.id, c.name)}</span>
-                      {!unlocked && <span className="text-[10px] font-bold text-amber-300">🪙 {c.cost}</span>}
-                      {selected && <span className="absolute right-1.5 top-1.5 text-[11px] text-cyan-300">✓</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
+          {tab === 'color' && <>
+            <p className="shop-hint">{x.color}</p>
+            <div className="shop-colors">
+              {COLORS.map((c) => {
+                const unlocked = meta.unlockedColors.includes(c.id);
+                const selected = meta.colorId === c.id;
+                return <button type="button" key={c.id} onClick={() => selectColor(c.id)} aria-pressed={selected}
+                  className="shop-card shop-color" data-denied={flash === c.id}>
+                  <svg className="shop-swatch" aria-hidden="true" viewBox="0 0 48 48" style={{ color: c.hex }}>
+                    <polygon points={octagon} fill="currentColor" fillOpacity=".12" />
+                    <polygon points={octagon} transform="translate(6 6) scale(.75)" fill="currentColor" fillOpacity=".06" stroke="currentColor" strokeWidth="1.3" />
+                  </svg>
+                  <strong>{colorName(lang, c.id, c.name)}</strong>
+                  <span className="shop-price" data-state={selected ? 'active' : undefined}>
+                    {selected ? '✓ ' + x.active : unlocked ? x.select : price(c.cost)}
+                  </span>
+                </button>;
+              })}
+            </div>
+          </>}
 
-          {tab === 'location' && (
-            <>
-              <p className="mb-3 text-center text-[12px] text-slate-400">{t(lang, 'locationHint')}</p>
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                {THEMES.map((th) => {
-                  const unlocked = meta.unlockedThemes.includes(th.id);
-                  const selected = meta.themeId === th.id;
-                  const desc = lang === 'ru' ? (RU_THEMES[th.id]?.desc ?? th.desc) : th.desc;
-                  return (
-                    <button
-                      key={th.id}
-                      onClick={() => selectTheme(th.id)}
-                      className={`relative overflow-hidden rounded-2xl border p-2.5 text-left transition active:scale-[0.98] ${selected ? 'border-white' : 'border-white/10 hover:border-white/30'} ${flash === th.id ? 'animate-pulse border-rose-500/60' : ''}`}
-                    >
-                      <ArenaPreview id={th.id} accent={th.accent} bg={th.bg} />
-                      <div className="mt-2 flex items-center justify-between gap-2">
-                        <span className="font-display text-sm font-bold" style={{ color: th.accent }}>{themeName(lang, th.id, th.name)}</span>
-                        {selected ? <span className="shrink-0 text-[10px] text-cyan-200">{t(lang, 'active')}</span>
-                          : unlocked ? <span className="shrink-0 text-[10px] text-slate-400">{t(lang, 'select')}</span>
-                          : <span className="shrink-0 text-[11px] font-bold text-amber-300">🪙 {th.cost.toLocaleString()}</span>}
-                      </div>
-                      <p className="mt-0.5 text-[10.5px] leading-snug text-slate-400">{desc}</p>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
+          {tab === 'location' && <>
+            <p className="shop-hint">{x.arena}</p>
+            <div className="shop-arenas">
+              {THEMES.map((th) => {
+                const unlocked = meta.unlockedThemes.includes(th.id);
+                const selected = meta.themeId === th.id;
+                return <button type="button" key={th.id} onClick={() => selectTheme(th.id)} aria-pressed={selected}
+                  className="shop-card shop-arena" data-denied={flash === th.id}>
+                  <ArenaPreview id={th.id} accent={th.accent} bg={th.bg} />
+                  <strong>{themeName(lang, th.id, th.name)}</strong>
+                  <span className="shop-price" data-state={selected ? 'active' : unlocked ? 'select' : undefined}>
+                    {selected ? '✓ ' + x.active : unlocked ? x.select : price(th.cost)}
+                  </span>
+                </button>;
+              })}
+            </div>
+          </>}
         </div>
+
+        <footer className="shop-footer">
+          <div className="shop-footer-actions"><div ref={setFooterActions} /><LangToggle lang={lang} onChange={onLang} /></div>
+          <button className="shop-done" type="button" onClick={close}>{x.done}</button>
+        </footer>
       </div>
-    </div>
+    </dialog>
   );
 }

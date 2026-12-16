@@ -10,6 +10,7 @@ import { sameReset, type Meta } from '../game/meta';
 import { importGuest } from '../game/storage';
 import { ProfileStats, ProfileRuns } from '../ProfileStats';
 import { ProfileAwards } from '../ProfileAwards';
+import { ProfileTitlePicker } from '../ProfileTitlePicker';
 import '../profile-shell.css';
 
 interface Props {
@@ -254,23 +255,17 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
           </div>
           <div className="ps-profile-name">
             <h3>{cloud.user.login}</h3>
-            {meta.winter2026 ? <label className="ps-profile-title">
-              {equipped && <span aria-hidden="true">❄︎</span>}
-              <select aria-label={c.titleChoice} aria-describedby="profile-title-privacy" disabled={busy}
-                value={equipped ? 'winter' : ''} onChange={event => {
-                  const enabled = event.currentTarget.value === 'winter';
-                  const latest = cloud.progress?.meta;
-                  if (!latest?.winter2026 || enabled === !!latest.winterTitle) return;
-                  const next = { ...latest };
-                  if (enabled) next.winterTitle = true;
-                  else delete next.winterTitle;
-                  onProfileChange(next);
-                }}>
-                <option value="">{c.noTitle}</option>
-                <option value="winter">{c.winterTitle}</option>
-              </select>
-              <span className="sr-only" id="profile-title-privacy">{c.privateTitle}</span>
-            </label> : <p className="mt-1 text-sm text-slate-400">{c.noTitle}</p>}
+            {meta.winter2026 ? <ProfileTitlePicker label={c.titleChoice} description={c.privateTitle} disabled={busy}
+              options={[{ value: '', label: c.noTitle }, { value: 'winter', label: c.winterTitle }]}
+              value={equipped ? 'winter' : ''} onChange={value => {
+                const enabled = value === 'winter';
+                const latest = cloud.progress?.meta;
+                if (!latest?.winter2026 || enabled === !!latest.winterTitle) return;
+                const next = { ...latest };
+                if (enabled) next.winterTitle = true;
+                else delete next.winterTitle;
+                onProfileChange(next);
+              }} /> : <p className="mt-1 text-sm text-slate-400">{c.noTitle}</p>}
           </div>
           <button type="button" className="ps-profile-sync" data-state={state} aria-expanded={showSaves}
             aria-controls="profile-saves" title={savesLabel} disabled={busy}

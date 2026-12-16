@@ -8,6 +8,11 @@ import { validProof } from './replay.mjs';
 const week = 7 * 86400_000;
 const badRun = { error: 'badRun' };
 
+// A verified zero is valid, but an empty leaderboard has a baseline of zero.
+export function isRankingImprovement(score, previousScore = 0) {
+  return score > previousScore;
+}
+
 function verify(input) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./verify-worker.mjs', import.meta.url), { workerData: input });
@@ -100,9 +105,9 @@ export function ranking(db, clock) {
         return saved ? receipt(id, saved) : badRun;
       }
       const previous = best.get(id);
-      const improved = result && (!previous || previous.score < result.score);
+      const improved = result !== null && isRankingImprovement(result.score, previous?.score);
       const globalBest = improved ? highest.get() : null;
-      const worldRecord = improved && (!globalBest || result.score > globalBest.score);
+      const worldRecord = improved && isRankingImprovement(result.score, globalBest?.score);
       if (improved) {
         db.prepare(`INSERT INTO world_best (player_id,run_id,score,level,shape,ms) VALUES (?,?,?,?,?,?)
           ON CONFLICT(player_id) DO UPDATE SET run_id=excluded.run_id,score=excluded.score,

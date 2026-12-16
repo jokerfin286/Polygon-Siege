@@ -1,0 +1,142 @@
+.shop-modal {
+  --shop-cyan:#69eff5; --shop-ink:#eff5ff; --shop-muted:#aec0da; --shop-line:#3b536d; --shop-gold:#ffe17f;
+  position:fixed; inset:0; margin:auto; padding:0; width:min(824px,calc(100vw - 32px)); max-width:none;
+  height:min(752px,calc(100dvh - 32px)); max-height:none; overflow:hidden;
+  color:var(--shop-ink); background:linear-gradient(151deg,#0d2136,#091320 88%);
+  border:1px solid #226988; border-radius:22px; box-shadow:0 12px 68px #06141eab,0 0 90px #22798c33;
+  font:500 16px/1.35 "Segoe UI",system-ui,sans-serif;
+}
+.shop-modal::backdrop {background:radial-gradient(ellipse at 50% 40%,#0b294055,#020a16b0);}
+.shop-shell {display:flex;flex-direction:column;height:100%;padding:28px 42px 23px;}
+.shop-head,.shop-tabs,.shop-footer {flex:none;}
+.shop-head {display:flex;align-items:center;gap:20px;padding:0 0 20px;border-bottom:1px solid #28465c;}
+.shop-head>svg {width:42px;height:42px;color:var(--shop-cyan);flex:none;}
+.shop-head h2 {margin-right:auto;font-size:28px;line-height:1.13;font-weight:650;}
+.shop-close,.shop-done,.shop-reset-start {
+  display:inline-flex;align-items:center;justify-content:center;min-height:42px;
+  border:1px solid #294f6b;border-radius:11px;background:#10293b66;color:var(--shop-ink);cursor:pointer;
+}
+.shop-close {width:42px;flex:none;font-size:22px;line-height:1;}
+.shop-balance,.shop-price,.shop-spent strong {display:inline-flex;align-items:center;justify-content:center;gap:7px;color:var(--shop-gold);font-variant-numeric:tabular-nums;}
+.shop-balance {font-size:21px;font-weight:700;white-space:nowrap;}
+.shop-coin {width:17px;height:17px;flex:none;}
+.shop-balance .shop-coin {width:25px;height:25px;}
+.shop-tabs {display:grid;grid-template-columns:1.26fr 1.26fr repeat(4,1fr);padding-top:14px;border-bottom:1px solid #28465c;}
+.shop-tabs button {
+  position:relative;min-width:0;min-height:46px;padding:2px 6px;border-radius:9px 9px 6px 6px;color:var(--shop-muted);cursor:pointer;font:inherit;
+}
+.shop-tabs button[aria-pressed=true] {background:linear-gradient(125deg,#0c5258bc,#0c3544b3);color:#eafaff;}
+.shop-tabs button[aria-pressed=true]::after {content:"";position:absolute;inset:auto 0 -1px;height:2px;background:#38f0ef;}
+.shop-content {min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-color:#6584a2 #1f344b;scrollbar-width:thin;flex:1;padding:20px 4px 4px;margin:0 -8px;touch-action:pan-y;}
+.shop-hint {margin:0 4px 15px;}
+.shop-hint,.shop-modal p,.shop-upgrade-actions>span {color:var(--shop-muted);}
+.shop-footer {display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:16px;}
+.shop-footer-actions {display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+.shop-footer-actions>div:empty {display:none;}
+.shop-done {min-width:104px;padding:0 14px;border-color:#1d6c86;color:#66f3f5;background:linear-gradient(130deg,#093347,#092134);}
+.shop-card {border:1px solid var(--shop-line);border-radius:13px;background:#0a1828b5;}
+.shop-card[data-denied=true] {border-color:#ff7f8e;}
+.shop-card[aria-pressed=true] {border-color:#49d9e3;background:#0d2937c0;}
+.shop-card h3,.shop-card strong {font-weight:650;}
+.shop-upgrades {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;}
+.shop-upgrade {display:grid;gap:10px;align-content:space-between;min-height:135px;padding:14px 13px 10px 24px;}
+.shop-upgrade-info {display:grid;grid-template-columns:54px minmax(0,1fr);gap:16px;align-items:start;}
+.shop-upgrade-icon {width:50px;height:50px;filter:drop-shadow(0 0 7px color-mix(in srgb,currentColor,transparent 65%));}
+.shop-upgrade-info h3 {font-size:21px;margin-bottom:2px;}
+.shop-upgrade-info p {font-size:15px;}
+.shop-upgrade-actions {display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.shop-price {min-width:90px;min-height:34px;padding:3px 10px;border:1px solid #d5ab61;border-radius:9px;background:#201e1a3d;font-weight:650;white-space:nowrap;}
+button.shop-price,.shop-color,.shop-arena {cursor:pointer;}
+.shop-price[disabled] {cursor:default;border-color:#62758e;color:var(--shop-muted);font-size:.87em;}
+.shop-price[data-unaffordable=true] {color:#b4a581;border-color:#7c704c;}
+.shop-price[data-state=active] {background:#0b344563;color:var(--shop-cyan);border-color:#2695ad;}
+.shop-price[data-state=select] {color:#b2e0ff;border-color:#78a9e3;background:transparent;}
+.shop-colors {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;}
+.shop-color {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:140px;padding:8px 4px;}
+.shop-color strong {font-size:17px;}
+.shop-color .shop-price {min-height:30px;}
+.shop-swatch {width:62px;height:62px;filter:drop-shadow(0 0 8px color-mix(in srgb,currentColor 25%,transparent));}
+.shop-arenas {display:grid;gap:6px;}
+.shop-arena {display:grid;grid-template-columns:min(30%,216px) minmax(0,1fr) max-content;gap:clamp(8px,2.4vw,32px);align-items:center;text-align:left;padding:4px 8px 4px 12px;min-height:54px;}
+.shop-arena strong {font-size:18px;overflow-wrap:anywhere;}
+.shop-arena-preview {height:45px;width:100%;border-radius:8px;}
+.shop-arena .shop-price[data-state=active] {background:transparent;border-color:transparent;}
+.shop-reroll {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px 12px;margin:10px 0 0;min-height:calc(100% - 14px);}
+.shop-reroll h3 {font-size:28px;}
+.shop-reroll-icon {width:78px;height:78px;color:#ce9bff;}
+.shop-tokens {display:flex;align-items:center;gap:clamp(2px,1vw,15px);margin:14px 0 4px;}
+.shop-tokens span {width:clamp(35px,8vw,68px);color:#6986a5;}
+.shop-tokens span[data-owned=true] {color:#d39afa;}
+.shop-reroll .shop-price {min-height:48px;min-width:min(100%,295px);max-width:100%;font-size:17px;margin:5px 0 0;white-space:normal;}
+.shop-style {display:grid;gap:16px;}
+.shop-style-heading {display:flex;align-items:center;gap:20px;}
+.shop-style-heading svg {width:64px;height:64px;color:#54dff4;flex:none;}
+.shop-style-heading h3,.shop-reset h3 {font-size:25px;font-weight:650;}
+.shop-style-preview {
+  width:100%;height:clamp(126px,32vh,264px);
+  background:radial-gradient(ellipse at center,#0d2236,transparent 80%),repeating-linear-gradient(45deg,transparent 0 35px,#213d5833 36px 37px),repeating-linear-gradient(-45deg,transparent 0 35px,#213d5833 36px 37px),#091929;
+}
+.shop-style-toggle,.shop-style-lock {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;text-align:left;min-height:54px;}
+.shop-style-toggle {cursor:pointer;}
+.shop-switch-state {display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.shop-switch-state::before {content:"";width:42px;height:22px;flex:none;border-radius:999px;background:radial-gradient(circle at 11px 50%, #fff 0 7px, transparent 8px),#425976;}
+.shop-style-toggle[aria-pressed=true] .shop-switch-state::before {background:radial-gradient(circle at 31px 50%,#fff 0 8px,transparent 9px),#13b8cd;}
+.shop-style-lock {display:block;}
+.shop-reset {display:grid;gap:12px;}
+.shop-reset h4 {font-size:21px;font-weight:650;margin-bottom:8px;}
+.shop-reset .shop-spent {display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:6px 0;}
+.shop-spent strong {min-height:31px;border:1px solid #bd9a57;border-radius:8px;padding:2px 10px;}
+.shop-reset-odds {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;}
+.shop-reset-odds li {min-height:145px;display:grid;place-items:center;align-content:center;gap:2px;padding:6px 3px;text-align:center;}
+.shop-reset-odds svg {width:68px;height:68px;}
+.shop-reset-name {font-weight:650;color:var(--shop-ink);overflow-wrap:anywhere;}
+.shop-reset-meta {font-size:13px;color:var(--shop-muted);}
+.shop-reset-note {margin-top:5px;font-size:13px;}
+.shop-reset-warning {display:flex;align-items:center;gap:12px;border:1px solid #f97588;border-radius:12px;background:#44202f44;padding:9px 14px;}
+.shop-reset-warning svg {width:34px;height:34px;color:#ff879a;flex:none;}
+.shop-reset-warning strong {color:#ff879a;}
+.shop-reset-warning p {font-size:14px;}
+.shop-reset-start {justify-self:start;min-width:160px;padding:6px 14px;color:#ff9da8;border-color:#e96b7a;background:#42182b66;}
+.shop-modal button:disabled {opacity:.72;}
+.shop-modal button:focus-visible {outline:2px solid #92fafd;outline-offset:-3px;}
+@media (hover:hover) {
+  .shop-modal button:not(:disabled):hover {filter:brightness(1.19);}
+  .shop-tabs button:not([aria-pressed=true]):hover {background:#18344c88;color:#f0f9ff;}
+  .shop-color:hover,.shop-arena:hover {border-color:#648eae;}
+}
+@media (max-width:640px) {
+  .shop-modal {width:calc(100vw - 16px);height:calc(100dvh - 16px);border-radius:16px;}
+  .shop-shell {padding:12px 13px;}
+  .shop-head {gap:10px;padding-bottom:8px;}
+  .shop-head>svg {width:32px;height:32px;}
+  .shop-head h2 {font-size:22px;}
+  .shop-close,.shop-done {min-height:44px;}
+  .shop-balance {font-size:16px;}
+  .shop-balance .shop-coin {width:19px;height:19px;}
+  .shop-tabs {grid-template-columns:repeat(3,minmax(0,1fr));padding-top:5px;gap:2px;}
+  .shop-tabs button {min-height:43px;font-size:14px;}
+  .shop-content {margin:0 -2px;padding-top:12px;}
+  .shop-footer {padding-top:7px;align-items:flex-end;}
+  .shop-footer-actions {gap:5px;}
+  .shop-reset-start {min-width:0;font-size:13px;}
+  .shop-upgrade {padding:9px;min-height:120px;}
+  .shop-upgrade-info {display:flex;gap:7px;align-items:flex-start;}
+  .shop-upgrade-info h3 {font-size:16px;overflow-wrap:anywhere;}
+  .shop-upgrade-info p {font-size:13px;}
+  .shop-upgrade-icon {width:29px;height:29px;flex:none;}
+  button.shop-price {min-height:44px;}
+  .shop-arena strong {font-size:15px;}
+  .shop-arena .shop-price {min-width:0;padding:3px 5px;}
+  .shop-arena {grid-template-columns:min(24%,100px) minmax(0,1fr) max-content;padding-left:4px;}
+  .shop-reroll h3 {font-size:22px;}
+  .shop-reroll-icon {width:54px;height:54px;}
+  .shop-style-heading svg {width:49px;height:49px;}
+}
+@media (max-width:420px) {
+  .shop-colors,.shop-reset-odds {grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;}
+  .shop-upgrades {gap:7px;}
+  .shop-price {min-width:0;padding-inline:7px;}
+  .shop-upgrade-actions {gap:4px;font-size:14px;}
+  .shop-upgrade-info {display:grid;grid-template-columns:minmax(0,1fr);gap:4px;}
+  .shop-arena .shop-price {font-size:13px;}
+}

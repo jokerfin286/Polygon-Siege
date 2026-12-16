@@ -79,9 +79,17 @@ export class Submissions {
         this.status('pending', runId);
         try {
           const receipt = await request('runs/finish', { ...proof, mode: 'main', userId: this.userId });
-          this.status(receipt.accepted !== true ? 'rejected'
-            : receipt.worldRecord === true ? 'worldRecord'
-            : receipt.personalBest === true ? 'best' : 'verified', runId);
+          if (!receipt || typeof receipt.accepted !== 'boolean' ||
+              typeof receipt.worldRecord !== 'boolean' || typeof receipt.personalBest !== 'boolean' ||
+              (!receipt.accepted && (receipt.worldRecord || receipt.personalBest))) {
+            // A partial response is a retry, not a verdict. Keep the saved proof
+            // until the server can send an unambiguous receipt.
+            this.status('retry', runId);
+            return;
+          }
+          this.status(!receipt.accepted ? 'rejected'
+            : receipt.worldRecord ? 'worldRecord'
+            : receipt.personalBest ? 'best' : 'verified', runId);
         } catch (error) {
           if (!['invalid', 'badRun'].includes(codeOf(error))) { this.status('retry', runId); return; }
           this.status('rejected', runId);

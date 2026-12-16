@@ -36,43 +36,46 @@ export function StylePanel({ lang, meta, onChange }: { lang: Lang; meta: Meta; o
   const equipped = owned && meta.winterTrailEquipped === true;
 
   return (
-    <section className="mx-auto max-w-md space-y-3 rounded-2xl border border-teal-300/25 bg-teal-950/25 p-4 text-slate-200">
-      <svg viewBox="0 0 280 84" preserveAspectRatio="xMidYMid slice" aria-hidden="true"
-        className="h-20 w-full rounded-xl border border-teal-300/20 bg-[#091721]">
+    <section className="shop-style">
+      <header className="shop-style-heading">
+        <svg viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M32 2v60M6 17l52 30M6 47l52-30M24 9l8 7 8-7m-16 46 8-7 8 7M7 25l11-3-3-11m42 28-11 3 3 11M7 39l11 3-3 11m42-28-11-3 3-11" />
+        </svg>
+        <div><h3>{x.title}</h3><p>{x.category}</p></div>
+      </header>
+      <svg viewBox="0 0 740 200" preserveAspectRatio="xMidYMid meet" aria-hidden="true" className="shop-card shop-style-preview">
         <defs>
           <linearGradient id={gradient} x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#a78bfa" stopOpacity=".12" />
-            <stop offset="55%" stopColor="#7dd3fc" />
-            <stop offset="100%" stopColor="#6ee7b7" />
+            <stop offset="0%" stopColor="#15e7f2" stopOpacity="0" />
+            <stop offset="32%" stopColor="#22d6eb" />
+            <stop offset="63%" stopColor="#985bff" />
+            <stop offset="100%" stopColor="#46f4ff" />
           </linearGradient>
+          <filter id={gradient + '-glow'} x="-20%" y="-70%" width="140%" height="250%">
+            <feGaussianBlur stdDeviation="6" />
+          </filter>
         </defs>
-        <path d="M22 18h235M22 42h235M22 66h235M44 5v74M76 5v74M108 5v74M140 5v74M172 5v74M204 5v74M236 5v74"
-          stroke="#97e8da" strokeOpacity=".10" />
-        <path d="M45 51c36-14 66 29 99 10 16-9 31-23 64-24" fill="none" stroke={'url(#' + gradient + ')'}
-          strokeWidth="15" opacity=".27" strokeLinecap="round" />
-        <path d="M45 51c36-14 66 29 99 10 16-9 31-23 64-24" fill="none" stroke={'url(#' + gradient + ')'}
+        <path d="M45 115C153 107 164 61 264 86S389 156 499 128 558 112 619 96" fill="none" stroke={'url(#' + gradient + ')'}
+          strokeWidth="13" opacity=".8" filter={'url(#' + gradient + '-glow)'} strokeLinecap="round" />
+        <path d="M45 115C153 107 164 61 264 86S389 156 499 128 558 112 619 96" fill="none" stroke={'url(#' + gradient + ')'}
           strokeWidth="3" strokeLinecap="round" />
-        <path d="m219 21 15 9v17l-15 9-15-9V30Z" fill="#163a3c" stroke="#99f6e4" strokeWidth="2" />
-        <circle cx="219" cy="38" r="4" fill="#d2fff5" />
+        <path d="M64 113c104-27 139-45 215-16s118 52 224 28 59-15 116-29" fill="none" stroke={'url(#' + gradient + ')'}
+          strokeWidth="1.5" opacity=".65" />
+        <polygon points="632,73 652,73 665,86 665,106 652,119 632,119 619,106 619,86"
+          fill="#133b4b" stroke="#52f1fa" strokeWidth="2" />
       </svg>
-      <div>
-        <p className="text-xs font-bold uppercase tracking-wider text-teal-200">{x.category}</p>
-        <h3 className="mt-1 font-display text-base font-bold text-white">{x.title}</h3>
-        <p className="mt-1 text-sm leading-snug">{x.about}</p>
-      </div>
+      <p>{x.about}</p>
       {owned ? <>
         <button type="button" aria-label={x.toggle} aria-pressed={equipped}
           onClick={() => { sfx.select(); onChange({ ...meta, winterTrailEquipped: equipped ? undefined : true }); }}
-          className="flex min-h-11 w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-300/40 bg-teal-400/10 px-3 py-2 text-sm font-bold text-teal-50 hover:bg-teal-400/20">
+          className="shop-card shop-style-toggle">
           <span>{x.toggle}</span>
-          <span aria-hidden="true" className={'rounded-md px-2 py-1 text-xs ' + (equipped ? 'bg-teal-300/25 text-teal-100' : 'bg-white/10 text-slate-200')}>
-            {equipped ? x.on : x.off}
-          </span>
+          <span aria-hidden="true" className="shop-switch-state">{equipped ? x.on : x.off}</span>
         </button>
-        <p className="text-xs text-slate-400">{x.reduced}</p>
-      </> : <div className="rounded-xl border border-white/10 bg-black/20 p-3 text-sm">
-        <p className="font-bold text-slate-100">{x.locked}</p>
-        <p className="mt-0.5 leading-snug text-slate-300">{x.unlock.replace('{n}', String(WINTER_CRYSTAL_GOAL))}</p>
+        <p className="shop-reset-note">{x.reduced}</p>
+      </> : <div className="shop-card shop-style-lock">
+        <strong>{x.locked}</strong>
+        <p>{x.unlock.replace('{n}', String(WINTER_CRYSTAL_GOAL))}</p>
       </div>}
     </section>
   );

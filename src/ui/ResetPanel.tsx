@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { canReset, resetOdds, RESET_REWARDS, shopSpent, type Meta, type ResetReward } from '../game/meta';
 import { sfx } from '../game/sfx';
 import type { Lang } from '../i18n';
@@ -14,7 +15,7 @@ const copy = {
     collection: 'Коллекция и шансы', count: 'Получено', note: 'Знаки можно собирать повторно. Они не влияют на игру.',
     names: { common: 'Искра', rare: 'Орбита', epic: 'Пульсар', legendary: 'Сверхновая' },
     rarity: { common: 'Обычный', rare: 'Редкий', epic: 'Эпический', legendary: 'Легендарный' },
-    start: 'Обменять покупки', empty: 'Нет покупок для сброса', confirm: 'Сбросить все покупки?',
+    start: 'Сбросить покупки', warning: 'Сброс необратим', empty: 'Нет покупок для сброса', confirm: 'Сбросить все покупки?',
     agree: 'Я понимаю, что отменить сброс нельзя.', cancel: 'Отмена', reset: 'Сбросить навсегда',
     saving: 'Сохраняем…', won: 'Знак в коллекции', done: 'Готово',
     error: 'Не удалось подтвердить сброс. Проверьте сохранение или синхронизируйте профиль перед повтором.',
@@ -29,7 +30,7 @@ const copy = {
     collection: 'Collection & odds', count: 'Owned', note: 'You can collect duplicates. Badges do not affect gameplay.',
     names: { common: 'Spark', rare: 'Orbit', epic: 'Pulsar', legendary: 'Supernova' },
     rarity: { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' },
-    start: 'Trade purchases', empty: 'No purchases to reset', confirm: 'Reset all purchases?',
+    start: 'Reset purchases', warning: 'Reset cannot be undone', empty: 'No purchases to reset', confirm: 'Reset all purchases?',
     agree: 'I understand this cannot be undone.', cancel: 'Cancel', reset: 'Reset permanently',
     saving: 'Saving…', won: 'Badge collected', done: 'Done',
     error: 'Reset not confirmed. Check your save or sync your profile before trying again.',
@@ -60,8 +61,8 @@ function Badge({ id }: { id: ResetReward }) {
 const button = 'min-h-11 rounded-xl border px-3 py-2 text-sm font-bold disabled:opacity-50';
 const primary = button + ' w-full border-cyan-300/50 bg-cyan-400/15 text-cyan-100 enabled:hover:bg-cyan-400/25';
 
-export function ResetPanel({ lang, meta, signedIn, onReset }: {
-  lang: Lang; meta: Meta; signedIn: boolean; onReset: () => Promise<ResetReward | null>;
+export function ResetPanel({ lang, meta, signedIn, onReset, actionTarget }: {
+  lang: Lang; meta: Meta; signedIn: boolean; actionTarget: HTMLElement | null; onReset: () => Promise<ResetReward | null>;
 }) {
   const x = copy[lang];
   const spent = shopSpent(meta);
@@ -84,34 +85,43 @@ export function ResetPanel({ lang, meta, signedIn, onReset }: {
     finally { busy.current = false; }
   }
 
-  return <section className="space-y-3 text-sm text-slate-300">
-    <div className="rounded-2xl border border-cyan-300/25 bg-cyan-400/5 p-3">
-      <h3 className="font-display text-base font-bold text-cyan-100">{x.title}</h3>
-      <p className="mt-1">{x.rules}</p>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-1 border-t border-cyan-200/15 pt-2">
-        <span>{x.spent}</span><strong className="tnum text-amber-300">🪙 {spent.toLocaleString(lang)}</strong>
-      </div>
+  const resetAction = <button type="button" className="shop-reset-start" disabled={!eligible} onClick={() => {
+    sfx.select(); setAgreed(false); setStage('confirm'); dialog.current?.showModal();
+  }}>{eligible ? x.start : x.empty}</button>;
+
+  return <section className="shop-reset">
+    <div>
+      <h3>{x.title}</h3>
+      <p className="shop-spent"><span>{x.spent}</span><strong>
+        <svg aria-hidden="true" className="shop-coin" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <circle cx="12" cy="12" r="10" strokeWidth="1.5" /><circle cx="12" cy="12" r="7" strokeWidth="1" opacity=".65" />
+        </svg>{spent.toLocaleString(lang)}
+      </strong></p>
+      <p>{x.rules}</p>
     </div>
 
     <div>
-      <h4 className="mb-1.5 font-bold text-white">{x.collection}</h4>
-      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {RESET_REWARDS.map(id => <li key={id} style={{ color: colors[id] }} className="rounded-xl border border-white/15 bg-slate-950/50 p-2 text-center">
+      <h4>{x.collection}</h4>
+      <ul className="shop-reset-odds">
+        {RESET_REWARDS.map(id => <li key={id} style={{ color: colors[id] }} className="shop-card">
           <Badge id={id} />
-          <div className="font-bold">{x.names[id]}</div>
-          <div className="tnum text-xs">{x.rarity[id]} · {odds[id].toLocaleString(lang)}%</div>
-          <div className="tnum mt-1 text-xs text-slate-300">{x.count}: {meta.resetRewards?.[id] ?? 0}</div>
+          <div className="shop-reset-name">{x.names[id]}</div>
+          <div className="tnum" aria-label={x.rarity[id] + ' ' + odds[id].toLocaleString(lang) + '%'}>{odds[id].toLocaleString(lang)}%</div>
+          <div className="tnum shop-reset-meta">{x.count}: {meta.resetRewards?.[id] ?? 0}</div>
         </li>)}
       </ul>
-      <p className="mt-2 text-xs text-slate-400">{x.note}</p>
+      <p className="shop-reset-note">{x.note}</p>
     </div>
 
-    <p className="text-rose-200">{x.lose}</p>
+    <div className="shop-reset-warning">
+      <svg aria-hidden="true" viewBox="0 0 40 40" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M18 5a2 2 0 0 1 4 0l15 27a2 2 0 0 1-2 3H5a2 2 0 0 1-2-3Z M20 14v10m0 5v.5" />
+      </svg>
+      <div><strong>{x.warning}</strong><p>{x.lose}</p></div>
+    </div>
     <p>{x.keep}</p>
-    <p className="text-xs text-slate-400">{signedIn ? x.account : x.guest}</p>
-    <button type="button" className={primary} disabled={!eligible} onClick={() => {
-      sfx.select(); setAgreed(false); setStage('confirm'); dialog.current?.showModal();
-    }}>{eligible ? x.start : x.empty}</button>
+    <p className="shop-reset-note">{signedIn ? x.account : x.guest}</p>
+    {actionTarget ? createPortal(resetAction, actionTarget) : resetAction}
 
     <dialog ref={dialog} aria-label={x.title} onCancel={e => { if (busy.current) e.preventDefault(); }}
       className="m-auto max-h-[92dvh] w-[min(26rem,92vw)] overflow-y-auto rounded-2xl border border-white/20 bg-slate-950 p-5 text-sm text-slate-200 shadow-xl backdrop:bg-black/80">

@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApi } from '../server/api.mjs';
-import { ranking } from '../server/ranking.mjs';
+import { isRankingImprovement, ranking } from '../server/ranking.mjs';
 import { headlessGame, replay } from '../server/replay.mjs';
 import { buildStartConfig, newMeta } from '../src/game/meta.ts';
 import { blankProgress } from '../src/account/progress.ts';
@@ -154,15 +154,20 @@ test('Only a strictly higher verified result sets a world record; an earned rece
   }
   const first = proof('a', low.seed), tie = proof('b', low.seed);
   const better = proof('b', mid.seed), highest = proof('a', high.seed);
+  const equalPersonal = proof('a', low.seed), lowerPersonal = proof('a', low.seed);
   now += 900_000;
   const firstReceipt = { accepted: true, personalBest: true, worldRecord: true };
   assert.deepEqual(await ranks.finish('a', first), firstReceipt);
+  assert.deepEqual(await ranks.finish('a', equalPersonal), { accepted: true, personalBest: false, worldRecord: false });
+  assert.equal(ranks.board('a').mine.score, low.score);
   assert.deepEqual(await ranks.finish('b', tie), { accepted: true, personalBest: true, worldRecord: false });
   assert.deepEqual(ranks.board().top.map(x => x.rank), [1, 1]);
   assert.deepEqual(await ranks.finish('b', better), firstReceipt);
   assert.equal(ranks.board('a').mine.score, low.score);
   assert.deepEqual(await ranks.finish('a', first), firstReceipt);
   assert.deepEqual(await ranks.finish('a', highest), firstReceipt);
+  assert.deepEqual(await ranks.finish('a', lowerPersonal), { accepted: true, personalBest: false, worldRecord: false });
+  assert.equal(ranks.board('a').mine.score, high.score);
   assert.deepEqual(await ranks.finish('a', first), { accepted: true, personalBest: false, worldRecord: true });
   assert.deepEqual(await ranks.finish('b', better), firstReceipt);
   assert.deepEqual(ranks.board().top.map(x => x.score), [high.score, mid.score]);
@@ -232,7 +237,7 @@ test('A checkpoint and a queued finish survive a reload and retry only for the s
     const body = JSON.parse(init.body);
     assert.deepEqual(body, { ...proof, mode: 'main', userId: 'one' });
     calls++;
-    return Response.json({ accepted: true, personalBest: true });
+    return Response.json({ accepted: true, personalBest: true, worldRecord: false });
   };
   await player('two').retry();
   assert.equal(calls, 0);
@@ -253,8 +258,8 @@ test('Client distinguishes world record receipts and keeps every status tied to 
   const receipts = [
     { accepted: true, personalBest: false, worldRecord: true },
     { accepted: true, personalBest: true, worldRecord: false },
-    { accepted: true, personalBest: false, worldRecord: 'true' },
-    { accepted: false, personalBest: false, worldRecord: true },
+    { accepted: true, personalBest: false, worldRecord: false },
+    { accepted: false, personalBest: false, worldRecord: false },
   ];
   const expected = ['worldRecord', 'best', 'verified', 'rejected'];
   const runIds = receipts.map(() => randomUUID());
@@ -314,4 +319,54 @@ test('Ranked start flushes queued progress and binds the immutable server loadou
   const legacy = await startRanked(cloud);
   assert.deepEqual(legacy, locked);
   assert.equal(requests, 2);
+});
+
+test('Verified ranking eligibility starts at one and strictly improves the previous score', () => {
+  assert.equal(isRankingImprovement(0), false);
+  assert.equal(isRankingImprovement(1), true);
+  assert.equal(isRankingImprovement(1, 1), false);
+  assert.equal(isRankingImprovement(0, 1), false);
+  assert.equal(isRankingImprovement(2, 1), true);
+});
+
+test('Ranking waits for an unambiguous receipt, preserving queued proof across reloads', async t => {
+  const values = new Map();
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const originalFetch = globalThis.fetch;
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    get length() { return values.size; }, key: i => [...values.keys()][i],
+    setItem: (k, v) => values.set(k, v), getItem: k => values.get(k), removeItem: k => values.delete(k),
+  } });
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
+    else delete globalThis.localStorage;
+  });
+
+  const { proof, result: run } = play({ runId: randomUUID(), seed: 11 });
+  const statuses = [];
+  let receipt = { personalBest: true };
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, '/api/runs/finish');
+    assert.deepEqual(JSON.parse(init.body), { ...proof, mode: 'main', userId: 'local-player' });
+    return Response.json(receipt);
+  };
+  let tried;
+  const firstTry = new Promise(resolve => { tried = resolve; });
+  new Submissions('local-player', (status, id) => {
+    assert.equal(id, run.runId);
+    statuses.push(status);
+    if (status !== 'pending') tried();
+  }).finish(run, proof);
+  await firstTry;
+  assert.deepEqual(statuses.splice(0), ['pending', 'retry']);
+  assert.ok(values.size > 0);
+  const retry = new Submissions('local-player', status => statuses.push(status));
+  await retry.retry();
+  assert.deepEqual(statuses.splice(0), ['pending', 'retry']);
+  assert.ok(values.size > 0);
+  receipt = { accepted: true, personalBest: true, worldRecord: true };
+  await retry.retry();
+  assert.deepEqual(statuses, ['pending', 'worldRecord']);
+  assert.equal(values.size, 0);
 });

@@ -38,8 +38,13 @@ function apply(game, code) {
   return true;
 }
 
-export function replay(ticket, config, proof) {
-  if (!validProof(proof) || ticket.runId !== proof.runId) return null;
+// The optional observer is for the local, read-only replay review command.
+export function replay(ticket, config, proof, onMismatch) {
+  const fail = (reason, tick, fields) => {
+    onMismatch?.({ reason, tick, fields });
+    return null;
+  };
+  if (!validProof(proof) || ticket.runId !== proof.runId) return fail('invalid-proof');
   let result;
   const game = headlessGame();
   game.onResult = r => { result = summary(r); };
@@ -49,16 +54,18 @@ export function replay(ticket, config, proof) {
   let i = 0, at = Math.floor(actions[0] / radix);
   for (let tick = 0; tick <= ticks; tick++) {
     while (i < actions.length && at === tick) {
-      if (!apply(game, actions[i++] % radix)) return null;
+      if (!apply(game, actions[i++] % radix)) return fail('unexpected-action', tick);
       if (i < actions.length) at += Math.floor(actions[i] / radix);
     }
     if (tick === ticks) break;
-    if (game.phase !== 'playing' || !game.rankedMove) return null;
+    if (game.phase !== 'playing' || !game.rankedMove) return fail('unexpected-phase-or-input', tick);
     game.frame(1 / hz);
   }
-  if (i !== actions.length) return null;
+  if (i !== actions.length) return fail('unused-actions', ticks);
   // A checkpoint is payable only after all campaign bosses have been defeated.
   if (!result && game.victory) game.leaveRun();
-  if (!result || !Object.keys(result).every(k => result[k] === outcome[k])) return null;
+  if (!result) return fail('missing-finish', ticks);
+  const fields = Object.keys(result).filter(k => result[k] !== outcome[k]);
+  if (fields.length) return fail('outcome-mismatch', ticks, fields);
   return result;
 }
