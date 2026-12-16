@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createApi } from '../server/api.mjs';
+import { seedLegacyProgress } from './legacy-progress-fixture.mjs';
 import { blankProgress, readProgress, hasProgress } from '../src/account/progress.ts';
 import { AccountError, api, request } from '../src/account/api.ts';
 import { canReset, shopSpent, resetOdds, resetPurchases, resetGuest, saveMeta, loadMeta, newMeta, buildStartConfig } from '../src/game/meta.ts';
@@ -124,6 +125,7 @@ test('Two sessions, persistent SQLite, registration, login, conflicts, ownership
   assert.deepEqual(await api.session(), changed);
   const won = example(400);
   Object.assign(won.meta, { winter2026: true, winterTitle: true, winterTrail2026: true, winterTrailEquipped: true });
+  seedLegacyProgress(database, a.user.id, won, changed.revision);
   const rewarded = await api.save(a.user.id, changed.revision, won);
   assert.deepEqual(await api.save(a.user.id, changed.revision, won), rewarded, 'lost response remains idempotent');
   deviceB.select();
@@ -317,16 +319,19 @@ test('Shop reset: inventory accounting, exact odds, durable guest exchange and s
 
 test('Atomic online reset: two devices, lost reply, old saves and simultaneous requests', async t => {
   mockStorage();
+  const dir = mkdtempSync(join(tmpdir(), 'ps-reset-legacy-'));
+  const database = join(dir, 'test.sqlite');
   let backend;
   const server = createServer((req, res) => backend.handle(req, res));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
-  backend = createApi({ origin, database: ':memory:' });
+  backend = createApi({ origin, database });
   const network = globalThis.fetch;
   t.after(async () => {
     globalThis.fetch = network;
     await new Promise(resolve => server.close(resolve));
     backend.close();
+    rmSync(dir, { recursive: true, force: true });
   });
   const cookies = ['', ''];
   let device = 0, lost = false;
@@ -344,6 +349,7 @@ test('Atomic online reset: two devices, lost reply, old saves and simultaneous r
   const { user } = await api.authenticate('register', credentials);
   const before = example(835);
   Object.assign(before.meta, { winter2026: true, winterTitle: true, winterTrail2026: true, winterTrailEquipped: true });
+  seedLegacyProgress(database, user.id, before);
   const base = await api.save(user.id, 0, before);
   const first = new CloudSave(base);
   device = 1;

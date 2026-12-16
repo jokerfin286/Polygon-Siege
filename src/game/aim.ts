@@ -16,7 +16,7 @@ export function adjacentSlot(index: number): number {
   return index === 0 ? 0 : Math.ceil(index / 2) * (index % 2 ? 1 : -1);
 }
 
-export function aimAngle(x: number, y: number, target: AimTarget, speed = 0): number {
+export function aimAngle(x: number, y: number, target: AimTarget, speed = 0, math: Pick<Math, 'atan2'> = Math): number {
   const dx = target.x - x;
   const dy = target.y - y;
   const vx = target.vx || 0;
@@ -37,22 +37,22 @@ export function aimAngle(x: number, y: number, target: AimTarget, speed = 0): nu
     }
     time = Number.isFinite(time) ? Math.min(1.25, Math.max(0, time)) : 0;
   }
-  return Math.atan2(dy + vy * time, dx + vx * time);
+  return math.atan2(dy + vy * time, dx + vx * time);
 }
 
 export function adjacentMount(
   x: number, y: number, radius: number, facing: number,
   weaponIndex: number, barrelIndex: number, barrelCount: number,
-  target: AimTarget, speed = 0,
+  target: AimTarget, speed = 0, math: Pick<Math, 'cos' | 'sin' | 'atan2'> = Math,
 ): WeaponMount {
   const mainSpan = Math.ceil((barrelCount - 1) / 2) * 7;
   const side = weaponIndex === 0
     ? adjacentSlot(barrelIndex) * 7
     : (mainSpan + 11 + Math.floor((weaponIndex - 1) / 2) * 9) * (weaponIndex % 2 ? 1 : -1);
   const forward = radius + 5 - Math.min(9, Math.abs(side) * 0.2);
-  const mx = x + Math.cos(facing) * forward - Math.sin(facing) * side;
-  const my = y + Math.sin(facing) * forward + Math.cos(facing) * side;
-  return { x: mx, y: my, angle: aimAngle(mx, my, target, speed) };
+  const mx = x + math.cos(facing) * forward - math.sin(facing) * side;
+  const my = y + math.sin(facing) * forward + math.cos(facing) * side;
+  return { x: mx, y: my, angle: aimAngle(mx, my, target, speed, math) };
 }
 
 export function segmentDistanceSq(

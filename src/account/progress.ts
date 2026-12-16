@@ -38,7 +38,7 @@ export function blankProgress(): Progress {
 export function hasProgress(p: Progress) {
   const m = p.meta;
   return !!(p.best || p.scores.length || m.coins || m.rerollStock || Object.values(m.upgrades).some(Boolean)
-    || m.lastReset || m.shopSpent || m.winter2026 === true || m.winterTrail2026 === true || m.colorId !== 'teal' || m.themeId !== 'nebula'
+    || m.lastReset || m.shopSpent || m.winter2026 === true || m.winterTrail2026 === true || m.winterColor2026 === true || m.winterArena2026 === true || m.colorId !== 'teal' || m.themeId !== 'nebula'
     || COLORS.some(c => c.cost && m.unlockedColors.includes(c.id))
     || THEMES.some(t => t.cost && m.unlockedThemes.includes(t.id)));
 }

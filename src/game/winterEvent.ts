@@ -1,8 +1,29 @@
 import type { EnemyDef } from './defs.ts';
+import { THEMES, type StartConfig } from './meta.ts';
 
-export const WINTER_SECONDS = 180;
-export const WINTER_CRYSTAL_GOAL = 10;
-export const WINTER_BOSS_TIME = 65;
+export const WINTER_RULES = 1;
+export const WINTER_SECONDS = 480;
+export const WINTER_CRYSTAL_GOAL = 500;
+export const WINTER_BOSS_TIME = 55;
+export const WINTER_BOSS_TIMES = [WINTER_BOSS_TIME, 120, 210] as const;
+export const WINTER_BOSS_BREAK = 16;
+export const WINTER_BOSS_VALUES = [24, 38, 55] as const;
+export const WINTER_PHASES = [2, 2, 3] as const;
+export const WINTER_REWARDS = ['trail', 'color', 'arena'] as const;
+export type WinterReward = typeof WINTER_REWARDS[number];
+export const WINTER_MODIFIERS = ['close-crystals', 'winter-patrol', 'wider-frost'] as const;
+export type WinterModifier = typeof WINTER_MODIFIERS[number];
+const DAY_MS = 86_400_000;
+
+export function winterDay(now = Date.now()) { return Math.floor(now / DAY_MS); }
+export function winterModifier(now = Date.now()): WinterModifier {
+  const offset = winterDay(now) - winterDay(WINTER_OPENS);
+  return WINTER_MODIFIERS[((offset % WINTER_MODIFIERS.length) + WINTER_MODIFIERS.length) % WINTER_MODIFIERS.length];
+}
+
+export function buildWinterStartConfig(): StartConfig {
+  return { mods: {}, rerollTokens: 0, coinMul: 1, color: '#bfe8ff', theme: THEMES.find(theme => theme.id === 'ice') ?? THEMES[0] };
+}
 export const WINTER_BOSS_CRYSTALS = 3;
 export const WINTER_KILLS_PER_CRYSTAL = 3;
 export const WINTER_BOSS: EnemyDef = {

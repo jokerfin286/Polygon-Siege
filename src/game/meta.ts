@@ -83,6 +83,15 @@ export const COLORS: ColorDef[] = [
   { id: 'crimson',name: 'Crimson', hex: '#ff2d55', cost: 2000 },
 ];
 
+// Event rewards deliberately live outside the purchase catalogs above.
+export const WINTER_COLOR = { id: 'winter2026-color', name: 'Frostglow', hex: '#b8f4ff' } as const;
+export const WINTER_ARENA: ThemeDef = {
+  id: 'winter2026-arena', name: 'Polar Night', desc: 'A frozen ring beneath the aurora', cost: 0,
+  bg: ['#142747', '#10142f', '#060a18'], grid: 'rgba(126,182,251,0.12)', gridKind: 'rings',
+  star: 'rgba(234,248,255,0.66)', edge: 'rgba(176,143,255,0.27)', accent: '#aadbff',
+  style: 'ice', mote: 'rgba(229,243,255,0.62)', fog: 'rgba(129,109,245,0.12)',
+};
+
 export interface ShopDef {
   id: string;
   name: string;
@@ -137,6 +146,10 @@ export interface Meta {
   winter2026?: true; // Medal and permission to use the title.
   winterTrail2026?: true;
   winterTrailEquipped?: true;
+  winterColor2026?: true;
+  winterArena2026?: true;
+  winterColorEquipped?: true;
+  winterArenaEquipped?: true;
   winterTitle?: true;
 }
 
@@ -193,12 +206,14 @@ export function saveMeta(m: Meta, expectedReset = m.lastReset?.id) {
   } catch { return false; }
 }
 
-const winterFields = ['winter2026', 'winterTrail2026', 'winterTrailEquipped', 'winterTitle'] as const;
+const winterFields = ['winter2026', 'winterTrail2026', 'winterTrailEquipped', 'winterTitle',
+  'winterColor2026', 'winterArena2026', 'winterColorEquipped', 'winterArenaEquipped'] as const;
 type WinterCosmetics = Pick<Meta, typeof winterFields[number]>;
 
 export function readWinterRecord(m: WinterCosmetics, strict = true): WinterCosmetics | null {
   if (strict && (winterFields.some(key => m[key] !== undefined && m[key] !== true) ||
-    (m.winterTitle && !m.winter2026) || (m.winterTrailEquipped && !m.winterTrail2026))) return null;
+    (m.winterTitle && !m.winter2026) || (m.winterTrailEquipped && !m.winterTrail2026) ||
+    (m.winterColorEquipped && !m.winterColor2026) || (m.winterArenaEquipped && !m.winterArena2026))) return null;
   const result: WinterCosmetics = {};
   if (m.winter2026 === true) {
     result.winter2026 = true;
@@ -208,10 +223,18 @@ export function readWinterRecord(m: WinterCosmetics, strict = true): WinterCosme
     result.winterTrail2026 = true;
     if (m.winterTrailEquipped === true) result.winterTrailEquipped = true;
   }
+  if (m.winterColor2026 === true) {
+    result.winterColor2026 = true;
+    if (m.winterColorEquipped === true) result.winterColorEquipped = true;
+  }
+  if (m.winterArena2026 === true) {
+    result.winterArena2026 = true;
+    if (m.winterArenaEquipped === true) result.winterArenaEquipped = true;
+  }
   return result;
 }
 
-// Both rights survive an older copy. Imports and legacy clients cannot choose
+// Seasonal rights survive an older copy. Imports and legacy clients cannot choose
 // equipment on behalf of a profile that already owns it.
 export function preserveWinterMeta(meta: Meta, other: Meta | null | undefined, keepOtherChoices = false): Meta {
   if (!other) return meta;
@@ -221,7 +244,14 @@ export function preserveWinterMeta(meta: Meta, other: Meta | null | undefined, k
     ? other.winterTitle === true || undefined : meta.winterTitle;
   const winterTrailEquipped = keepOtherChoices && other.winterTrail2026 === true
     ? other.winterTrailEquipped === true || undefined : meta.winterTrailEquipped;
-  const cosmetics = { winter2026, winterTrail2026, winterTitle, winterTrailEquipped };
+  const winterColor2026: true | undefined = meta.winterColor2026 === true || other.winterColor2026 === true ? true : undefined;
+  const winterArena2026: true | undefined = meta.winterArena2026 === true || other.winterArena2026 === true ? true : undefined;
+  const colorChoices = keepOtherChoices && other.winterColor2026 === true ? other : meta;
+  const arenaChoices = keepOtherChoices && other.winterArena2026 === true ? other : meta;
+  const winterColorEquipped: true | undefined = colorChoices.winterColor2026 === true && colorChoices.winterColorEquipped === true ? true : undefined;
+  const winterArenaEquipped: true | undefined = arenaChoices.winterArena2026 === true && arenaChoices.winterArenaEquipped === true ? true : undefined;
+  const cosmetics = { winter2026, winterTrail2026, winterTitle, winterTrailEquipped,
+    winterColor2026, winterArena2026, winterColorEquipped, winterArenaEquipped };
   return winterFields.some(key => cosmetics[key] !== meta[key]) ? { ...meta, ...cosmetics } : meta;
 }
 
@@ -244,6 +274,13 @@ export interface StartConfig {
   coinMul: number;
   color: string;
   theme: ThemeDef;
+}
+
+// Client render-only overlay. The ranked start configuration remains identical.
+export function withWinterAppearance(config: StartConfig, meta: Meta): StartConfig {
+  const color = meta.winterColor2026 === true && meta.winterColorEquipped === true ? WINTER_COLOR.hex : config.color;
+  const theme = meta.winterArena2026 === true && meta.winterArenaEquipped === true ? WINTER_ARENA : config.theme;
+  return color === config.color && theme === config.theme ? config : { ...config, color, theme };
 }
 
 export function buildStartConfig(m: Meta): StartConfig {

@@ -1,13 +1,13 @@
 {
   "name": "react-vite-tailwind",
   "private": true,
-  "version": "2.3.8",
+  "version": "2.4.0",
   "type": "module",
   "scripts": {
     "dev": "node server/dev.mjs",
     "start": "node server/start.mjs",
     "test:long": "node scripts/long-ranking.mjs",
-    "test": "node scripts/regression.mjs && node --test scripts/accounts.test.mjs scripts/hosting.test.mjs scripts/ranking.test.mjs scripts/cosmetic-owner.test.mjs scripts/public-profile.test.mjs scripts/registration-sharing.test.mjs",
+    "test": "node scripts/regression.mjs && node --test scripts/accounts.test.mjs scripts/hosting.test.mjs scripts/ranking.test.mjs scripts/cosmetic-owner.test.mjs scripts/public-profile.test.mjs scripts/registration-sharing.test.mjs scripts/winter-replay.test.mjs",
     "typecheck": "tsc --noEmit",
     "build": "vite build",
     "preview": "vite preview"

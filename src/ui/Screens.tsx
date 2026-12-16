@@ -58,8 +58,8 @@ export function LangToggle({ lang, onChange, className = '' }: { lang: Lang; onC
 
 /* ------------------------------------------------------- */
 
-export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, status, eventCard, onPlay, onShop, onLang, onGuide, onSettings }: {
-  online: boolean; signedIn: boolean; publicAppearance: string; status: RankStatus | null; eventCard?: ReactNode;
+export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, status, eventCard, menuDecor, onPlay, onShop, onLang, onGuide, onSettings }: {
+  online: boolean; signedIn: boolean; publicAppearance: string; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode;
   profile: ReactNode;
   lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
   onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
@@ -76,6 +76,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
 
   return (
     <div className="absolute inset-0 flex items-center justify-center overflow-hidden px-3 py-4">
+      {menuDecor}
       <div className="glass scroll-thin anim-in max-h-full w-full max-w-4xl overflow-y-auto rounded-3xl border border-cyan-400/20 p-5 shadow-[0_0_80px_rgba(56,245,224,0.12)] sm:p-8">
         {eventCard}
         {status === 'worldRecord' && <RankNotice lang={lang} status={status} />}

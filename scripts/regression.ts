@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
-import { WINTER_BOSS, WINTER_BOSS_TIME, WINTER_CRYSTAL_GOAL, WINTER_SECONDS, WINTER_OPENS, WINTER_CLOSES, winterOpen, winterCountdown } from '../src/game/winterEvent';
+import { WINTER_BOSS, WINTER_BOSS_TIMES, WINTER_BOSS_CRYSTALS, WINTER_BOSS_VALUES, WINTER_KILLS_PER_CRYSTAL,
+  WINTER_CRYSTAL_GOAL, WINTER_SECONDS, WINTER_OPENS, WINTER_CLOSES, winterOpen, winterCountdown } from '../src/game/winterEvent';
+import { POLAR_FORGER, EVIL_SANTA } from '../src/game/winterBosses';
 import { adjacentMount, segmentDistanceSq } from '../src/game/aim';
 import { BOSS_IDS, ENEMIES, EXPANSION_UPGRADES, SHAPES, UPGRADES, WEAPONS } from '../src/game/defs';
 import { RU_ENEMIES, RU_SHAPES, RU_UPGRADES, enemyTactic, t } from '../src/i18n';
 import { THEMES, loadMeta, saveMeta } from '../src/game/meta';
 import { blankProgress, readProgress } from '../src/account/progress';
 import type { PublicState, Game as GameType } from '../src/game/engine';
+
+const WINTER_BOSSES = [WINTER_BOSS, POLAR_FORGER, EVIL_SANTA] as const;
 
 const storage = new Map<string, string>();
 Object.defineProperty(globalThis, 'window', { configurable: true, value: { innerWidth: 960, innerHeight: 720, devicePixelRatio: 1 } });
@@ -37,6 +41,7 @@ interface TestHooks {
   hurtPlayer(damage: number, x: number, y: number): void;
   updateHazards(dt: number): void;
   updatePickups(dt: number): void;
+  updateWinterDrops(): void;
   updateHelpers(dt: number): void;
   spawnDirector(dt: number): void;
   gainXP(value: number): void;
@@ -95,7 +100,7 @@ async function main() {
     assert.equal(winterOpen(WINTER_CLOSES), false);
   });
 
-  test('Winter objectives require both a defeated Frost Sentinel and collected crystals', () => {
+  test('Winter objectives require all three seasonal bosses and 500 collected crystals', () => {
     const value = game();
     const previousBest = getBestCache();
     setBestCache(123);
@@ -108,41 +113,58 @@ async function main() {
       assert.ok(mob);
       hooks(value).killEnemy(mob);
     };
-    try {
-      value.reset(undefined, true);
-      value.invuln = 100000;
-      value.elapsed = WINTER_BOSS_TIME - 0.01;
-      hooks(value).spawnDirector(0);
-      assert.ok(!value.enemies.some(e => e.active && e.def.id === WINTER_BOSS.id));
-      value.elapsed = WINTER_BOSS_TIME;
-      hooks(value).spawnDirector(0);
-      const boss = value.enemies.find(e => e.active && e.def.id === WINTER_BOSS.id);
-      assert.ok(boss);
-      hooks(value).killEnemy(boss);
-      hooks(value).spawnDirector(0);
-      assert.ok(!value.enemies.some(e => e.active && e.def.id === WINTER_BOSS.id));
-      assert.equal(value.winterBossDefeated, true);
-      assert.equal(value.bossesCleared, 0);
-      assert.equal(value.winterDrops.length, 3);
-      assert.equal(value.winterCrystals, 0);
-      value.frame(1 / 60);
-      assert.equal(value.winterWon, false);
-      assert.equal(value.phase, 'playing');
-      killMob(); killMob();
-      assert.equal(value.winterDrops.length, 3);
-      killMob();
-      assert.equal(value.winterDrops.length, 4);
-      for (let i = 0; i < 18; i++) killMob();
-      assert.equal(value.winterDrops.length, WINTER_CRYSTAL_GOAL);
-      assert.equal(value.winterCrystals, 0);
-      for (const pickup of value.pickups) pickup.active = false; // Isolate crystals from XP level-up pauses.
+    const dropped = () => value.winterDrops.reduce((sum, drop) => sum + drop.value, 0);
+    const reachGoal = () => {
+      for (let i = 0; i < WINTER_CRYSTAL_GOAL * WINTER_KILLS_PER_CRYSTAL && dropped() < WINTER_CRYSTAL_GOAL; i++) killMob();
+      assert.ok(dropped() >= WINTER_CRYSTAL_GOAL);
+    };
+    const clearXP = () => { for (const pickup of value.pickups) pickup.active = false; };
+    const collect = () => {
+      clearXP(); // Isolate physical crystals from the separate XP/level-up flow.
       for (const drop of [...value.winterDrops]) {
         value.px = drop.x; value.py = drop.y;
-        for (let i = 0; i < 12; i++) value.frame(1 / 60);
+        hooks(value).updateWinterDrops();
       }
+    };
+    try {
+      value.reset(undefined, true, 'close-crystals');
+      value.invuln = 100000;
+      let bossCrystals = 0;
+      for (const [index, def] of WINTER_BOSSES.entries()) {
+        value.elapsed = WINTER_BOSS_TIMES[index] - 0.01;
+        hooks(value).spawnDirector(0);
+        assert.ok(!value.enemies.some(e => e.active && e.def.id === def.id));
+        value.elapsed = WINTER_BOSS_TIMES[index];
+        hooks(value).spawnDirector(0);
+        const boss = value.enemies.find(e => e.active && e.def.id === def.id);
+        assert.ok(boss, def.id);
+        hooks(value).killEnemy(boss);
+        hooks(value).spawnDirector(0);
+        assert.ok(!value.enemies.some(e => e.active && e.def.id === def.id));
+        assert.equal(value.winterBossesDefeated, index + 1);
+        assert.equal(value.winterBossDefeated, index === WINTER_BOSSES.length - 1);
+        assert.equal(value.bossesCleared, 0);
+        assert.equal(value.winterDrops.length, (index + 1) * WINTER_BOSS_CRYSTALS);
+        bossCrystals += WINTER_BOSS_VALUES[index] * WINTER_BOSS_CRYSTALS;
+        assert.equal(dropped(), bossCrystals);
+      }
+      assert.equal(value.winterCrystals, 0);
+      clearXP();
+      value.frame(1 / 60);
+      assert.equal(value.winterWon, false, 'Bosses alone are not a victory');
+      assert.equal(value.phase, 'playing');
+      for (let i = 1; i < WINTER_KILLS_PER_CRYSTAL; i++) killMob();
+      assert.equal(dropped(), bossCrystals);
+      killMob();
+      assert.ok(dropped() > bossCrystals, 'Monsters also drop physical crystals');
+      reachGoal();
+      const offered = dropped();
+      assert.equal(value.winterCrystals, 0);
+      collect();
+      assert.equal(value.winterCrystals, offered);
+      value.frame(1 / 60);
       assert.equal(value.phase, 'dead');
       assert.equal(value.winterWon, true);
-      assert.equal(value.winterCrystals, WINTER_CRYSTAL_GOAL);
       assert.equal(value.coinsEarned, 0);
       assert.equal(value.endless, false);
       assert.equal(getBestCache(), 123);
@@ -152,12 +174,11 @@ async function main() {
       assert.deepEqual(outcomes, [true]);
 
       value.reset(undefined, true);
-      for (let i = 0; i < WINTER_CRYSTAL_GOAL * 3; i++) killMob();
-      for (const pickup of value.pickups) pickup.active = false;
-      value.px = 180; value.py = 190;
+      reachGoal();
+      collect();
       value.frame(1 / 60);
-      assert.equal(value.winterCrystals, WINTER_CRYSTAL_GOAL);
-      assert.equal(value.winterWon, false);
+      assert.ok(value.winterCrystals >= WINTER_CRYSTAL_GOAL);
+      assert.equal(value.winterWon, false, 'Crystals alone are not a victory');
       assert.equal(value.phase, 'playing');
       value.elapsed = WINTER_SECONDS - 0.02;
       value.pause();
@@ -179,8 +200,10 @@ async function main() {
       assert.equal(value.winterCrystals, 0);
       assert.equal(value.winterDrops.length, 0);
       assert.equal(value.winterBossDefeated, false);
-      assert.equal(value.spawnEnemy(WINTER_BOSS.id, 180, 190, 1), undefined);
-      assert.ok(!BOSS_IDS.includes(WINTER_BOSS.id));
+      for (const def of WINTER_BOSSES) {
+        assert.equal(value.spawnEnemy(def.id, 180, 190, 1), undefined);
+        assert.ok(!BOSS_IDS.includes(def.id));
+      }
       assert.equal(value.elapsed, 0);
       assert.equal(value.phase, 'playing');
     } finally { setBestCache(previousBest); }

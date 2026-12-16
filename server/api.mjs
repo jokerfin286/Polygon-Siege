@@ -7,8 +7,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { isIP } from 'node:net';
 import { resetPurchases, sameReset } from '../src/game/meta.ts';
 import { ranking } from './ranking.mjs';
+import { protectWinterProgress, winter } from './winter.mjs';
+import { winterDay, winterModifier, winterOpen } from '../src/game/winterEvent.ts';
 import { projectPublicProfile } from './public-profile.mjs';
-import { loginPattern, passwordMin, passwordMax, readProgress, preserveWinter, maxSaveBytes } from '../src/account/progress.ts';
+import { loginPattern, passwordMin, passwordMax, readProgress, maxSaveBytes } from '../src/account/progress.ts';
 
 const derive = promisify(scrypt);
 const hashPassword = (password, salt) =>
@@ -21,10 +23,14 @@ const authPaths = new Set(['/api/login', '/api/register']);
 const titlePath = '/api/profile/cosmetic-title';
 const visibilityPath = '/api/profile/visibility';
 const publicProfilePath = '/api/profile/public';
+const winterDailyPath = '/api/winter/daily';
+const winterStartPath = '/api/winter/start';
+const winterFinishPath = '/api/winter/finish';
 const cosmeticTitles = new Set(['admin', 'creator', 'beta']);
 const normalizeLogin = value => value.trim().normalize('NFKC');
 const paths = new Set([...authPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset',
-  '/api/leaderboard', '/api/runs/start', '/api/runs/finish', titlePath, visibilityPath, publicProfilePath]);
+  '/api/leaderboard', '/api/runs/start', '/api/runs/finish', titlePath, visibilityPath, publicProfilePath,
+  winterDailyPath, winterStartPath, winterFinishPath]);
 
 function send(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
@@ -68,6 +74,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     'REFERENCES players(id) ON DELETE CASCADE) STRICT;',
   ].join(' '));
   const ranks = ranking(db, clock);
+  const event = winter(db, clock);
   const optedIn = db.prepare('SELECT 1 FROM profile_visibility WHERE player_id=?');
   const publishProfile = db.prepare('INSERT INTO profile_visibility (player_id) VALUES (?) ON CONFLICT(player_id) DO NOTHING');
   const unpublishProfile = db.prepare('DELETE FROM profile_visibility WHERE player_id=?');
@@ -200,8 +207,13 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     if (!paths.has(route)) return fail(404, 'missing');
     if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['x-polygon'] !== '1' ||
         req.headers['content-type']?.split(';')[0] !== 'application/json') return fail(403, 'origin');
-    const data = await parseBody(req, route === '/api/runs/finish' ? 3 * 1024 * 1024 : maxSaveBytes);
+    const replayBody = route === '/api/runs/finish' || route === winterFinishPath;
+    const data = await parseBody(req, replayBody ? 3 * 1024 * 1024 : maxSaveBytes);
     if (!data) return fail(400, 'invalid');
+    if (route === winterDailyPath) {
+      const now = clock();
+      return send(res, 200, { open: winterOpen(now), day: winterDay(now), modifier: winterModifier(now), now });
+    }
     const token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(cookie + '='))?.slice(cookie.length + 1);
     const tokenHash = digest(token ?? '');
     if (authPaths.has(route)) {
@@ -270,6 +282,14 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       else setTitle.run(id, data.title);
       return send(res, 200, account(id));
     }
+    if (route === winterStartPath || route === winterFinishPath) {
+      if (throttle(route + ':' + id, 15)) return fail(429, 'rate');
+      const response = route === winterStartPath ? event.start(account(id), data) : await event.finish(id, data);
+      if (response.error) {
+        return fail(response.error === 'busy' ? 503 : response.error === 'dayChanged' ? 409 : 400, response.error);
+      }
+      return send(res, 200, route === winterFinishPath ? { ...response, account: account(id) } : response);
+    }
     if (route === '/api/runs/start' || route === '/api/runs/finish') {
       if (throttle(route + ':' + id, 15)) return fail(429, 'rate');
       const response = route === '/api/runs/start' ? ranks.start(account(id), data) : await ranks.finish(id, data);
@@ -300,9 +320,10 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     if (previous.progress?.meta.lastReset && !sameReset(progress.meta, previous.progress.meta)) {
       return send(res, 409, { error: 'conflict', latest: previous });
     }
-    // v2.2 clients can still save progress but cannot change newly introduced
-    // equipment choices simply by omitting those flags from their snapshots.
-    const canonical = readProgress(preserveWinter(progress, previous.progress, data.winterChoices !== 1));
+    // Seasonal ownership is server-only. Older clients preserve choices they
+    // cannot represent; a save/import can never award an item.
+    const canonical = readProgress(protectWinterProgress(progress, previous.progress, data.winterChoices));
+    if (!canonical) return fail(400, 'badSave');
     const json = JSON.stringify(canonical);
     const result = update.run(json, clock(), id, data.revision);
     const latest = account(id);

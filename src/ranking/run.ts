@@ -1,3 +1,4 @@
+import { winterMath } from '../game/winterMath.ts';
 import type { Game } from '../game/engine.ts';
 import type { RunResult } from '../game/storage.ts';
 
@@ -22,9 +23,9 @@ export function summary(r: RunResult) {
 }
 
 // Apply exactly the input that the server will replay, including touch rounding.
-export function move(code: number): [number, number] {
+export function move(code: number, winter = false): [number, number] {
   const x = Math.floor(code / 63) - 31, y = code % 63 - 31;
-  const scale = Math.max(31, Math.hypot(x, y));
+  const scale = Math.max(31, (winter ? winterMath.hypot(x, y) : Math.hypot(x, y)));
   return [x / scale, y / scale];
 }
 
@@ -55,7 +56,7 @@ export class RunLog {
       const code = (Math.round(x * 31) + 31) * 63 + Math.round(y * 31) + 31;
       if (code !== this.movement) {
         this.movement = code;
-        g.rankedMove = move(code);
+        g.rankedMove = move(code, g.winterMode);
         this.record(code);
       }
       if (g.wantDash) this.record(command.dash);

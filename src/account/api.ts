@@ -41,7 +41,7 @@ export async function request(path: string, body: object, signal?: AbortSignal) 
   const cancel = () => controller.abort();
   if (signal?.aborted) cancel();
   else signal?.addEventListener('abort', cancel, { once: true });
-  const timer = setTimeout(() => controller.abort(), path === 'runs/finish' ? 100_000 : 9000);
+  const timer = setTimeout(() => controller.abort(), path === 'runs/finish' || path === 'winter/finish' ? 100_000 : 9000);
   try {
     const response = await fetch('/api/' + path, {
       method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
@@ -60,7 +60,7 @@ export const api = {
     return checkAccount(await request(mode, credentials));
   },
   async save(userId: string, revision: number, progress: Progress) {
-    return checkAccount(await request('progress', { userId, revision, progress, winterChoices: 1 }));
+    return checkAccount(await request('progress', { userId, revision, progress, winterChoices: 2 }));
   },
   async resetShop(userId: string, revision: number, requestId: string) {
     return checkAccount(await request('shop/reset', { userId, revision, requestId }));

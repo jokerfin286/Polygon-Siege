@@ -1,18 +1,25 @@
 import {
-  WINTER_SECONDS, WINTER_CRYSTAL_GOAL, WINTER_BOSS_TIME, WINTER_BOSS_CRYSTALS,
-  WINTER_KILLS_PER_CRYSTAL, WINTER_BOSS,
+  WINTER_SECONDS, WINTER_CRYSTAL_GOAL, WINTER_BOSS_TIMES, WINTER_BOSS_VALUES,
+  WINTER_BOSS_CRYSTALS, WINTER_BOSS_BREAK, WINTER_KILLS_PER_CRYSTAL, WINTER_BOSS, type WinterModifier,
 } from './winterEvent.ts';
+import { POLAR_FORGER, EVIL_SANTA, WINTER_BOSS_MINIONS, winterBossPattern } from './winterBosses.ts';
 import {
   SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CORE_LEVEL_INTERVAL, buildPool,
   type EnemyDef, type WeaponId, type UpgDef, type PoolEntry,
 } from './defs.ts';
 import { FX } from './fx.ts';
+import { winterMath } from './winterMath.ts';
 import { sfx } from './sfx.ts';
 import { savePendingResult, settleResult, type RunResult } from './storage.ts';
 import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
 import { t as tr, shapeName, enemyName, type Lang } from '../i18n.ts';
 import { adjacentMount, adjacentSlot, aimAngle, segmentDistanceSq, type WeaponMount } from './aim.ts';
 import { eclipsePattern, webPattern, patternHits, type BossPattern } from './bossPatterns.ts';
+
+const WINTER_BOSSES = [WINTER_BOSS, POLAR_FORGER, EVIL_SANTA] as const;
+const WINTER_MINION_DEFS: Readonly<Record<string, EnemyDef | undefined>> = WINTER_BOSS_MINIONS;
+const WINTER_MINIONS = ['w_cinder_cog', 'w_tinsel_wraith', 'w_coal_knight'] as const;
+const WINTER_HP_PHASES = [[.5], [.5], [.68, .34]] as const;
 
 export type Phase = 'menu' | 'playing' | 'paused' | 'levelup' | 'clear' | 'dead';
 
@@ -93,6 +100,9 @@ export interface PublicState {
   winterCrystals: number;
   winterCrystalGoal: number;
   winterBossDefeated: boolean;
+  winterBossesDefeated: number;
+  winterBossIndex: number;
+  winterBossPhase: number;
 }
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -308,21 +318,32 @@ export class Game {
   /* ------------------------------------------------ setup */
 
   winterMode = false;
+  private get math() { return this.winterMode ? winterMath : Math; }
   winterWon = false;
   winterCrystals = 0;
   winterBossDefeated = false;
-  winterDrops: { x: number; y: number }[] = [];
+  winterBossesDefeated = 0;
+  winterBossIndex = 0;
+  winterBossPhase = 0;
+  winterModifier?: WinterModifier;
+  winterDrops: { x: number; y: number; value: number }[] = [];
   private winterMobKills = 0;
-  private winterBossSpawned = false;
+  private nextWinterBoss = WINTER_BOSS_TIMES[0] as number;
+  private winterCasts = 0;
 
-  reset(ticket?: { runId: string; seed: number }, winter = false) {
-    this.winterMode = winter && !ticket;
+  reset(ticket?: { runId: string; seed: number }, winter = false, modifier?: WinterModifier) {
+    this.winterMode = winter;
+    this.winterModifier = winter ? modifier : undefined;
     this.winterWon = false;
     this.winterCrystals = 0;
     this.winterBossDefeated = false;
+    this.winterBossesDefeated = 0;
+    this.winterBossIndex = 0;
+    this.winterBossPhase = 0;
     this.winterDrops.length = 0;
     this.winterMobKills = 0;
-    this.winterBossSpawned = false;
+    this.nextWinterBoss = WINTER_BOSS_TIMES[0];
+    this.winterCasts = 0;
     this.seed = ticket?.seed ?? null;
     this.rankedMove = null;
     this.eid = 1; this.aimA = this.moveX = this.moveY = this.stateT = 0;
@@ -727,7 +748,7 @@ export class Game {
     this.panicCd = Math.max(0, this.panicCd - dt);
     this.interceptCd = Math.max(0, this.interceptCd - dt);
     if (this.stats!.interceptor > 0 && this.interceptCd <= 0) {
-      const shot = this.ebullets.find((b) => b.active && Math.hypot(b.x - this.px, b.y - this.py) < 140);
+      const shot = this.ebullets.find((b) => b.active && this.math.hypot(b.x - this.px, b.y - this.py) < 140);
       if (shot) {
         shot.active = false;
         this.interceptCd = 2 / this.stats!.interceptor;
@@ -748,10 +769,10 @@ export class Game {
     if (k.has('s') || k.has('arrowdown')) iy += 1;
     if (this.touchActive) {
       const dx = this.tX - this.tOx, dy = this.tY - this.tOy;
-      const d = Math.hypot(dx, dy);
+      const d = this.math.hypot(dx, dy);
       if (d > 6) { const m = Math.min(1, d / 62); ix = (dx / d) * m; iy = (dy / d) * m; }
     }
-    const mag = Math.hypot(ix, iy);
+    const mag = this.math.hypot(ix, iy);
     if (mag > 1) { ix /= mag; iy /= mag; }
     return [ix, iy];
   }
@@ -759,7 +780,7 @@ export class Game {
   private updatePlayer(dt: number) {
     const st = this.stats!;
     const [ix, iy] = this.rankedMove ?? this.readMovement();
-    const mag = Math.hypot(ix, iy);
+    const mag = this.math.hypot(ix, iy);
     this.moveX = ix; this.moveY = iy;
 
     const accel = 2600;
@@ -787,8 +808,8 @@ export class Game {
       this.wantDash = false;
       if (this.hasDash && this.dashCd <= 0 && this.phase === 'playing') {
         let dx = this.moveX, dy = this.moveY;
-        if (Math.hypot(dx, dy) < 0.1) { dx = Math.cos(this.aimA); dy = Math.sin(this.aimA); }
-        const l = Math.hypot(dx, dy) || 1;
+        if (this.math.hypot(dx, dy) < 0.1) { dx = this.math.cos(this.aimA); dy = this.math.sin(this.aimA); }
+        const l = this.math.hypot(dx, dy) || 1;
         this.dashDx = dx / l; this.dashDy = dy / l;
         this.dashT = 0.15; this.dashCd = 1.5 * st.dashCdMul;
         this.invuln = Math.max(this.invuln, 0.28);
@@ -804,13 +825,13 @@ export class Game {
     // aim
     const tgt = this.nearestEnemy(this.px, this.py, 2400);
     this.aimTarget = tgt;
-    if (tgt) this.aimA = Math.atan2(tgt.y - this.py, tgt.x - this.px);
-    else if (mag > 0.1) this.aimA = Math.atan2(iy, ix);
+    if (tgt) this.aimA = this.math.atan2(tgt.y - this.py, tgt.x - this.px);
+    else if (mag > 0.1) this.aimA = this.math.atan2(iy, ix);
 
     // mines trail
     if (st.mines > 0) {
       this.mineT -= dt;
-      const moving = Math.hypot(this.pvx, this.pvy) > 40;
+      const moving = this.math.hypot(this.pvx, this.pvy) > 40;
       if (this.mineT <= 0 && moving) {
         this.mineT = 0.7;
         this.dropMine(this.px, this.py);
@@ -822,7 +843,7 @@ export class Game {
         this.bombT = 3.4 - st.bombs * 0.5;
         for (let i = 0; i < st.bombs; i++) {
           const a = (i / st.bombs) * Math.PI * 2 + this.elapsed;
-          this.dropMine(this.px + Math.cos(a) * 46, this.py + Math.sin(a) * 46, 0.5);
+          this.dropMine(this.px + this.math.cos(a) * 46, this.py + this.math.sin(a) * 46, 0.5);
         }
       }
     }
@@ -835,8 +856,8 @@ export class Game {
           if (!h) break;
           const a = this.random() * 6.28;
           h.active = true; h.kind = 0; h.r = 13; h.color = '#fbbf24';
-          h.x = clamp(this.px + Math.cos(a) * 60, 20, this.worldW - 20);
-          h.y = clamp(this.py + Math.sin(a) * 60, 20, this.worldH - 20);
+          h.x = clamp(this.px + this.math.cos(a) * 60, 20, this.worldW - 20);
+          h.y = clamp(this.py + this.math.sin(a) * 60, 20, this.worldH - 20);
           h.cd = 0; h.life = 26; h.dmg = 9 * st.droneDmg; h.rot = 0;
           this.fx.ring(h.x, h.y, 4, 30, 0.4, 3, '#fbbf24');
         }
@@ -872,19 +893,19 @@ export class Game {
     this.fx.hitStop = 0.055;
     this.fx.burst(this.px, this.py, 18, '#ff5a72', { spd: 260, size: 3.6 });
     this.fx.text(this.px, this.py - 26, '-' + Math.round(d), '#ff6b81', 16);
-    const a = Math.atan2(this.py - sy, this.px - sx);
-    this.pvx += Math.cos(a) * 190; this.pvy += Math.sin(a) * 190;
+    const a = this.math.atan2(this.py - sy, this.px - sx);
+    this.pvx += this.math.cos(a) * 190; this.pvy += this.math.sin(a) * 190;
     sfx.hurt();
     if (st.panicPulse && this.panicCd <= 0) {
       this.panicCd = 8;
       const radius = 120 + st.panicPulse * 35;
       for (const b of this.ebullets) {
-        if (b.active && Math.hypot(b.x - this.px, b.y - this.py) < radius) b.active = false;
+        if (b.active && this.math.hypot(b.x - this.px, b.y - this.py) < radius) b.active = false;
       }
       for (const e of this.enemies) {
-        if (!e.active || Math.hypot(e.x - this.px, e.y - this.py) > radius) continue;
-        const angle = Math.atan2(e.y - this.py, e.x - this.px);
-        e.vx += Math.cos(angle) * 400; e.vy += Math.sin(angle) * 400;
+        if (!e.active || this.math.hypot(e.x - this.px, e.y - this.py) > radius) continue;
+        const angle = this.math.atan2(e.y - this.py, e.x - this.px);
+        e.vx += this.math.cos(angle) * 400; e.vy += this.math.sin(angle) * 400;
       }
       this.fx.ring(this.px, this.py, 15, radius, 0.45, 5, '#9df7de');
     }
@@ -900,7 +921,7 @@ export class Game {
         this.banner(tr(this.lang, 'bnr_secondwind'), 1.6);
         for (const e of this.enemies) {
           if (!e.active) continue;
-          const dd = Math.hypot(e.x - this.px, e.y - this.py);
+          const dd = this.math.hypot(e.x - this.px, e.y - this.py);
           if (dd < 260) this.damageEnemy(e, 300, false, 0, 0);
         }
       } else {
@@ -1029,8 +1050,8 @@ export class Game {
       if (!this.aimTarget?.active) this.aimTarget = this.nearestEnemy(this.px, this.py, 1600);
       if (!this.aimTarget) continue;
       if (w.id === 'nova' && this.shapeId === 'cross' &&
-          Math.hypot(this.aimTarget.x - this.px, this.aimTarget.y - this.py) > this.novaRadius() + this.aimTarget.r) continue;
-      this.aimA = Math.atan2(this.aimTarget.y - this.py, this.aimTarget.x - this.px);
+          this.math.hypot(this.aimTarget.x - this.px, this.aimTarget.y - this.py) > this.novaRadius() + this.aimTarget.r) continue;
+      this.aimA = this.math.atan2(this.aimTarget.y - this.py, this.aimTarget.x - this.px);
       this.wcd[wi] = this.cooldownFor(w, wi);
       this.fireWeapon(w, wi);
     }
@@ -1046,13 +1067,13 @@ export class Game {
   // Rendering and simulation share this geometry, including secondary weapons.
   getWeaponMount(weaponIndex: number, barrelIndex = 0): WeaponMount {
     const target = this.aimTarget?.active ? this.aimTarget : {
-      x: this.px + Math.cos(this.aimA) * 400,
-      y: this.py + Math.sin(this.aimA) * 400,
+      x: this.px + this.math.cos(this.aimA) * 400,
+      y: this.py + this.math.sin(this.aimA) * 400,
     };
     const w = WEAPONS[this.weapons[weaponIndex] || 'disc'];
     const speed = w.kind === 'beam' || w.kind === 'chain' ? 0 : this.weaponSpeed(w);
     return adjacentMount(this.px, this.py, this.pr, this.aimA,
-      weaponIndex, barrelIndex, 1 + (this.stats?.barrels || 0), target, speed);
+      weaponIndex, barrelIndex, 1 + (this.stats?.barrels || 0), target, speed, this.math);
   }
 
   private elementalColor(base: string): string {
@@ -1086,18 +1107,18 @@ export class Game {
     for (let barrel = 0; barrel < barrels; barrel++) {
       const mount = this.getWeaponMount(wi, barrel);
       const { x: ox, y: oy } = mount;
-      const baseA = aimAngle(ox, oy, aim, w.kind === 'beam' || w.kind === 'chain' ? 0 : this.weaponSpeed(w));
+      const baseA = aimAngle(ox, oy, aim, w.kind === 'beam' || w.kind === 'chain' ? 0 : this.weaponSpeed(w), this.math);
       if (w.kind === 'beam') {
         const range = Math.max(this.worldW, this.worldH) * 1.3;
         const lens = w.id === 'rail' ? st.diamondLens : 0;
         const bw = w.radius * st.psize * (1 + (st.trianglePrism + lens) * 0.15);
-        const x2 = ox + Math.cos(baseA) * range;
-        const y2 = oy + Math.sin(baseA) * range;
+        const x2 = ox + this.math.cos(baseA) * range;
+        const y2 = oy + this.math.sin(baseA) * range;
         this.fx.beam(ox, oy, x2, y2, bw, col, 0.16);
         for (const e of this.enemies) {
           if (!e.active || segmentDistanceSq(e.x, e.y, ox, oy, x2, y2) > (e.r + bw) ** 2) continue;
           const crit = this.random() < st.crit;
-          this.damageEnemy(e, dmgBase * (crit ? st.critd : 1), crit, Math.cos(baseA) * 40 * st.knock, Math.sin(baseA) * 40 * st.knock);
+          this.damageEnemy(e, dmgBase * (crit ? st.critd : 1), crit, this.math.cos(baseA) * 40 * st.knock, this.math.sin(baseA) * 40 * st.knock);
         }
       } else if (w.kind === 'chain') {
         const visited = new Set<number>();
@@ -1109,7 +1130,7 @@ export class Game {
           const nx = next.x, ny = next.y;
           visited.add(next.id);
           this.fx.lightning(fx, fy, nx, ny, col);
-          this.damageEnemy(next, dmgBase * Math.pow(0.88, j), false, 0, 0, j === 0 ? 0 : 1);
+          this.damageEnemy(next, dmgBase * this.math.pow(0.88, j), false, 0, 0, j === 0 ? 0 : 1);
           fx = nx; fy = ny;
         }
       } else if (w.kind === 'nova') {
@@ -1120,14 +1141,14 @@ export class Game {
           if (!p) break;
           const sp = this.weaponSpeed(w);
           const lateral = w.kind === 'ring' ? 0 : adjacentSlot(i) * 3;
-          const mx = ox - Math.sin(this.aimA) * lateral;
-          const my = oy + Math.cos(this.aimA) * lateral;
+          const mx = ox - this.math.sin(this.aimA) * lateral;
+          const my = oy + this.math.cos(this.aimA) * lateral;
           const a = w.kind === 'ring'
             ? baseA + (i / count) * Math.PI * 2
-            : aimAngle(mx, my, aim, sp);
+            : aimAngle(mx, my, aim, sp, this.math);
           p.active = true;
           p.x = mx; p.y = my;
-          p.vx = Math.cos(a) * sp; p.vy = Math.sin(a) * sp;
+          p.vx = this.math.cos(a) * sp; p.vy = this.math.sin(a) * sp;
           p.r = w.radius * st.psize;
           p.dmg = dmgBase;
           p.pierce = w.pierce === 99 ? 999 : w.pierce + st.pierce + (w.id === 'bullet' ? st.squareBelt : 0);
@@ -1179,14 +1200,14 @@ export class Game {
       if (p.homing > 0) {
         const t = this.nearestEnemy(p.x, p.y, 420);
         if (t) {
-          const want = Math.atan2(t.y - p.y, t.x - p.x);
-          const cur = Math.atan2(p.vy, p.vx);
+          const want = this.math.atan2(t.y - p.y, t.x - p.x);
+          const cur = this.math.atan2(p.vy, p.vx);
           let d = want - cur;
           while (d > Math.PI) d -= Math.PI * 2;
           while (d < -Math.PI) d += Math.PI * 2;
           const na = cur + clamp(d, -p.homing * dt, p.homing * dt);
-          const sp = Math.hypot(p.vx, p.vy);
-          p.vx = Math.cos(na) * sp; p.vy = Math.sin(na) * sp;
+          const sp = this.math.hypot(p.vx, p.vy);
+          p.vx = this.math.cos(na) * sp; p.vy = this.math.sin(na) * sp;
         }
       }
       p.x += p.vx * dt; p.y += p.vy * dt;
@@ -1209,8 +1230,8 @@ export class Game {
           const rr = e.r + p.r;
           if (segmentDistanceSq(e.x, e.y, oldX, oldY, p.x, p.y) <= rr * rr) {
             const hitId = e.id;
-            const a = Math.atan2(p.vy, p.vx);
-            this.damageEnemy(e, p.dmg, p.crit, Math.cos(a) * 120 * st.knock, Math.sin(a) * 120 * st.knock);
+            const a = this.math.atan2(p.vy, p.vx);
+            this.damageEnemy(e, p.dmg, p.crit, this.math.cos(a) * 120 * st.knock, this.math.sin(a) * 120 * st.knock);
             p.hits.push(hitId);
             this.fx.burst(p.x, p.y, 4, p.color, { spd: 190, size: 2.6, life: 0.24, dir: a + Math.PI, spread: 1.6 });
             if (p.aoe > 0) { this.explode(p.x, p.y, p.aoe, p.dmg * 0.85, p.color); dead = true; break; }
@@ -1231,7 +1252,7 @@ export class Game {
             const a = (k / 4) * Math.PI * 2 + this.random();
             np.active = true;
             np.x = p.x; np.y = p.y;
-            np.vx = Math.cos(a) * 300; np.vy = Math.sin(a) * 300;
+            np.vx = this.math.cos(a) * 300; np.vy = this.math.sin(a) * 300;
             np.r = Math.max(3, p.r * 0.55); np.dmg = p.dmg * 0.5;
             np.pierce = 0; np.life = 0.4; np.kind = 'bullet'; np.color = p.color;
             np.rot = a; np.spin = 10; np.homing = st.homing; np.aoe = 0; np.crit = false;
@@ -1242,9 +1263,9 @@ export class Game {
           const t = this.nearestEnemy(p.x, p.y, 340, p.hits[p.hits.length - 1]);
           if (t) {
             p.bounced--;
-            const a = Math.atan2(t.y - p.y, t.x - p.x);
-            const sp = Math.hypot(p.vx, p.vy);
-            p.vx = Math.cos(a) * sp; p.vy = Math.sin(a) * sp;
+            const a = this.math.atan2(t.y - p.y, t.x - p.x);
+            const sp = this.math.hypot(p.vx, p.vy);
+            p.vx = this.math.cos(a) * sp; p.vy = this.math.sin(a) * sp;
             p.hits.length = 0;
             p.life = Math.max(p.life, 0.6);
             dead = false;
@@ -1266,9 +1287,9 @@ export class Game {
       for (const e of this.enemies) {
         if (!e.active) continue;
         const dx = e.x - x, dy = e.y - y;
-        if (Math.hypot(dx, dy) < r + e.r) {
-          const a = Math.atan2(dy, dx);
-          this.damageEnemy(e, dmg, false, Math.cos(a) * 200, Math.sin(a) * 200, 1);
+        if (this.math.hypot(dx, dy) < r + e.r) {
+          const a = this.math.atan2(dy, dx);
+          this.damageEnemy(e, dmg, false, this.math.cos(a) * 200, this.math.sin(a) * 200, 1);
         }
       }
     } finally {
@@ -1289,12 +1310,12 @@ export class Game {
       if (!b.active) continue;
       b.life -= dt;
       if (b.kind === 2 && b.life > 3.2) {
-        const desired = Math.atan2(this.py - b.y, this.px - b.x);
-        const current = Math.atan2(b.vy, b.vx);
-        const delta = Math.atan2(Math.sin(desired - current), Math.cos(desired - current));
+        const desired = this.math.atan2(this.py - b.y, this.px - b.x);
+        const current = this.math.atan2(b.vy, b.vx);
+        const delta = this.math.atan2(this.math.sin(desired - current), this.math.cos(desired - current));
         const angle = current + clamp(delta, -dt * 0.85, dt * 0.85);
-        const speed = Math.hypot(b.vx, b.vy);
-        b.vx = Math.cos(angle) * speed; b.vy = Math.sin(angle) * speed;
+        const speed = this.math.hypot(b.vx, b.vy);
+        b.vx = this.math.cos(angle) * speed; b.vy = this.math.sin(angle) * speed;
       }
       const oldX = b.x, oldY = b.y;
       b.x += b.vx * dt; b.y += b.vy * dt;
@@ -1321,7 +1342,7 @@ export class Game {
     if (!b) return;
     b.active = true;
     b.x = x; b.y = y;
-    b.vx = Math.cos(a) * sp; b.vy = Math.sin(a) * sp;
+    b.vx = this.math.cos(a) * sp; b.vy = this.math.sin(a) * sp;
     b.dmg = dmg; b.r = r; b.color = color; b.kind = kind; b.rot = a;
     b.life = 5;
   }
@@ -1343,7 +1364,7 @@ export class Game {
         this.fx.burst(h.x, h.y, 14, h.color, { spd: 270, size: 3, life: 0.4 });
         this.fx.addShake(4);
         sfx.explode();
-        if (Math.hypot(this.px - h.x, this.py - h.y) <= h.r + this.pr) this.hurtPlayer(h.dmg, h.x, h.y);
+        if (this.math.hypot(this.px - h.x, this.py - h.y) <= h.r + this.pr) this.hurtPlayer(h.dmg, h.x, h.y);
       } else {
         h.life -= dt;
         if (h.life <= 0) h.active = false;
@@ -1369,15 +1390,15 @@ export class Game {
           steer(280);
           if (e.atkT <= 0 && dist < 640) {
             e.state = 1; e.windup = boss ? 1.05 : 0.75;
-            e.ax = Math.atan2(uy, ux); e.ay = Math.min(boss ? 450 : 340, dist + 70);
+            e.ax = this.math.atan2(uy, ux); e.ay = Math.min(boss ? 450 : 340, dist + 70);
           }
         } else if (e.state === 1) {
-          e.vx *= Math.exp(-dt * 12); e.vy *= Math.exp(-dt * 12);
+          e.vx *= this.math.exp(-dt * 12); e.vy *= this.math.exp(-dt * 12);
           e.windup -= attackDt;
           if (e.windup <= 0) { e.state = 2; e.windup = e.ay / dashSpeed; }
         } else {
-          e.vx = Math.cos(e.ax) * dashSpeed * (e.frozen > 0 ? 0.3 : 1);
-          e.vy = Math.sin(e.ax) * dashSpeed * (e.frozen > 0 ? 0.3 : 1);
+          e.vx = this.math.cos(e.ax) * dashSpeed * (e.frozen > 0 ? 0.3 : 1);
+          e.vy = this.math.sin(e.ax) * dashSpeed * (e.frozen > 0 ? 0.3 : 1);
           e.windup -= attackDt;
           if (e.windup <= 0) {
             e.state = 0; e.atkT = e.def.atkCd / bossRate; e.vx *= 0.12; e.vy *= 0.12;
@@ -1395,15 +1416,15 @@ export class Game {
         steer(255, e.id % 2 ? 0.9 : -0.9);
         if (e.atkT <= 0 && dist < 570) {
           e.atkT = e.def.atkCd;
-          const aim = Math.atan2(this.py + this.pvy * 0.2 - e.y, this.px + this.pvx * 0.2 - e.x);
+          const aim = this.math.atan2(this.py + this.pvy * 0.2 - e.y, this.px + this.pvx * 0.2 - e.x);
           for (let i = -1; i <= 1; i++) this.eShoot(e.x, e.y, aim + i * 0.14, 230, e.dmg * 0.5, 4.5, e.def.color);
         }
         break;
       }
       case 'bulwark': {
         steer(200);
-        const desired = Math.atan2(uy, ux);
-        const delta = Math.atan2(Math.sin(desired - e.rot), Math.cos(desired - e.rot));
+        const desired = this.math.atan2(uy, ux);
+        const delta = this.math.atan2(this.math.sin(desired - e.rot), this.math.cos(desired - e.rot));
         e.rot += clamp(delta, -dt * 0.8, dt * 0.8);
         if (e.atkT <= 0 && dist < 490) {
           e.atkT = e.def.atkCd;
@@ -1415,7 +1436,7 @@ export class Game {
         steer(330, 0.2);
         if (e.atkT <= 0 && dist < 630) {
           e.atkT = e.def.atkCd;
-          const aim = Math.atan2(uy, ux);
+          const aim = this.math.atan2(uy, ux);
           for (let i = -1; i <= 1; i++) this.eShoot(e.x, e.y, aim + i * 0.38, 170, e.dmg * 0.55, 6.5, e.def.color, 2);
           this.fx.ring(e.x, e.y, e.r, e.r + 20, 0.3, 2, e.def.color);
         }
@@ -1430,7 +1451,7 @@ export class Game {
             e.state = 0; e.atkT = e.def.atkCd;
             let healed = 0;
             for (const ally of this.enemies) {
-              if (!ally.active || ally.id === e.id || ally.hp >= ally.maxHp || Math.hypot(ally.x - e.x, ally.y - e.y) > 230) continue;
+              if (!ally.active || ally.id === e.id || ally.hp >= ally.maxHp || this.math.hypot(ally.x - e.x, ally.y - e.y) > 230) continue;
               ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * (ally.def.boss ? 0.012 : 0.08));
               this.fx.beam(e.x, e.y, ally.x, ally.y, 2, '#ffb0ce', 0.3);
               if (++healed >= 4) break;
@@ -1452,16 +1473,16 @@ export class Game {
       case 'prismBoss': {
         if (e.state === 0) {
           steer(340, 0.3);
-          if (e.atkT <= 0 && dist < 740) { e.state = 1; e.windup = 1.15; e.ax = Math.atan2(uy, ux); }
+          if (e.atkT <= 0 && dist < 740) { e.state = 1; e.windup = 1.15; e.ax = this.math.atan2(uy, ux); }
         } else {
-          e.vx *= Math.exp(-dt * 9); e.vy *= Math.exp(-dt * 9);
+          e.vx *= this.math.exp(-dt * 9); e.vy *= this.math.exp(-dt * 9);
           e.windup -= attackDt;
           if (e.state === 1 && e.windup <= 0) {
             e.state = 2; e.windup = 0.22;
             const count = e.enraged ? 5 : 3;
             for (let i = 0; i < count; i++) {
               const a = e.ax + i * Math.PI * 2 / count;
-              const x2 = e.x + Math.cos(a) * 900, y2 = e.y + Math.sin(a) * 900;
+              const x2 = e.x + this.math.cos(a) * 900, y2 = e.y + this.math.sin(a) * 900;
               this.fx.beam(e.x, e.y, x2, y2, 7, e.def.color, 0.22);
               if (segmentDistanceSq(this.px, this.py, e.x, e.y, x2, y2) < (this.pr + 7) ** 2) this.hurtPlayer(e.dmg, e.x, e.y);
             }
@@ -1478,7 +1499,7 @@ export class Game {
         if (!e.pattern && e.atkT <= 0 && dist < 720) {
           e.pattern = e.atk === 'eclipseBoss'
             ? eclipsePattern(clamp(this.px - ux * 148, 94, this.worldW - 94), clamp(this.py - uy * 148, 94, this.worldH - 94))
-            : webPattern(this.px, this.py, Math.atan2(uy, ux), e.enraged);
+            : webPattern(this.px, this.py, this.math.atan2(uy, ux), e.enraged);
           e.state = 1;
           e.windup = e.pattern.duration;
         }
@@ -1515,24 +1536,34 @@ export class Game {
           const count = e.enraged ? 6 : 3;
           for (let i = 0; i < count; i++) {
             const a = e.rot + i * Math.PI * 2 / count;
-            this.addHazard(x + Math.cos(a) * 148, y + Math.sin(a) * 148, 57, e.dmg * 0.75, 1.65, e.def.color);
+            this.addHazard(x + this.math.cos(a) * 148, y + this.math.sin(a) * 148, 57, e.dmg * 0.75, 1.65, e.def.color);
           }
         }
         break;
       }
       case 'frostBoss': {
-        steer(190, 0.34);
-        if (e.atkT <= 0 && dist < 680) {
-          e.atkT = e.def.atkCd / bossRate;
-          // Frost erupts at the player's marked position. In phase two,
-          // additional eruptions close the sides but leave diagonal exits.
-          this.addHazard(this.px, this.py, 70, e.dmg, 1, e.def.color);
-          if (e.enraged) {
-            for (let i = 0; i < 4; i++) {
-              const a = i * Math.PI / 2;
-              this.addHazard(this.px + Math.cos(a) * 108, this.py + Math.sin(a) * 108,
-                43, e.dmg * 0.7, 1.35, e.def.color);
+        const phase = this.winterBossPhase || 1;
+        steer(e.def.id === EVIL_SANTA.id ? 230 : 190, phase > 1 ? 0.42 : 0.30);
+        if (e.atkT <= 0 && dist < 820) {
+          const cast = this.winterCasts++;
+          const widen = this.winterModifier === 'wider-frost' ? 1.10 : 1;
+          if (e.def.id === WINTER_BOSS.id) {
+            e.atkT = phase === 1 ? 4.1 : 3.2;
+            this.addHazard(this.px, this.py, 69 * widen, e.dmg, 0.94, e.def.color);
+            if (phase > 1) {
+              // Stagger the flank impacts and leave both perpendicular exits.
+              const angle = cast % 2 ? Math.PI / 2 : 0;
+              const ax = this.math.cos(angle) * 114, ay = this.math.sin(angle) * 114;
+              for (const sign of [-1, 1]) this.addHazard(this.px + sign * ax, this.py + sign * ay,
+                52 * widen, e.dmg * 0.8, 1.19, e.def.color);
             }
+          } else {
+            const pattern = winterBossPattern(e.def.id, phase, cast, e.x, e.y, this.px, this.py, this.pvx, this.pvy);
+            e.atkT = pattern.interval;
+            for (const hit of pattern.hazards) {
+              this.addHazard(hit.x, hit.y, hit.r * widen, e.dmg * hit.scale, hit.delay, e.def.color);
+            }
+            if (cast > 0 && pattern.minionId) this.summonWinterMinion(e, pattern.minionId);
           }
         }
         break;
@@ -1541,7 +1572,7 @@ export class Game {
         steer(380, 0.52);
         if (e.atkT <= 0 && dist < 820) {
           e.atkT = e.def.atkCd / bossRate;
-          e.ax = Math.atan2(uy, ux);
+          e.ax = this.math.atan2(uy, ux);
           e.state = 1;
           e.windup = 0.7;
           this.fx.ring(e.x, e.y, e.r, e.r * 1.8, 0.7, 4, e.def.color);
@@ -1570,7 +1601,7 @@ export class Game {
           for (let i = 0; i < (e.enraged ? 3 : 2); i++) {
             const angle = e.rot + i * Math.PI;
             const id = i === 2 ? 'eharrier' : i === 1 ? 'elancer' : 'ecircle';
-            this.spawnEnemy(id, e.x + Math.cos(angle) * 68, e.y + Math.sin(angle) * 68, 0.65);
+            this.spawnEnemy(id, e.x + this.math.cos(angle) * 68, e.y + this.math.sin(angle) * 68, 0.65);
           }
           this.fx.ring(e.x, e.y, e.r, e.r + 50, 0.5, 4, e.def.color);
         }
@@ -1588,10 +1619,10 @@ export class Game {
       if (!e.active) continue;
       const oldX = e.x, oldY = e.y;
       if (e.frozen > 0) { e.frozen -= dt; }
-      const slowed = (slowField > 0 && Math.hypot(e.x - this.px, e.y - this.py) < 165) ? 1 - slowField : 1;
+      const slowed = (slowField > 0 && this.math.hypot(e.x - this.px, e.y - this.py) < 165) ? 1 - slowField : 1;
       const spd = e.speed * slowed * (e.frozen > 0 ? 0.12 : 1);
       const dx = this.px - e.x, dy = this.py - e.y;
-      const dist = Math.hypot(dx, dy) || 1;
+      const dist = this.math.hypot(dx, dy) || 1;
       const ux = dx / dist, uy = dy / dist;
       e.rot += e.spin * dt;
       if (e.flash > 0) e.flash -= dt;
@@ -1599,19 +1630,27 @@ export class Game {
       // elemental DoTs
       if (e.burn > 0) {
         e.burn -= dt;
-        e.hp -= e.burnDps * dt;
+        e.hp -= this.capWinterPhaseDamage(e, e.burnDps * dt);
         if (this.random() < dt * 8) this.fx.burst(e.x, e.y, 1, '#ff7a45', { spd: 40, size: 2, life: 0.25, drag: 0.9 });
         if (e.hp <= 0) { this.killEnemy(e); continue; }
       }
       if (e.poison > 0) {
         e.poison -= dt;
-        e.hp -= e.poisonDps * dt;
+        e.hp -= this.capWinterPhaseDamage(e, e.poisonDps * dt);
         if (this.random() < dt * 5) this.fx.burst(e.x, e.y, 1, '#a3e635', { spd: 30, size: 2.2, life: 0.3, drag: 0.92 });
         if (e.hp <= 0) { this.killEnemy(e); continue; }
       }
       if (e.marked > 0) e.marked -= dt;
       if (e.voided > 0) e.voided = Math.max(0, e.voided - dt * 0.15);
-      if (e.def.boss && !e.enraged && e.hp < e.maxHp * 0.5) {
+      if (this.winterMode && e.def.id === WINTER_BOSSES[this.winterBossIndex]?.id) {
+        const thresholds = WINTER_HP_PHASES[this.winterBossIndex];
+        const gate = thresholds?.[this.winterBossPhase - 1];
+        if (gate !== undefined && e.hp <= e.maxHp * gate) {
+          this.winterBossPhase++;
+          this.winterCasts = 0;
+          this.startWinterPhase(e);
+        }
+      } else if (e.def.boss && !e.enraged && e.hp < e.maxHp * 0.5) {
         e.enraged = true;
         // A phase change starts a fresh warning instead of adding surprise rays
         // to an attack whose telegraph is already about to finish.
@@ -1637,7 +1676,7 @@ export class Game {
           e.vx += -uy * spd * 0.45 * dt * 3; e.vy += ux * spd * 0.45 * dt * 3;
           if (e.atkT <= 0 && dist < 520) {
             e.atkT = e.def.atkCd;
-            const a0 = Math.atan2(dy, dx);
+            const a0 = this.math.atan2(dy, dx);
             for (let s = -1; s <= 1; s++) this.eShoot(e.x, e.y, a0 + s * 0.19, 240, e.dmg * 0.55, 5.5, e.def.color);
             this.fx.burst(e.x, e.y, 4, e.def.color, { spd: 120, size: 2.4, life: 0.22 });
           }
@@ -1697,7 +1736,7 @@ export class Game {
               this.fx.addShake(11);
               this.fx.burst(e.x, e.y, 26, e.def.color, { spd: 380, size: 4, life: 0.5, drag: 0.85 });
               sfx.explode();
-              if (Math.hypot(this.px - e.x, this.py - e.y) < R + this.pr) this.hurtPlayer(e.dmg, e.x, e.y);
+              if (this.math.hypot(this.px - e.x, this.py - e.y) < R + this.pr) this.hurtPlayer(e.dmg, e.x, e.y);
             }
           }
           break;
@@ -1709,7 +1748,7 @@ export class Game {
             e.atkT = e.def.atkCd;
             for (let s = 0; s < 2; s++) {
               const a = this.random() * 6.28;
-              this.spawnEnemy('ecircle', e.x + Math.cos(a) * 30, e.y + Math.sin(a) * 30, 0.6);
+              this.spawnEnemy('ecircle', e.x + this.math.cos(a) * 30, e.y + this.math.sin(a) * 30, 0.6);
             }
             this.fx.ring(e.x, e.y, e.r, e.r + 34, 0.35, 3, e.def.color);
           }
@@ -1745,8 +1784,8 @@ export class Game {
           e.hitCd = 0.55;
           this.hurtPlayer(e.dmg, e.x, e.y);
           if (st.thorns > 0) this.damageEnemy(e, st.thorns, false, -ux * 200, -uy * 200);
-          const a = Math.atan2(e.y - this.py, e.x - this.px);
-          e.vx += Math.cos(a) * 210; e.vy += Math.sin(a) * 210;
+          const a = this.math.atan2(e.y - this.py, e.x - this.px);
+          e.vx += this.math.cos(a) * 210; e.vy += this.math.sin(a) * 210;
         }
       }
     }
@@ -1806,10 +1845,12 @@ export class Game {
       if (e.frozen > 0) d *= 1 + st.shatter;
     }
     if (e.def.boss) d *= 1 + st.bossHunter;
-    if (primary && e.atk === 'bulwark' && Math.hypot(kx, ky) > 0) {
-      const incoming = (kx * Math.cos(e.rot) + ky * Math.sin(e.rot)) / Math.hypot(kx, ky);
+    if (primary && e.atk === 'bulwark' && this.math.hypot(kx, ky) > 0) {
+      const incoming = (kx * this.math.cos(e.rot) + ky * this.math.sin(e.rot)) / this.math.hypot(kx, ky);
       if (incoming < -0.35) d *= 0.35;
     }
+    d = this.capWinterPhaseDamage(e, d);
+    if (d <= 0) return;
     const dealt = Math.min(e.hp, d);
     e.hp -= d;
     e.flash = 0.14;
@@ -1864,7 +1905,7 @@ export class Game {
         visited.add(next.id);
         const nx = next.x, ny = next.y;
         this.fx.lightning(x, y, nx, ny, '#c4b5fd');
-        const power = d * 0.45 * st.shockpow * (1 + st.heptagonCharge * 0.15) * Math.pow(0.75, i);
+        const power = d * 0.45 * st.shockpow * (1 + st.heptagonCharge * 0.15) * this.math.pow(0.75, i);
         this.damageEnemy(next, power, false, 0, 0, 1);
         x = nx; y = ny;
       }
@@ -1911,7 +1952,7 @@ export class Game {
       const per = (e.xp * st.xpMul) / shards;
       for (let i = 0; i < shards; i++) {
         const a = (i / shards) * Math.PI * 2;
-        this.dropPickup(e.x + Math.cos(a) * 22, e.y + Math.sin(a) * 22, per, false);
+        this.dropPickup(e.x + this.math.cos(a) * 22, e.y + this.math.sin(a) * 22, per, false);
       }
       for (let i = 0; i < 3; i++) this.dropPickup(e.x + this.range(-34, 34), e.y + this.range(-34, 34), 0, true);
     } else {
@@ -1928,19 +1969,26 @@ export class Game {
     if (e.def.id === 'epentagon') {
       for (let i = 0; i < 2; i++) {
         const a = this.random() * 6.28;
-        this.spawnEnemy('ecircle', e.x + Math.cos(a) * 20, e.y + Math.sin(a) * 20, 0.7);
+        this.spawnEnemy('ecircle', e.x + this.math.cos(a) * 20, e.y + this.math.sin(a) * 20, 0.7);
       }
     }
 
     if (this.winterMode) {
-      if (e.def.id === WINTER_BOSS.id) {
-        this.winterBossDefeated = true;
+      if (e.def.id === WINTER_BOSSES[this.winterBossIndex]?.id) {
+        const value = WINTER_BOSS_VALUES[this.winterBossIndex];
+        this.winterBossesDefeated++;
+        this.winterBossDefeated = this.winterBossesDefeated === WINTER_BOSSES.length;
+        this.winterBossPhase = 0;
         for (let i = 0; i < WINTER_BOSS_CRYSTALS; i++) {
           const a = i * Math.PI * 2 / WINTER_BOSS_CRYSTALS;
-          this.dropWinterCrystal(e.x + Math.cos(a) * 39, e.y + Math.sin(a) * 39);
+          this.dropWinterCrystal(e.x + this.math.cos(a) * 43, e.y + this.math.sin(a) * 43, value);
+        }
+        if (!this.winterBossDefeated) {
+          this.winterBossIndex = this.winterBossesDefeated;
+          this.nextWinterBoss = Math.max(this.elapsed + WINTER_BOSS_BREAK, WINTER_BOSS_TIMES[this.winterBossIndex]);
         }
       } else if (!e.def.boss && ++this.winterMobKills % WINTER_KILLS_PER_CRYSTAL === 0) {
-        this.dropWinterCrystal(e.x, e.y);
+        this.dropWinterCrystal(e.x, e.y, this.winterBossesDefeated >= 2 ? 16 : this.winterBossesDefeated === 1 ? 13 : 10);
       }
     } else if (e.def.boss) this.defeatedBosses.add(e.def.id);
   }
@@ -1951,23 +1999,60 @@ export class Game {
       if (p.active) continue;
       p.active = true; p.x = x; p.y = y; p.v = v; p.heal = heal; p.life = 17;
       const a = this.random() * 6.28;
-      p.vx = Math.cos(a) * this.range(30, 110); p.vy = Math.sin(a) * this.range(30, 110);
+      p.vx = this.math.cos(a) * this.range(30, 110); p.vy = this.math.sin(a) * this.range(30, 110);
       return;
     }
   }
 
-  private dropWinterCrystal(x: number, y: number) {
-    this.winterDrops.push({ x: clamp(x, 22, this.worldW - 22), y: clamp(y, 22, this.worldH - 22) });
+  private capWinterPhaseDamage(e: Enemy, amount: number) {
+    if (!this.winterMode || e.def.id !== WINTER_BOSSES[this.winterBossIndex]?.id) return amount;
+    // Large hits reach the next phase; they do not skip its encounter.
+    const gate = WINTER_HP_PHASES[this.winterBossIndex]?.[this.winterBossPhase - 1];
+    return gate === undefined ? amount : Math.min(amount, Math.max(0, e.hp - e.maxHp * gate));
+  }
+
+  private summonWinterMinion(boss: Enemy, id: string, newPhase = false) {
+    if (!WINTER_MINION_DEFS[id]) return;
+    const minions = this.enemies.filter(e => e.active && WINTER_MINION_DEFS[e.def.id]);
+    if (minions.length >= 5) {
+      // A new phase always introduces its own summon without exceeding the cap.
+      // An older summon retreats without dropping loot or awarding a kill.
+      const retreat = newPhase && minions.find(e => e.def.id !== id);
+      if (!retreat) return;
+      retreat.active = false;
+    }
+    const angle = boss.rot + Math.PI * 0.5;
+    this.spawnEnemy(id, boss.x + this.math.cos(angle) * 86, boss.y + this.math.sin(angle) * 86, 1);
+    this.fx.ring(boss.x, boss.y, 26, 105, .52, 4, '#a7f3ff');
+  }
+
+  private startWinterPhase(e: Enemy, arrival = false) {
+    e.atkT = arrival ? 1.1 : .86;
+    e.vx *= .32;
+    e.vy *= .32;
+    if (!arrival) {
+      // Clear any still-pending marks at the transition before the new casts.
+      for (const hazard of this.hazards) hazard.active = false;
+      this.fx.ring(e.x, e.y, e.r, e.r * 2.6, .65, 5, e.def.color);
+      this.banner(tr(this.lang, 'bnr_enraged', { name: enemyName(this.lang, e.def.id, e.def.name) }), 1.8);
+    }
+    if (e.def.id === EVIL_SANTA.id) this.summonWinterMinion(e, WINTER_MINIONS[this.winterBossPhase - 1], true);
+  }
+
+  private dropWinterCrystal(x: number, y: number, value: number) {
+    this.winterDrops.push({ x: clamp(x, 22, this.worldW - 22), y: clamp(y, 22, this.worldH - 22), value });
   }
 
   private updateWinterDrops() {
     for (let i = this.winterDrops.length - 1; i >= 0; i--) {
       const crystal = this.winterDrops[i];
       // A physical pickup: no reward just for killing, and no long-range magnet.
-      if (Math.hypot(this.px - crystal.x, this.py - crystal.y) > this.pr + 12) continue;
+      const reach = this.winterModifier === 'close-crystals' ? 9 : 12;
+      if (this.math.hypot(this.px - crystal.x, this.py - crystal.y) > this.pr + reach) continue;
       this.winterDrops.splice(i, 1);
-      this.winterCrystals++;
-      this.fx.ring(crystal.x, crystal.y, 8, 32, 0.26, 3, '#b7f3ff');
+      this.winterCrystals += crystal.value;
+      this.fx.ring(crystal.x, crystal.y, 8, 33, 0.28, 3, '#b7f3ff');
+      this.fx.text(crystal.x, crystal.y - 14, '+' + crystal.value + ' ◇', '#b7f3ff', 13);
     }
   }
 
@@ -1980,14 +2065,14 @@ export class Game {
       p.life -= dt;
       if (p.life <= 0) { p.active = false; continue; }
       const dx = this.px - p.x, dy = this.py - p.y;
-      const d = Math.hypot(dx, dy) || 1;
+      const d = this.math.hypot(dx, dy) || 1;
       if (d < pr) {
         const k = 1 - d / pr;
         const acc = 700 + k * k * 3800;
         p.vx += (dx / d) * acc * dt;
         p.vy += (dy / d) * acc * dt;
       }
-      p.vx *= Math.pow(0.92, dt * 60); p.vy *= Math.pow(0.92, dt * 60);
+      p.vx *= this.math.pow(0.92, dt * 60); p.vy *= this.math.pow(0.92, dt * 60);
       p.x += p.vx * dt; p.y += p.vy * dt;
       if (d < this.pr + 8) {
         p.active = false;
@@ -2014,7 +2099,7 @@ export class Game {
     while (this.xp >= this.xpNeed) {
       this.xp -= this.xpNeed;
       this.level++;
-      this.xpNeed = Math.floor(8 + this.level * 4.5 + Math.pow(this.level, 1.6));
+      this.xpNeed = Math.floor(8 + this.level * 4.5 + this.math.pow(this.level, 1.6));
       this.levelUp();
     }
   }
@@ -2074,8 +2159,8 @@ export class Game {
       o.angle = base + (idx / 6) * Math.PI * 2 + idx * 0.4;
       o.spin += dt * 12;
       o.x = 0; o.y = 0;
-      const ox = this.px + Math.cos(o.angle) * o.dist;
-      const oy = this.py + Math.sin(o.angle) * o.dist;
+      const ox = this.px + this.math.cos(o.angle) * o.dist;
+      const oy = this.py + this.math.sin(o.angle) * o.dist;
       o.x = ox; o.y = oy;
       void dt;
       for (const e of this.enemies) {
@@ -2084,8 +2169,8 @@ export class Game {
         const rr = e.r + o.r;
         if (dx * dx + dy * dy <= rr * rr) {
           e.hitCd = 0.28;
-          const a = Math.atan2(dy, dx);
-          this.damageEnemy(e, o.dmg, this.random() < st.crit, Math.cos(a) * 180 * st.knock, Math.sin(a) * 180 * st.knock);
+          const a = this.math.atan2(dy, dx);
+          this.damageEnemy(e, o.dmg, this.random() < st.crit, this.math.cos(a) * 180 * st.knock, this.math.sin(a) * 180 * st.knock);
           this.fx.burst(ox, oy, 3, o.color, { spd: 150, size: 2.4, life: 0.22 });
         }
       }
@@ -2139,8 +2224,8 @@ export class Game {
           const h = this.freeHelper(); if (!h) break;
           const a = this.random() * 6.28;
           h.active = true; h.kind = 9; h.r = 12; h.life = 20; h.color = '#e2e8f0';
-          h.x = clamp(this.px + Math.cos(a) * 70, 20, this.worldW - 20);
-          h.y = clamp(this.py + Math.sin(a) * 70, 20, this.worldH - 20);
+          h.x = clamp(this.px + this.math.cos(a) * 70, 20, this.worldW - 20);
+          h.y = clamp(this.py + this.math.sin(a) * 70, 20, this.worldH - 20);
           h.cd = 0; h.dmg = 22 * st.droneDmg; h.rot = 0;
           this.fx.ring(h.x, h.y, 4, 28, 0.35, 3, '#e2e8f0');
         }
@@ -2154,8 +2239,8 @@ export class Game {
           const h = this.freeHelper(); if (!h) break;
           const a = this.random() * 6.28;
           h.active = true; h.kind = 10; h.r = 14; h.life = 14; h.color = '#ff7a45';
-          h.x = clamp(this.px + Math.cos(a) * 55, 20, this.worldW - 20);
-          h.y = clamp(this.py + Math.sin(a) * 55, 20, this.worldH - 20);
+          h.x = clamp(this.px + this.math.cos(a) * 55, 20, this.worldW - 20);
+          h.y = clamp(this.py + this.math.sin(a) * 55, 20, this.worldH - 20);
           h.cd = 0; h.dmg = 9 * st.droneDmg; h.rot = 0;
           this.fx.ring(h.x, h.y, 4, 28, 0.35, 3, '#ff7a45');
         }
@@ -2169,8 +2254,8 @@ export class Game {
           const h = this.freeHelper(); if (!h) break;
           const a = this.random() * 6.28;
           h.active = true; h.kind = 11; h.r = 16; h.life = 18; h.color = '#fde047';
-          h.x = clamp(this.px + Math.cos(a) * 80, 20, this.worldW - 20);
-          h.y = clamp(this.py + Math.sin(a) * 80, 20, this.worldH - 20);
+          h.x = clamp(this.px + this.math.cos(a) * 80, 20, this.worldW - 20);
+          h.y = clamp(this.py + this.math.sin(a) * 80, 20, this.worldH - 20);
           h.cd = 0; h.dmg = 0; h.rot = 0;
           this.fx.ring(h.x, h.y, 6, 40, 0.4, 3, '#fde047');
         }
@@ -2198,7 +2283,7 @@ export class Game {
         orbitIdx++;
         const a = this.elapsed * 1.5 * st.orbitSpd + orbitIdx * 0.9;
         const R = 50 + (orbitIdx % 3) * 16 + (h.kind === 14 ? 20 : 0);
-        const tx = this.px + Math.cos(a) * R, ty = this.py + Math.sin(a) * R;
+        const tx = this.px + this.math.cos(a) * R, ty = this.py + this.math.sin(a) * R;
         h.x += (tx - h.x) * Math.min(1, dt * 8);
         h.y += (ty - h.y) * Math.min(1, dt * 8);
         h.rot = a;
@@ -2211,7 +2296,7 @@ export class Game {
           for (const p of this.pickups) {
             if (!p.active || p.heal) continue;
             const dx = this.px - p.x, dy = this.py - p.y;
-            const distance = Math.hypot(dx, dy);
+            const distance = this.math.hypot(dx, dy);
             if (distance <= st.pickup || distance > st.pickup + 260) continue;
             p.vx = dx / distance * 980;
             p.vy = dy / distance * 980;
@@ -2252,10 +2337,10 @@ export class Game {
             const t = this.nearestEnemy(h.x, h.y, 480);
             if (t) {
               h.cd = 0.85;
-              const ang = Math.atan2(t.y - h.y, t.x - h.x);
+              const ang = this.math.atan2(t.y - h.y, t.x - h.x);
               for (let k = -1; k <= 1; k++) {
                 const aa = ang + k * 0.18;
-                const x2 = h.x + Math.cos(aa) * 520, y2 = h.y + Math.sin(aa) * 520;
+                const x2 = h.x + this.math.cos(aa) * 520, y2 = h.y + this.math.sin(aa) * 520;
                 this.fx.beam(h.x, h.y, x2, y2, 2.2, h.color || '#fde047', 0.12);
                 for (const e of this.enemies) {
                   if (!e.active) continue;
@@ -2270,10 +2355,10 @@ export class Game {
           const t = this.nearestEnemy(h.x, h.y, h.kind === 6 ? 440 * st.chainRange : 440);
           if (t) {
             h.cd = h.kind === 3 ? 0.95 : 0.7;
-            const ang = Math.atan2(t.y - h.y, t.x - h.x);
+            const ang = this.math.atan2(t.y - h.y, t.x - h.x);
             if (h.kind === 3) {
               // laser beam
-              const x2 = h.x + Math.cos(ang) * 600, y2 = h.y + Math.sin(ang) * 600;
+              const x2 = h.x + this.math.cos(ang) * 600, y2 = h.y + this.math.sin(ang) * 600;
               this.fx.beam(h.x, h.y, x2, y2, 3, '#5ce1ff', 0.14);
               for (const e of this.enemies) {
                 if (!e.active) continue;
@@ -2297,7 +2382,7 @@ export class Game {
               const p = this.freeProj();
               if (p) {
                 p.active = true; p.x = h.x; p.y = h.y;
-                p.vx = Math.cos(ang) * 520; p.vy = Math.sin(ang) * 520;
+                p.vx = this.math.cos(ang) * 520; p.vy = this.math.sin(ang) * 520;
                 p.r = 3.6; p.dmg = h.dmg * st.dmg; p.pierce = h.kind === 5 ? 1 : 0; p.life = 1.1;
                 p.kind = 'bullet';
                 p.color = h.kind === 4 ? '#7dd3fc' : h.kind === 5 ? '#ff7a45' : '#8ef7ff';
@@ -2322,10 +2407,10 @@ export class Game {
           const t = this.nearestEnemy(h.x, h.y, range);
           if (t) {
             h.cd = h.kind === 9 ? 1.1 : 0.42;
-            const ang = Math.atan2(t.y - h.y, t.x - h.x);
+            const ang = this.math.atan2(t.y - h.y, t.x - h.x);
             h.rot = ang;
             if (h.kind === 9) {
-              const x2 = h.x + Math.cos(ang) * range, y2 = h.y + Math.sin(ang) * range;
+              const x2 = h.x + this.math.cos(ang) * range, y2 = h.y + this.math.sin(ang) * range;
               this.fx.beam(h.x, h.y, x2, y2, 2.4, '#e2e8f0', 0.12);
               for (const e of this.enemies) {
                 if (!e.active) continue;
@@ -2337,8 +2422,8 @@ export class Game {
             } else {
               const p = this.freeProj();
               if (p) {
-                p.active = true; p.x = h.x + Math.cos(ang) * 12; p.y = h.y + Math.sin(ang) * 12;
-                p.vx = Math.cos(ang) * 640; p.vy = Math.sin(ang) * 640;
+                p.active = true; p.x = h.x + this.math.cos(ang) * 12; p.y = h.y + this.math.sin(ang) * 12;
+                p.vx = this.math.cos(ang) * 640; p.vy = this.math.sin(ang) * 640;
                 p.r = 4; p.dmg = h.dmg * st.dmg; p.pierce = 1; p.life = 1.1;
                 p.kind = 'bullet'; p.color = '#fbbf24'; p.rot = ang; p.spin = 8;
                 p.homing = st.homing; p.aoe = 0; p.crit = this.random() < st.crit;
@@ -2352,25 +2437,25 @@ export class Game {
         // flamethrower — cone of fire
         h.cd -= dt * st.droneRate;
         const t = this.nearestEnemy(h.x, h.y, 180);
-        if (t) h.rot = Math.atan2(t.y - h.y, t.x - h.x);
+        if (t) h.rot = this.math.atan2(t.y - h.y, t.x - h.x);
         if (h.cd <= 0) {
           h.cd = 0.12;
           const ang = h.rot;
           // spray particles + damage cone
-          this.fx.burst(h.x + Math.cos(ang) * 14, h.y + Math.sin(ang) * 14, 3, '#ff7a45', {
+          this.fx.burst(h.x + this.math.cos(ang) * 14, h.y + this.math.sin(ang) * 14, 3, '#ff7a45', {
             spd: 220, size: 3.5, life: 0.28, dir: ang, spread: 0.7, drag: 0.86,
           });
           for (const e of this.enemies) {
             if (!e.active) continue;
             const dx = e.x - h.x, dy = e.y - h.y;
-            const dist = Math.hypot(dx, dy);
+            const dist = this.math.hypot(dx, dy);
             if (dist > 150 + e.r) continue;
-            const ea = Math.atan2(dy, dx);
+            const ea = this.math.atan2(dy, dx);
             let da = ea - ang;
             while (da > Math.PI) da -= Math.PI * 2;
             while (da < -Math.PI) da += Math.PI * 2;
             if (Math.abs(da) < 0.55) {
-              this.damageEnemy(e, h.dmg * st.dmg * 0.35, false, Math.cos(ea) * 30, Math.sin(ea) * 30);
+              this.damageEnemy(e, h.dmg * st.dmg * 0.35, false, this.math.cos(ea) * 30, this.math.sin(ea) * 30);
               e.burn = Math.max(e.burn, 1.4); e.burnDps = Math.max(e.burnDps, h.dmg * 0.4);
             }
           }
@@ -2378,7 +2463,7 @@ export class Game {
       } else if (h.kind === 11) {
         // aura beacon — buffs player fire rate when nearby
         h.rot += dt * 1.5;
-        const d = Math.hypot(h.x - this.px, h.y - this.py);
+        const d = this.math.hypot(h.x - this.px, h.y - this.py);
         if (d < 160) {
           nearBeacon = true;
           if (this.random() < dt * 6) this.fx.burst(h.x, h.y, 1, '#fde047', { spd: 40, size: 2, life: 0.4 });
@@ -2387,36 +2472,36 @@ export class Game {
         // companion / wolf / golem
         const t = this.nearestEnemy(h.x, h.y, 900);
         const speed = h.kind === 12 ? 320 : h.kind === 13 ? 140 : 250;
-        const tx = t ? t.x : this.px + Math.cos(this.elapsed) * 70;
-        const ty = t ? t.y : this.py + Math.sin(this.elapsed) * 70;
+        const tx = t ? t.x : this.px + this.math.cos(this.elapsed) * 70;
+        const ty = t ? t.y : this.py + this.math.sin(this.elapsed) * 70;
         // golem prefers to stay between player and nearest threat
         let ax = tx, ay = ty;
         if (h.kind === 13 && t) {
           ax = this.px + (t.x - this.px) * 0.4;
           ay = this.py + (t.y - this.py) * 0.4;
         }
-        const a = Math.atan2(ay - h.y, ax - h.x);
-        h.vx += (Math.cos(a) * speed - h.vx) * Math.min(1, dt * 3);
-        h.vy += (Math.sin(a) * speed - h.vy) * Math.min(1, dt * 3);
+        const a = this.math.atan2(ay - h.y, ax - h.x);
+        h.vx += (this.math.cos(a) * speed - h.vx) * Math.min(1, dt * 3);
+        h.vy += (this.math.sin(a) * speed - h.vy) * Math.min(1, dt * 3);
         h.x += h.vx * dt; h.y += h.vy * dt;
         h.rot += dt * (h.kind === 12 ? 5 : 2.5);
         h.cd -= dt * st.droneRate;
         // body damage on contact for wolf/golem
-        if (t && Math.hypot(t.x - h.x, t.y - h.y) < t.r + h.r) {
+        if (t && this.math.hypot(t.x - h.x, t.y - h.y) < t.r + h.r) {
           if (h.cd <= 0) {
             h.cd = h.kind === 12 ? 0.35 : 0.55;
-            const ang = Math.atan2(t.y - h.y, t.x - h.x);
+            const ang = this.math.atan2(t.y - h.y, t.x - h.x);
             this.damageEnemy(t, h.dmg * st.dmg * (h.kind === 13 ? 1.3 : 0.9), false,
-              Math.cos(ang) * (h.kind === 13 ? 260 : 160), Math.sin(ang) * (h.kind === 13 ? 260 : 160));
+              this.math.cos(ang) * (h.kind === 13 ? 260 : 160), this.math.sin(ang) * (h.kind === 13 ? 260 : 160));
             this.fx.burst(h.x, h.y, 4, h.kind === 12 ? '#fb923c' : '#a8a29e', { spd: 140, size: 2.5, life: 0.25 });
           }
         } else if (h.kind === 2 && h.cd <= 0 && t) {
           h.cd = 0.5;
-          const ang = Math.atan2(t.y - h.y, t.x - h.x);
+          const ang = this.math.atan2(t.y - h.y, t.x - h.x);
           const p = this.freeProj();
           if (p) {
             p.active = true; p.x = h.x; p.y = h.y;
-            p.vx = Math.cos(ang) * 560; p.vy = Math.sin(ang) * 560;
+            p.vx = this.math.cos(ang) * 560; p.vy = this.math.sin(ang) * 560;
             p.r = 4.6; p.dmg = h.dmg * st.dmg; p.pierce = 1; p.life = 1.3;
             p.kind = 'disc'; p.color = '#7dfcd6'; p.rot = ang; p.spin = 18;
             p.homing = st.homing; p.aoe = 0; p.crit = this.random() < st.crit;
@@ -2449,7 +2534,7 @@ export class Game {
       m.t += dt;
       for (const e of this.enemies) {
         if (!e.active) continue;
-        if (Math.hypot(e.x - m.x, e.y - m.y) < e.r + 16) {
+        if (this.math.hypot(e.x - m.x, e.y - m.y) < e.r + 16) {
           this.explode(m.x, m.y, m.r, m.dmg, '#ffd166');
           m.active = false;
           break;
@@ -2465,21 +2550,27 @@ export class Game {
     const t = this.elapsed;
     const bossActive = this.enemies.some((e) => e.active && e.def.boss);
     this.spawnT -= dt;
-    const interval = Math.max(0.22, 1.35 - t * 0.0036) * (bossActive ? 1.45 : 1) * (this.endless ? 0.85 : 1);
-    const budget = Math.min(bossActive ? 2 : 5, 1 + Math.floor(t / 48));
+    const spawnTime = this.winterMode ? Math.min(t, 168) : t;
+    const interval = Math.max(0.22, 1.35 - spawnTime * 0.0036) * (bossActive ? 1.45 : 1) * (this.endless ? 0.85 : 1);
+    const budget = Math.min(bossActive ? 2 : 5, 1 + Math.floor(spawnTime / 48));
     if (this.spawnT <= 0) {
-      this.spawnT = interval;
+      this.spawnT = interval * (this.winterMode && this.winterModifier === 'winter-patrol' && t >= 30 && !this.winterBossDefeated ? 0.88 : 1);
       for (let i = 0; i < budget; i++) {
         const id = this.pickEnemyType(t);
         if (id) this.spawnAtEdge(id);
       }
     }
     if (this.winterMode) {
-      if (!this.winterBossSpawned && t >= WINTER_BOSS_TIME) {
+      if (!bossActive && !this.winterBossDefeated && t >= this.nextWinterBoss) {
         const a = this.random() * Math.PI * 2;
-        const x = clamp(this.px + Math.cos(a) * 365, 65, this.worldW - 65);
-        const y = clamp(this.py + Math.sin(a) * 365, 65, this.worldH - 65);
-        this.winterBossSpawned = Boolean(this.spawnEnemy(WINTER_BOSS.id, x, y, 1));
+        const x = clamp(this.px + this.math.cos(a) * 358, 71, this.worldW - 71);
+        const y = clamp(this.py + this.math.sin(a) * 358, 71, this.worldH - 71);
+        const e = this.spawnEnemy(WINTER_BOSSES[this.winterBossIndex].id, x, y, 1);
+        if (e) {
+          this.winterBossPhase = 1;
+          this.winterCasts = 0;
+          this.startWinterPhase(e, true);
+        }
       }
     } else if (t >= this.bossT && !bossActive && this.spawnBoss()) {
       this.bossT = t + (this.endless ? 60 : 90);
@@ -2513,18 +2604,18 @@ export class Game {
   }
 
   private scaleHP(base: number) {
-    const t = this.elapsed;
-    return base * (1 + (t / 72) * 0.30 + Math.pow(t / 118, 1.6) * 0.72);
+    const t = this.winterMode ? Math.min(185, this.elapsed) : this.elapsed;
+    return base * (1 + (t / 72) * 0.30 + this.math.pow(t / 118, 1.6) * 0.72);
   }
 
   // Use the original simulation viewport, not the zoomed-out camera.
   private offscreenPoint(extra = 60): { x: number; y: number } {
     const viewW = this.W / this.arenaScale, viewH = this.H / this.arenaScale;
-    const rad = (this.seed === null ? Math.hypot(viewW, viewH) * 0.5 : 750) + extra;
+    const rad = (this.seed === null ? this.math.hypot(viewW, viewH) * 0.5 : 750) + extra;
     for (let tries = 0; tries < 8; tries++) {
       const a = this.random() * Math.PI * 2;
-      const x = this.px + Math.cos(a) * rad;
-      const y = this.py + Math.sin(a) * rad;
+      const x = this.px + this.math.cos(a) * rad;
+      const y = this.py + this.math.sin(a) * rad;
       if (x > 20 && x < this.worldW - 20 && y > 20 && y < this.worldH - 20) return { x, y };
     }
     // fallback: clamp onto a world edge
@@ -2540,7 +2631,7 @@ export class Game {
   }
 
   spawnEnemy(id: string, x: number, y: number, hpMul: number) {
-    const d = id === WINTER_BOSS.id ? (this.winterMode ? WINTER_BOSS : undefined) : ENEMIES[id];
+    const d = (this.winterMode ? WINTER_BOSSES.find(boss => boss.id === id) ?? WINTER_MINION_DEFS[id] : undefined) ?? ENEMIES[id];
     if (!d) return;
     if (!d.boss && this.enemies.filter((e) => e.active).length >= this.enemies.length - 4) return;
     const e = this.freeEnemy();
@@ -2551,12 +2642,12 @@ export class Game {
     e.x = clamp(x, -50, this.worldW + 50); e.y = clamp(y, -50, this.worldH + 50);
     e.r = d.r; e.sides = d.sides;
     e.hp = e.maxHp = (d.boss ? d.hp * (1 + this.elapsed / 900) : this.scaleHP(d.hp)) * hpMul;
-    e.dmg = d.dmg * (1 + this.elapsed / 400);
+    e.dmg = d.dmg * (1 + (this.winterMode ? Math.min(this.elapsed, 210) : this.elapsed) / 400);
     e.speed = d.speed * (1 + Math.min(0.4, this.elapsed / 600));
     // Winter has no permanent account upgrades and a tight timer.
     if (this.winterMode && !d.boss) { e.dmg *= 0.78; e.speed *= 0.84; }
     e.xp = d.xp; e.score = d.score;
-    e.rot = d.atk === 'bulwark' ? Math.atan2(this.py - y, this.px - x) : this.random() * 6.28;
+    e.rot = d.atk === 'bulwark' ? this.math.atan2(this.py - y, this.px - x) : this.random() * 6.28;
     e.spin = d.atk === 'bulwark' ? 0 : d.boss ? 0.5 : this.range(-1.4, 1.4);
     e.flash = 0; e.atk = d.atk; e.atkT = d.atkCd * this.range(0.5, 1.2);
     e.windup = 0; e.state = 0; e.slow = 0; e.frozen = 0; e.hitCd = 0; e.age = 0;
@@ -2607,6 +2698,9 @@ export class Game {
       winterCrystals: this.winterCrystals,
       winterCrystalGoal: WINTER_CRYSTAL_GOAL,
       winterBossDefeated: this.winterBossDefeated,
+      winterBossesDefeated: this.winterBossesDefeated,
+      winterBossIndex: this.winterBossIndex,
+      winterBossPhase: this.winterBossPhase,
     });
   }
 

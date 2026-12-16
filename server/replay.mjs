@@ -1,5 +1,6 @@
 import { Game } from '../src/game/engine.ts';
 import { hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
+import { WINTER_CRYSTAL_GOAL } from '../src/game/winterEvent.ts';
 
 const noop = () => {};
 
@@ -26,7 +27,7 @@ export function validProof({ ticks, actions, outcome }) {
 }
 
 function apply(game, code) {
-  if (code < 63 * 63 && game.phase === 'playing') game.rankedMove = move(code);
+  if (code < 63 * 63 && game.phase === 'playing') game.rankedMove = move(code, game.winterMode);
   else if (code === command.dash && game.phase === 'playing') game.tryDash();
   else if (code >= command.pick && code < command.reroll && game.phase === 'levelup') {
     const choice = game.choices[code - command.pick];
@@ -40,6 +41,14 @@ function apply(game, code) {
 
 // The optional observer is for the local, read-only replay review command.
 export function replay(ticket, config, proof, onMismatch) {
+  return simulate(ticket, config, proof, false, undefined, onMismatch);
+}
+
+export function replayWinter(ticket, config, proof, modifier) {
+  return simulate(ticket, config, proof, true, modifier);
+}
+
+function simulate(ticket, config, proof, winter, modifier, onMismatch) {
   const fail = (reason, tick, fields) => {
     onMismatch?.({ reason, tick, fields });
     return null;
@@ -49,7 +58,7 @@ export function replay(ticket, config, proof, onMismatch) {
   const game = headlessGame();
   game.onResult = r => { result = summary(r); };
   game.applyMeta(config);
-  game.reset(ticket);
+  game.reset(ticket, winter, modifier);
   const { ticks, actions, outcome } = proof;
   let i = 0, at = Math.floor(actions[0] / radix);
   for (let tick = 0; tick <= ticks; tick++) {
@@ -63,9 +72,11 @@ export function replay(ticket, config, proof, onMismatch) {
   }
   if (i !== actions.length) return fail('unused-actions', ticks);
   // A checkpoint is payable only after all campaign bosses have been defeated.
-  if (!result && game.victory) game.leaveRun();
+  if (!winter && !result && game.victory) game.leaveRun();
   if (!result) return fail('missing-finish', ticks);
   const fields = Object.keys(result).filter(k => result[k] !== outcome[k]);
   if (fields.length) return fail('outcome-mismatch', ticks, fields);
-  return result;
+  return winter
+    ? { won: game.winterWon && game.winterBossDefeated && game.winterCrystals >= WINTER_CRYSTAL_GOAL }
+    : result;
 }

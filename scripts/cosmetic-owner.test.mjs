@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createApi } from '../server/api.mjs';
 import { DatabaseSync } from 'node:sqlite';
+import { seedLegacyProgress } from './legacy-progress-fixture.mjs';
 import { blankProgress } from '../src/account/progress.ts';
 import { importProgress } from '../src/account/migration.ts';
 
@@ -45,7 +46,7 @@ async function fixture(t) {
       return result;
     };
   };
-  return { database, restart, device };
+  return { restart, device, database };
 }
 
 const credentials = login => ({ login, password: randomUUID(), remember: true });
@@ -54,13 +55,14 @@ function save(device, account, progress, extra = {}) {
 }
 
 test('Exclusive profile cosmetics are server-owned, selectable across sessions, and separate from progress', async t => {
-  const { restart, device } = await fixture(t);
+  const { restart, device, database } = await fixture(t);
   const a = device(), b = device(), other = device(), guest = device();
   const ownerCredentials = credentials('CosmeticOwner');
   const owner = await a('register', ownerCredentials);
   const foreign = await other('register', credentials('CosmeticOther'));
   const initial = blankProgress();
   Object.assign(initial.meta, winter);
+  seedLegacyProgress(database, owner.user.id, initial);
   const owned = await save(a, owner, initial, { winterChoices: 1 });
   const plain = await save(other, foreign, blankProgress());
   assert.equal(owned.cosmetics, undefined);

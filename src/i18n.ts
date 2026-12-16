@@ -421,6 +421,11 @@ export const RU_ENEMIES: Record<string, string> = {
   b_gravity: 'СТРАЖ ГРАВИТАЦИИ', b_tempest: 'ЯДРО БУРИ',
   b_eclipse: 'ЗАТМЕНИЕ', b_weaver: 'ТКАЧ',
   b_frost: 'ЛЕДЯНОЙ СТРАЖ',
+  b_polar_forger: 'ПОЛЯРНЫЙ КУЗНЕЦ',
+  b_evil_santa: 'ЗЛОЙ САНТА',
+  w_cinder_cog: 'Угольная шестерня',
+  w_tinsel_wraith: 'Призрак мишуры',
+  w_coal_knight: 'Угольный рыцарь',
   b_prism: 'ПРИЗМЕННЫЙ АРХОНТ', b_maw: 'ЖЕЛЕЗНАЯ ПАСТЬ', b_brood: 'МАТКА РОЯ',
 };
 

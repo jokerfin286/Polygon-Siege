@@ -13,7 +13,7 @@ interface Queued {
   id: string;
   revision: number;
   progress: Progress;
-  winterChoices: 1;
+  winterChoices: 2;
 }
 
 // Queue complete snapshots rather than coin deltas. A retry of a lost response
@@ -48,10 +48,10 @@ export class CloudSave {
       const queued = JSON.parse(localStorage.getItem(this.key) || 'null');
       if (!queued) return;
       const parsed = readProgress(queued.progress);
-      const progress = parsed && preserveWinter(parsed, account.progress, queued.winterChoices !== 1);
+      const progress = parsed && preserveWinter(parsed, account.progress, queued.winterChoices !== 2);
       if (!progress || typeof queued.id !== 'string' || !Number.isSafeInteger(queued.revision) || queued.revision < 0) return;
       this.progress = progress;
-      this.pending = { id: queued.id, progress, revision: queued.revision, winterChoices: 1 };
+      this.pending = { id: queued.id, progress, revision: queued.revision, winterChoices: 2 };
       this.revision = queued.revision;
       this.view.status = 'offline';
     } catch { /* a server profile remains usable with storage blocked */ }
@@ -146,7 +146,7 @@ export class CloudSave {
     progress = preserveWinter(progress, this.progress);
     this.progress = progress;
     const id = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
-    this.pending = { id, progress, revision: this.revision, winterChoices: 1 };
+    this.pending = { id, progress, revision: this.revision, winterChoices: 2 };
     const stored = this.persist();
     if (!this.view.conflict && this.view.status !== 'expired') void this.flush();
     return stored;
@@ -218,6 +218,29 @@ export class CloudSave {
       this.notify(codeOf(error) === 'expired' ? 'expired' : 'offline');
       return null;
     }
+  }
+
+  async adoptWinterReceipt(account: Account) {
+    if (account.user.id !== this.user.id) throw new AccountError('expired');
+    if (!account.progress) return;
+    // Do not swap an in-flight or conflicted shop/progress save out for an old
+    // reward receipt. Only reconcile its permanent seasonal rights.
+    await this.sending;
+    if (this.view.status === 'expired' || account.revision < this.revision) return;
+    if (this.pending || this.view.conflict) {
+      if (this.pending) {
+        this.pending.progress = preserveWinter(this.pending.progress, account.progress);
+        this.progress = this.pending.progress;
+        this.persist();
+      }
+      const conflict = this.view.conflict;
+      this.notify(this.view.status, conflict && account.revision >= conflict.revision ? account : conflict);
+      return;
+    }
+    this.progress = account.progress;
+    this.revision = account.revision;
+    this.view = { status: 'synced', updatedAt: account.updatedAt };
+    this.notify('synced');
   }
 
   get staleInventory() {

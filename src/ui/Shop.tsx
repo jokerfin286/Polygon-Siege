@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { SHOP, COLORS, THEMES, shopCost, rerollCost, REROLL_MAX, shopSpent, type Meta, type ResetReward } from '../game/meta';
+import { SHOP, COLORS, THEMES, WINTER_COLOR, WINTER_ARENA, shopCost, rerollCost, REROLL_MAX, shopSpent, type Meta, type ResetReward } from '../game/meta';
 import { sfx } from '../game/sfx';
 import { t, type Lang, shopName, shopDesc, themeName, colorName } from '../i18n';
 import { LangToggle } from './Screens';
@@ -11,6 +11,11 @@ const tabs = ['shop', 'reroll', 'color', 'location', 'style', 'reset'] as const;
 const copy = {
   ru: { title: 'Арсенал', tabs: ['Улучшения', 'Перебросы', 'Цвет', 'Арена', 'Стиль', 'Сброс'], close: 'Закрыть арсенал', done: 'Готово', balance: 'Монеты', upgrades: 'Постоянные бонусы с начала забега', color: 'Выбери цвет своей фигуры', arena: 'Выбери поле боя', active: 'Активно', select: 'Выбрать', reroll: 'Жетоны переброса', info: 'При повышении уровня жетон заменяет все три карты.', stock: 'В запасе', buy: 'Купить жетон', note: 'Жетон расходуется при использовании.' },
   en: { title: 'Armory', tabs: ['Upgrades', 'Rerolls', 'Color', 'Arena', 'Style', 'Reset'], close: 'Close armory', done: 'Done', balance: 'Coins', upgrades: 'Permanent bonuses from the start of each run', color: 'Choose your shape’s color', arena: 'Choose your battleground', active: 'Active', select: 'Select', reroll: 'Reroll tokens', info: 'At level-up, a token redraws all three cards.', stock: 'In stock', buy: 'Buy token', note: 'A token is consumed when used.' },
+} as const;
+
+const winterCopy = {
+  ru: { color: 'Морозное свечение', arena: 'Полярная ночь', locked: 'За ивент' },
+  en: { color: 'Frostglow', arena: 'Polar Night', locked: 'Event reward' },
 } as const;
 
 const octagon = '16,4 32,4 44,16 44,32 32,44 16,44 4,32 4,16';
@@ -81,6 +86,14 @@ function ArenaPreview({ id, accent, bg }: { id: string; accent: string; bg: [str
     case 'ice':
       motif = <>{dots(20, 5)}<path d="m4 56 7-14 3 12Zm15 3 12-15 9 15Zm24-3 8-11 5 10 5 3Zm26 2 7-9 6 9Zm9-3 14-17 8 18Z" fill={accent} fillOpacity=".17" stroke={accent} strokeWidth=".5" strokeOpacity=".65" /></>;
       break;
+    case WINTER_ARENA.id:
+      motif = <>{dots(18, 8)}
+        <g fill="none" stroke="#a9a2ff" strokeWidth=".8" opacity=".8">
+          <path d="M-5 52Q26 34 49 44T105 40M-5 55Q26 40 49 49T105 44" />
+          <ellipse cx="57" cy="67" rx="45" ry="15" /><ellipse cx="57" cy="67" rx="33" ry="11" />
+        </g>
+      </>;
+      break;
     case 'crimson':
       motif = <>{dots(10, 4)}<g stroke={accent} strokeWidth=".36" opacity=".65">
         {[42, 44, 47, 51, 57, 64].map(y => <path key={y} d={`M0 ${y}h100`} />)}
@@ -142,18 +155,18 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
 
   const selectColor = (id: string) => {
     const def = COLORS.find((c) => c.id === id)!;
-    if (meta.unlockedColors.includes(id)) { sfx.select(); onChange({ ...meta, colorId: id }); return; }
+    if (meta.unlockedColors.includes(id)) { sfx.select(); onChange({ ...meta, colorId: id, winterColorEquipped: undefined }); return; }
     if (meta.coins < def.cost) return deny(id);
     sfx.buy();
-    onChange({ ...meta, coins: meta.coins - def.cost, shopSpent: shopSpent(meta) + def.cost, unlockedColors: [...meta.unlockedColors, id], colorId: id });
+    onChange({ ...meta, coins: meta.coins - def.cost, shopSpent: shopSpent(meta) + def.cost, unlockedColors: [...meta.unlockedColors, id], colorId: id, winterColorEquipped: undefined });
   };
 
   const selectTheme = (id: string) => {
     const def = THEMES.find((th) => th.id === id)!;
-    if (meta.unlockedThemes.includes(id)) { sfx.select(); onChange({ ...meta, themeId: id }); return; }
+    if (meta.unlockedThemes.includes(id)) { sfx.select(); onChange({ ...meta, themeId: id, winterArenaEquipped: undefined }); return; }
     if (meta.coins < def.cost) return deny(id);
     sfx.buy();
-    onChange({ ...meta, coins: meta.coins - def.cost, shopSpent: shopSpent(meta) + def.cost, unlockedThemes: [...meta.unlockedThemes, id], themeId: id });
+    onChange({ ...meta, coins: meta.coins - def.cost, shopSpent: shopSpent(meta) + def.cost, unlockedThemes: [...meta.unlockedThemes, id], themeId: id, winterArenaEquipped: undefined });
   };
 
   const stock = meta.rerollStock || 0;
@@ -161,6 +174,11 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
   const full = stock >= REROLL_MAX;
 
   const x = copy[lang];
+  const winter = winterCopy[lang];
+  const hasWinterColor = meta.winterColor2026 === true;
+  const hasWinterArena = meta.winterArena2026 === true;
+  const winterColorActive = hasWinterColor && meta.winterColorEquipped === true;
+  const winterArenaActive = hasWinterArena && meta.winterArenaEquipped === true;
   const modal = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = modal.current;
@@ -241,7 +259,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
             <div className="shop-colors">
               {COLORS.map((c) => {
                 const unlocked = meta.unlockedColors.includes(c.id);
-                const selected = meta.colorId === c.id;
+                const selected = !winterColorActive && meta.colorId === c.id;
                 return <button type="button" key={c.id} onClick={() => selectColor(c.id)} aria-pressed={selected}
                   className="shop-card shop-color" data-denied={flash === c.id}>
                   <svg className="shop-swatch" aria-hidden="true" viewBox="0 0 48 48" style={{ color: c.hex }}>
@@ -254,6 +272,18 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                   </span>
                 </button>;
               })}
+              <button type="button" disabled={!hasWinterColor} aria-pressed={winterColorActive} className="shop-card shop-color"
+                onClick={() => { if (hasWinterColor) { sfx.select(); onChange({ ...meta, winterColorEquipped: true }); } }}>
+                <svg className="shop-swatch" aria-hidden="true" viewBox="0 0 48 48" style={{ color: WINTER_COLOR.hex }}>
+                  <polygon points={octagon} fill="currentColor" fillOpacity=".08" stroke="currentColor" strokeWidth="1.2" />
+                  <path d="M24 10v28M12 17l24 14M12 31l24-14M20 12l4 4 4-4m-8 24 4-4 4 4"
+                    stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" fill="none" />
+                </svg>
+                <strong>{winter.color}</strong>
+                <span className="shop-price" data-state={winterColorActive ? 'active' : undefined}>
+                  {winterColorActive ? '✓ ' + x.active : hasWinterColor ? x.select : winter.locked}
+                </span>
+              </button>
             </div>
           </>}
 
@@ -262,7 +292,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
             <div className="shop-arenas">
               {THEMES.map((th) => {
                 const unlocked = meta.unlockedThemes.includes(th.id);
-                const selected = meta.themeId === th.id;
+                const selected = !winterArenaActive && meta.themeId === th.id;
                 return <button type="button" key={th.id} onClick={() => selectTheme(th.id)} aria-pressed={selected}
                   className="shop-card shop-arena" data-denied={flash === th.id}>
                   <ArenaPreview id={th.id} accent={th.accent} bg={th.bg} />
@@ -272,6 +302,14 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                   </span>
                 </button>;
               })}
+              <button type="button" disabled={!hasWinterArena} aria-pressed={winterArenaActive} className="shop-card shop-arena"
+                onClick={() => { if (hasWinterArena) { sfx.select(); onChange({ ...meta, winterArenaEquipped: true }); } }}>
+                <ArenaPreview id={WINTER_ARENA.id} accent={WINTER_ARENA.accent} bg={WINTER_ARENA.bg} />
+                <strong>{winter.arena}</strong>
+                <span className="shop-price" data-state={winterArenaActive ? 'active' : hasWinterArena ? 'select' : undefined}>
+                  {winterArenaActive ? '✓ ' + x.active : hasWinterArena ? x.select : winter.locked}
+                </span>
+              </button>
             </div>
           </>}
         </div>

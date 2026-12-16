@@ -2,6 +2,8 @@ import { BOSS_IDS, SHAPES, WEAPONS, polyPath, shapeVertices, type ShapeDef } fro
 import type { BossPattern } from './bossPatterns';
 import { t as tr, shapeName, weaponName, enemyName } from '../i18n';
 import type { Game } from './engine';
+import { WINTER_ARENA, WINTER_COLOR } from './meta';
+import { EVIL_SANTA, POLAR_FORGER, WINTER_BOSS_MINIONS } from './winterBosses';
 
 let bgGrad: CanvasGradient | null = null;
 let bgKey = '';
@@ -211,6 +213,27 @@ function drawBackground(g: Game, ctx: CanvasRenderingContext2D, t: number, inGam
     }
     case 'ice': {
       drawFog(g, ctx, t, px, py, 2);
+      if (th.id === WINTER_ARENA.id) {
+        // Still, low-contrast aurora ribbons behind the grid and gameplay.
+        ctx.save();
+        ctx.scale(W, H);
+        const aurora = ctx.createLinearGradient(0, .17, 0, .58);
+        aurora.addColorStop(0, 'rgba(190,122,255,0)');
+        aurora.addColorStop(.33, 'rgba(161,136,250,.21)');
+        aurora.addColorStop(.58, 'rgba(91,241,222,.14)');
+        aurora.addColorStop(1, 'rgba(91,241,222,0)');
+        ctx.fillStyle = aurora;
+        ctx.beginPath();
+        ctx.moveTo(-.08, .39);
+        ctx.bezierCurveTo(.26, .12, .43, .49, .72, .29);
+        ctx.quadraticCurveTo(.91, .16, 1.08, .24);
+        ctx.lineTo(1.08, .42);
+        ctx.bezierCurveTo(.81, .34, .71, .59, .43, .47);
+        ctx.quadraticCurveTo(.11, .33, -.08, .56);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
       // large translucent ice shards
       ctx.strokeStyle = 'rgba(190,230,255,0.13)';
       ctx.fillStyle = 'rgba(150,210,255,0.055)';
@@ -587,7 +610,62 @@ function drawEnemies(g: Game, ctx: CanvasRenderingContext2D) {
       ctx.fillStyle = hexA(e.def.color, 0.24);
       ctx.lineWidth = 2;
       const motif = e.def.motif;
-      if (motif === 'frost') {
+      if (e.def.id === POLAR_FORGER.id || e.def.id === EVIL_SANTA.id ||
+        Object.prototype.hasOwnProperty.call(WINTER_BOSS_MINIONS, e.def.id)) {
+        ctx.scale(e.r / 32, e.r / 32);
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        if (e.def.id === POLAR_FORGER.id) {
+          // An anvil with a glowing split and four floating sparks.
+          ctx.moveTo(-26, -13); ctx.lineTo(26, -13); ctx.lineTo(15, -3);
+          ctx.lineTo(6, -1); ctx.lineTo(6, 8); ctx.lineTo(15, 16);
+          ctx.lineTo(-15, 16); ctx.lineTo(-6, 8); ctx.lineTo(-6, 1);
+          ctx.lineTo(-18, 1); ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.strokeStyle = '#fff2cd';
+          ctx.beginPath();
+          ctx.moveTo(-6, -13); ctx.lineTo(1, -7); ctx.lineTo(-2, -4); ctx.lineTo(6, 2);
+          for (const [sx, sy] of [[-25, -23], [22, -24], [-26, 19], [24, 15]]) {
+            ctx.moveTo(sx - 3, sy); ctx.lineTo(sx + 3, sy);
+            ctx.moveTo(sx, sy - 3); ctx.lineTo(sx, sy + 3);
+          }
+          ctx.stroke();
+        } else if (e.def.id === EVIL_SANTA.id) {
+          // Crooked hat, slanting eyes, and an angular frosted beard.
+          ctx.moveTo(-20, -9); ctx.lineTo(-6, -25); ctx.lineTo(19, -20);
+          ctx.lineTo(13, -10); ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.moveTo(-24, -8); ctx.lineTo(19, -8); ctx.stroke();
+          ctx.fillStyle = '#fff1ed';
+          ctx.beginPath();
+          ctx.arc(21, -19, 3.5, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#fff1ed';
+          ctx.beginPath();
+          ctx.moveTo(-19, -2); ctx.lineTo(-15, 12); ctx.lineTo(0, 25);
+          ctx.lineTo(16, 11); ctx.lineTo(19, -2);
+          ctx.moveTo(-13, 1); ctx.lineTo(-4, 5); ctx.moveTo(13, 1); ctx.lineTo(4, 5);
+          ctx.moveTo(-6, 14); ctx.lineTo(6, 14); ctx.stroke();
+        } else if (e.def.id === WINTER_BOSS_MINIONS.w_cinder_cog.id) {
+          ctx.rotate(e.rot);
+          for (let i = 0; i < 8; i++) {
+            ctx.rotate(Math.PI / 4);
+            ctx.fillRect(15, -4, 9, 8);
+            ctx.strokeRect(15, -4, 9, 8);
+          }
+          ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.stroke();
+          ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.fill();
+        } else if (e.def.id === WINTER_BOSS_MINIONS.w_tinsel_wraith.id) {
+          ctx.moveTo(0, -22); ctx.bezierCurveTo(13, -22, 18, -3, 17, 16);
+          ctx.lineTo(8, 11); ctx.lineTo(0, 21); ctx.lineTo(-8, 11); ctx.lineTo(-17, 16);
+          ctx.bezierCurveTo(-18, -3, -13, -22, 0, -22);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(-8, -4); ctx.lineTo(-5, -4); ctx.moveTo(8, -4); ctx.lineTo(5, -4); ctx.stroke();
+        } else {
+          ctx.moveTo(-20, -14); ctx.lineTo(20, -14); ctx.lineTo(16, 7);
+          ctx.lineTo(0, 22); ctx.lineTo(-16, 7); ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(-10, -5); ctx.lineTo(10, -5); ctx.moveTo(-6, 2); ctx.lineTo(6, 2); ctx.stroke();
+        }
+      } else if (motif === 'frost') {
         ctx.rotate(e.rot);
         for (let i = 0; i < 6; i++) {
           ctx.rotate(Math.PI / 3);
@@ -1076,7 +1154,7 @@ function drawAuroraTrail(g: Game, ctx: CanvasRenderingContext2D) {
 function drawPlayer(g: Game, ctx: CanvasRenderingContext2D, t: number) {
   const sh = SHAPES[g.shapeId];
   const col = g.playerColor || sh.color;
-  const acc = g.playerColor || sh.accent;
+  const acc = g.playerColor === WINTER_COLOR.hex ? '#aa9fff' : g.playerColor || sh.accent;
   const inv = g.invuln > 0 && Math.floor(g.invuln * 20) % 2 === 0;
   const vel = Math.hypot(g.pvx, g.pvy);
   let rot = Math.atan2(g.pvy, g.pvx) + (vel > 20 ? 0 : t * 0.7);

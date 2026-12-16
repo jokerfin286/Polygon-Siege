@@ -1,0 +1,158 @@
+.winter-menu-decor {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 0, #9cd6f116, transparent 53%);
+}
+.winter-garland {
+  position: absolute;
+  top: max(1px, env(safe-area-inset-top));
+  left: 0;
+  width: 100%;
+  height: clamp(45px, 8vw, 94px);
+  opacity: .84;
+}
+.winter-light { filter: drop-shadow(0 0 5px currentColor); }
+.winter-menu-decor[data-low-graphics="true"] { background: none; }
+.winter-menu-decor[data-low-graphics="true"] .winter-light { filter: none; }
+.winter-snow { position: absolute; inset: 0; }
+.winter-snow i {
+  position: absolute;
+  left: var(--flake-x);
+  top: var(--flake-still-y);
+  width: var(--flake-size);
+  height: var(--flake-size);
+  border-radius: 50%;
+  background: #e6f5ff;
+  opacity: .43;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .winter-snow i {
+    top: -8px;
+    animation: winter-snowfall var(--flake-duration) var(--flake-delay) linear infinite;
+  }
+}
+@keyframes winter-snowfall {
+  0% { transform: translate3d(0, 0, 0); opacity: 0; }
+  8%, 80% { opacity: .6; }
+  100% { transform: translate3d(var(--flake-drift), calc(100dvh + 16px), 0); opacity: 0; }
+}
+@media (max-width: 640px) {
+  .winter-snow i:nth-child(n + 15) { display: none; }
+}
+@media (forced-colors: active) {
+  .winter-menu-decor { display: none; }
+}
+
+.winter-event-panel {
+  background: linear-gradient(153deg,#0d2744,#0b1c34 63%,#0a1427);
+  border: 1px solid #347a9e;
+  color: #eef7ff;
+}
+.winter-event-banner {
+  background: linear-gradient(100deg,#12344d9c,#0f3650bf,#1225419c);
+}
+.winter-quest {
+  display: grid;
+  grid-template-columns: 2rem minmax(0,1fr);
+  align-items: start;
+  gap: .6rem;
+  padding: .65rem .75rem;
+  border: 1px solid #517893;
+  border-radius: .75rem;
+  background: #102b46;
+  text-align: start;
+}
+.winter-quest > svg { width: 1.65rem; height: 1.65rem; color: #a7eaff; }
+.winter-quest h4 { color: #edf8ff; font-weight: 700; font-size: .88rem; line-height: 1.2; }
+.winter-quest p { margin-top: .18rem; color: #ccddf1; font-size: .79rem; line-height: 1.28; }
+.winter-reward-panel { min-width: 0; text-align: start; }
+.winter-reward-panel h4 { color: #f0f8ff; font-size: .88rem; font-weight: 700; }
+.winter-reward-panel > p { margin-top: .2rem; color: #c9d9ed; font-size: .78rem; }
+.winter-reward-pool {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: .4rem;
+  margin-top: .5rem;
+}
+.winter-reward-pool li {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  min-width: 0;
+  padding: .45rem;
+  border: 1px solid #34516d;
+  border-radius: .65rem;
+  background: #091a2d;
+}
+.winter-reward-pool svg { width: 1.3rem; height: 1.3rem; color: #ffe3a3; flex: none; }
+.winter-reward-pool strong { display: block; color: #f1f7ff; font-size: .78rem; line-height: 1.15; overflow-wrap: anywhere; }
+.winter-reward-pool small { display: block; color: #b6c8df; font-size: .72rem; line-height: 1.18; margin-top: .14rem; }
+.winter-reward-pool li[data-collected="true"] { border-color: #3a837e; background: #102d34; }
+.winter-reward-pool li[data-collected="true"] svg,
+.winter-reward-pool li[data-collected="true"] small { color: #92eed6; }
+.winter-result-status {
+  min-width: 0;
+  border: 1px solid #41627f;
+  border-radius: .8rem;
+  padding: .68rem .8rem;
+  background: #102842;
+  color: #e2edf9;
+  font-size: .88rem;
+  overflow-wrap: anywhere;
+}
+.winter-result-status[data-kind="awarded"], .winter-result-status[data-kind="complete"] {
+  border-color: #68a495;
+  background: #102e37;
+  color: #cdf6ea;
+}
+.winter-result-status[data-kind="error"] { border-color: #899063; color: #ffe3ab; }
+@media (max-width: 360px) {
+  .winter-reward-pool { grid-template-columns: minmax(0,1fr); }
+}
+
+.winter-objectives-count { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 12px; }
+.winter-boss-active {
+  margin-top:.26rem;
+  color:#e7f4ff;
+  overflow-wrap:anywhere;
+}
+.winter-boss-active span { color:#bcd8ec; }
+.winter-boss-roster {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:.4rem;
+  text-align:start;
+}
+.winter-boss-roster li {
+  display:grid;
+  grid-template-columns:1.55rem minmax(0,1fr);
+  column-gap:.38rem;
+  align-items:center;
+  min-width:0;
+  padding:.42rem;
+  border:1px solid #3c5976;
+  border-radius:.6rem;
+  background:#101f36;
+  line-height:1.15;
+}
+.winter-boss-roster-index {
+  grid-row:1 / span 2;
+  display:grid;
+  place-items:center;
+  width:1.45rem;
+  height:1.45rem;
+  border:1px solid #5b86a8;
+  border-radius:50%;
+  font-size:.72rem;
+  color:#b9e8ff;
+}
+.winter-boss-roster strong { overflow-wrap:anywhere; color:#f1f8ff; font-size:.74rem; }
+.winter-boss-roster small { margin-top:.16rem; color:#b6c8df; font-size:.66rem; }
+@media (max-width: 430px) {
+  .winter-boss-roster { grid-template-columns:minmax(0,1fr); gap:.26rem; }
+  .winter-boss-roster li { grid-template-columns:1.5rem minmax(0,1fr) max-content; }
+  .winter-boss-roster-index { grid-row:auto; }
+  .winter-boss-roster small { margin:0; }
+}

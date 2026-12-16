@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createApi } from '../server/api.mjs';
+import { seedLegacyProgress } from './legacy-progress-fixture.mjs';
 import { headlessGame } from '../server/replay.mjs';
 import { RunLog, command, hz, rules } from '../src/ranking/run.ts';
 import { blankProgress } from '../src/account/progress.ts';
@@ -75,6 +76,9 @@ test('Public profile opt-in is owner-only and changes a strict projection of vis
   progress.profilePublic=true;
   const save=(who,account,body)=>who('progress',{userId:account.user.id,revision:account.revision,progress:body,
     winterChoices:1,profilePublic:true});
+  const preexisting=blankProgress();
+  Object.assign(preexisting.meta,{winter2026:true,winterTitle:true,winterTrail2026:true,winterTrailEquipped:true});
+  seedLegacyProgress(database,a.user.id,preexisting);
   let saved=await save(writer,a,progress);
   assert.equal(saved.profilePublic,false,'A save/import cannot opt a player into the public profile');
   assert.equal(saved.progress.profilePublic,undefined);

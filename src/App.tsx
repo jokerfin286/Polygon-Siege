@@ -6,10 +6,15 @@ import {
   loadScores, loadMuted, saveMuted, loadBest, loadShakeEnabled, saveShakeEnabled,
   addResult, clearPendingResult, loadPendingResult, savePendingResult, settleResult, type RunResult, type ScoreRow,
 } from './game/storage';
-import { loadMeta, saveMeta, buildStartConfig, THEMES, shopSpent, resetGuest, type Meta } from './game/meta';
+import { loadMeta, saveMeta, buildStartConfig, withWinterAppearance, shopSpent, resetGuest, type Meta } from './game/meta';
 import { StartScreen, LevelUpScreen, PauseScreen, GameOverScreen, CampaignClearScreen, DashButton } from './ui/Screens';
-import { WINTER_CRYSTAL_GOAL, winterOpen } from './game/winterEvent';
+import {
+  WINTER_CRYSTAL_GOAL, WINTER_REWARDS, buildWinterStartConfig, winterDay, winterModifier, winterOpen,
+  type WinterModifier, type WinterReward,
+} from './game/winterEvent';
 import { WinterMenu, WinterResult, WinterTimer } from './ui/WinterEvent';
+import { WinterMenuDecor } from './ui/WinterMenuDecor';
+import { readWinterDaily, startWinter, WinterClaims, type WinterDaily, type WinterNotice } from './account/winter';
 import { ShopModal } from './ui/Shop';
 import { FieldGuide } from './ui/FieldGuide';
 import { Settings } from './ui/Settings';
@@ -24,9 +29,12 @@ import { startRanked, Submissions, type RankedTicket, type RankStatus } from './
 
 const INITIAL: PublicState = {
   winterCrystals: 0, winterCrystalGoal: WINTER_CRYSTAL_GOAL, winterBossDefeated: false,
+  winterBossesDefeated: 0, winterBossIndex: 0, winterBossPhase: 0,
   phase: 'menu', score: 0, best: 0, level: 1, kills: 0, time: 0, hp: 100, maxHp: 100,
   shapeId: 'circle', weapons: ['disc'], choices: [], rerolls: 0, wave: 1, combo: 0, owned: {}, paused: false, coinsEarned: 0, bonusScore: 0, bonusCoins: 0, victory: false, endless: false,
 };
+
+const winterRights = { trail: 'winterTrail2026', color: 'winterColor2026', arena: 'winterArena2026' } as const;
 
 const idle = () => () => {};
 const noAccountMeta = () => null;
@@ -75,6 +83,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (!currentRankedRun.current || currentRankedRun.current === runId) setRankStatus(status);
   }) : null);
   const [starting, setStarting] = useState<'waiting' | 'failed' | null>(null);
+  const startingWinter = useRef(false);
   const launching = useRef(false);
   const dashRing = useRef<SVGCircleElement | null>(null);
   const dashFill = useRef<HTMLDivElement | null>(null);
@@ -84,18 +93,50 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [choosingMode, setChoosingMode] = useState(false);
   const [winterRun, setWinterRun] = useState(false);
   const [winterWon, setWinterWon] = useState(false);
-  const [newWinterRewards, setNewWinterRewards] = useState({ legacy: false, trail: false });
+  const [winterClaim, setWinterClaim] = useState<WinterNotice | null>(null);
+  const [winterMedalEarned, setWinterMedalEarned] = useState(false);
+  const [runModifier, setRunModifier] = useState<WinterModifier>();
+  const currentWinterRun = useRef<string | null>(null);
+  const [winterClaims] = useState(() => cloud ? new WinterClaims(cloud, (runId, notice, newlyEarned) => {
+    if (runId !== currentWinterRun.current) return;
+    setWinterClaim(notice);
+    if (newlyEarned) setWinterMedalEarned(true);
+  }) : null);
   const accountMeta = useSyncExternalStore(cloud?.subscribe ?? idle, () => cloud?.progress?.meta ?? null, noAccountMeta);
   const publicAppearance = useSyncExternalStore(cloud?.subscribe ?? idle,
     () => cloud?.profilePublic ? cloud.cosmetics?.title ?? 'public' : 'private',
     () => 'private');
-  const [winterAvailable, setWinterAvailable] = useState(() => winterOpen());
+  const [winterClock, setWinterClock] = useState(Date.now);
+  const [serverWinter, setServerWinter] = useState<WinterDaily | null>(null);
+  const [dayChanged, setDayChanged] = useState(false);
+  const winterAvailable = cloud && serverWinter ? serverWinter.open : winterOpen(winterClock);
+  const shownModifier = serverWinter?.modifier ?? winterModifier(winterClock);
+  const shownDay = serverWinter?.day ?? winterDay(winterClock);
   useEffect(() => {
-    const refresh = () => setWinterAvailable(winterOpen());
+    const refresh = () => setWinterClock(Date.now());
     const timer = window.setInterval(refresh, 1000);
     window.addEventListener('focus', refresh);
     return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, []);
+  useEffect(() => {
+    if (!cloud) return;
+    let active = true;
+    const syncDay = () => {
+      if (!document.hidden) void readWinterDaily().then(data => {
+        if (active) setServerWinter(data);
+      }).catch(() => {});
+    };
+    syncDay();
+    const timer = window.setInterval(syncDay, 20_000);
+    window.addEventListener('focus', syncDay);
+    document.addEventListener('visibilitychange', syncDay);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncDay);
+      document.removeEventListener('visibilitychange', syncDay);
+    };
+  }, [cloud]);
   const [scores, setScores] = useState<ScoreRow[]>(() => cloud?.progress?.scores ?? loadScores());
   const [accountOpen, setAccountOpen] = useState((!!cloud && !cloud.progress) || location.href === transferUrl);
   const [legacy, setLegacy] = useState(available && location.hash === '#from-pages');
@@ -110,6 +151,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const meta = accountMeta ?? localMeta;
   const winterOwned = !!meta.winter2026;
   const trailOwned = !!meta.winterTrail2026;
+  const winterCollection = WINTER_REWARDS.filter(key => meta[winterRights[key]] === true);
   const [shopOpen, setShopOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -131,6 +173,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     const retry = () => {
       if (cloud.snapshot().status === 'offline') void cloud.flush();
       void submissions?.retry();
+      void winterClaims?.retry();
     };
     retry();
     const timer = window.setInterval(retry, 15000);
@@ -139,7 +182,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       window.clearInterval(timer);
       window.removeEventListener('online', retry);
     };
-  }, [cloud, submissions]);
+  }, [cloud, submissions, winterClaims]);
 
   /* ---------------- boot: game + loop + input ---------------- */
   useEffect(() => {
@@ -160,20 +203,28 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     g.onResult = result => {
       if (g.winterMode) {
         setWinterWon(g.winterWon);
-        if (g.winterWon && (!cloud || cloud.progress)) {
-          const progress = cloud?.progress;
-          const current = progress?.meta ?? metaRef.current;
-          const earned = { legacy: !current.winter2026, trail: !current.winterTrail2026 };
-          if (earned.legacy || earned.trail) {
-            const next: Meta = { ...current, winter2026: true, winterTrail2026: true };
-            const stored = progress && cloud ? cloud.change({ ...progress, meta: next }) : saveMeta(next);
-            setCanSave(stored);
-            if (stored || (progress && cloud)) {
-              metaRef.current = next;
-              setMeta(next);
-              setNewWinterRewards(earned);
-            }
+        if (!g.winterWon) return;
+        if (cloud) {
+          const proof = log.current?.proof(result);
+          if (!proof || !winterClaims) {
+            setWinterClaim({ state: 'rejected', reward: null });
+            return;
           }
+          setWinterClaim({ state: 'pending', reward: null });
+          winterClaims.finish(proof, cloud.progress?.meta.winter2026 === true);
+        } else {
+          const previous = loadMeta();
+          const unowned = WINTER_REWARDS.filter(key => previous[winterRights[key]] !== true);
+          const reward: WinterReward | null = unowned.length ? unowned[Math.floor(Math.random() * unowned.length)] : null;
+          const next: Meta = { ...previous, winter2026: true, ...(reward ? { [winterRights[reward]]: true } : {}) };
+          const stored = saveMeta(next);
+          setCanSave(stored);
+          if (stored) {
+            metaRef.current = next;
+            setMeta(next);
+            setWinterMedalEarned(!previous.winter2026);
+          }
+          setWinterClaim(stored ? { state: 'local', reward } : { state: 'rejected', reward: null });
         }
         return;
       }
@@ -205,7 +256,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       persistMeta(next);
     };
     g.lang = loadLang();
-    g.applyMeta(buildStartConfig(metaRef.current));
+    g.applyMeta(withWinterAppearance(buildStartConfig(metaRef.current), metaRef.current));
     g.fx.setShakeEnabled(loadShakeEnabled());
 
     let raf = 0;
@@ -329,7 +380,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       window.removeEventListener('unhandledrejection', checkpoint);
       gameRef.current = null;
     };
-  }, [cloud, persistMeta, submissions]);
+  }, [cloud, persistMeta, submissions, winterClaims]);
 
   useEffect(() => {
     const g = gameRef.current;
@@ -339,17 +390,31 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   /* ---------------- actions ---------------- */
   const launch = useCallback(async (winter = false) => {
     const g = gameRef.current;
-    if (!g || launching.current || (winter && !winterOpen())) return;
+    if (!g || launching.current || (winter && !winterAvailable)) return;
     launching.current = true;
+    startingWinter.current = winter;
     sfx.resume();
     sfx.select();
     let ticket: RankedTicket | undefined;
-    if (!winter && cloud) {
+    let winterTicket: Awaited<ReturnType<typeof startWinter>> | undefined;
+    if (cloud) {
       setStarting('waiting');
-      try { ticket = await startRanked(cloud); }
-      catch (error) {
-        if (codeOf(error) === 'expired') cloud.expire();
-        if (gameRef.current === g) setStarting('failed');
+      try {
+        if (winter) winterTicket = await startWinter(cloud, shownDay);
+        else ticket = await startRanked(cloud);
+      } catch (error) {
+        const code = codeOf(error);
+        if (code === 'expired') cloud.expire();
+        if (gameRef.current !== g) return;
+        if (winter && (code === 'dayChanged' || code === 'closed') && g.phase === 'menu') {
+          const latest = await readWinterDaily().catch(() => null);
+          if (gameRef.current !== g) return;
+          if (latest) setServerWinter(latest);
+          setDayChanged(code === 'dayChanged');
+          setChoosingMode(true);
+          launching.current = false;
+          setStarting(null);
+        } else setStarting('failed');
         return;
       }
     }
@@ -357,7 +422,14 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (g.phase === 'paused' && g.endless) g.leaveRun();
     launching.current = false;
     setStarting(null);
-    log.current = ticket ? new RunLog(ticket) : null;
+    const seed = () => globalThis.crypto?.getRandomValues(new Uint32Array(1))[0] ?? Math.floor(Math.random() * 0x100000000);
+    const winterSeed = winter ? winterTicket ?? {
+      runId: globalThis.crypto?.randomUUID?.() ?? 'local-winter-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
+      seed: seed(), day: shownDay, modifier: shownModifier,
+    } : undefined;
+    const runTicket = winter ? winterSeed : ticket;
+    log.current = runTicket ? new RunLog(runTicket) : null;
+    currentWinterRun.current = winterSeed?.runId ?? null;
     if (!winter) {
       currentRankedRun.current = ticket?.runId ?? null;
       setRankStatus(null);
@@ -367,13 +439,15 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     setRecovered(null);
     setWinterRun(winter);
     setWinterWon(false);
-    setNewWinterRewards({ legacy: false, trail: false });
-    g.applyMeta(winter
-      ? { mods: {}, rerollTokens: 0, coinMul: 1, color: '#bfe8ff', theme: THEMES.find(theme => theme.id === 'ice') ?? THEMES[0] }
-      : ticket?.config ?? buildStartConfig(metaRef.current));
-    g.reset(ticket, winter);
+    setWinterClaim(null);
+    setWinterMedalEarned(false);
+    setDayChanged(false);
+    setRunModifier(winterSeed?.modifier);
+    const loadout = winter ? buildWinterStartConfig() : ticket?.config ?? buildStartConfig(metaRef.current);
+    g.applyMeta(withWinterAppearance(loadout, metaRef.current));
+    g.reset(runTicket, winter, winterSeed?.modifier);
     if (document.hidden) g.pause();
-  }, [cloud]);
+  }, [cloud, winterAvailable, shownDay, shownModifier]);
   const chooseMode = useCallback(() => {
     if (!overlayRef.current) setChoosingMode(true);
   }, []);
@@ -389,7 +463,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     persistMeta(m);
     // live-apply cosmetics so the menu reflects the choice immediately
     const g = gameRef.current;
-    if (g) { g.applyMeta(buildStartConfig(m)); g.push(); }
+    if (g) { g.applyMeta(withWinterAppearance(buildStartConfig(m), m)); g.push(); }
   }, [persistMeta]);
 
   const resetShop = useCallback(async () => {
@@ -401,7 +475,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     metaRef.current = next;
     setMeta(next);
     const g = gameRef.current;
-    if (g) { g.applyMeta(buildStartConfig(next)); g.push(); }
+    if (g) { g.applyMeta(withWinterAppearance(buildStartConfig(next), next)); g.push(); }
     return next.lastReset.reward;
   }, [cloud]);
 
@@ -500,13 +574,16 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         </button>
       )}
 
-      {winterRun && st.phase === 'playing' && <div className="pointer-events-none absolute inset-x-0 top-2 z-20 text-center"><WinterTimer lang={lang} elapsed={st.time} crystals={st.winterCrystals} goal={st.winterCrystalGoal} bossDefeated={st.winterBossDefeated} /></div>}
+      {winterRun && st.phase === 'playing' && <div className="pointer-events-none absolute inset-x-0 top-2 z-20 text-center"><WinterTimer lang={lang} elapsed={st.time} crystals={st.winterCrystals} goal={st.winterCrystalGoal}
+        modifier={runModifier} bossesDefeated={st.winterBossesDefeated} bossIndex={st.winterBossIndex} phase={st.winterBossPhase} /></div>}
       {st.phase === 'playing' && <DashButton onPress={dash} ringRef={dashRing} fillRef={dashFill} />}
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (
         <StartScreen lang={lang} best={best} scores={scores} coins={meta.coins} recovered={recovered}
           online={available} signedIn={!!cloud} publicAppearance={publicAppearance} status={menuWorldRecord ? 'worldRecord' : rankStatus}
-          eventCard={<WinterMenu lang={lang} owned={winterOwned} trailOwned={trailOwned} goal={WINTER_CRYSTAL_GOAL} signedIn={!!cloud} choosing={choosingMode}
+          menuDecor={<WinterMenuDecor active={winterAvailable} lowGraphics={!shakeEnabled} />}
+          eventCard={<WinterMenu lang={lang} owned={winterOwned} collection={winterCollection} goal={WINTER_CRYSTAL_GOAL}
+            signedIn={!!cloud} choosing={choosingMode} modifier={shownModifier} dayChanged={dayChanged} serverOpen={serverWinter?.open}
             onBack={() => setChoosingMode(false)}
             onStart={winter => { setChoosingMode(false); void launch(winter); }} />}
           profile={<>
@@ -536,17 +613,22 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         onShake={changeShake} onLang={changeLang} onClose={() => setSettingsOpen(false)} />}
       {guideOpen && <FieldGuide lang={lang} onClose={closeGuide} />}
       {st.phase === 'dead' && (winterRun
-        ? <WinterResult lang={lang} won={winterWon} owned={winterOwned} trailOwned={trailOwned}
-            newlyEarned={newWinterRewards.legacy} newlyEarnedTrail={newWinterRewards.trail}
-            crystals={st.winterCrystals} goal={st.winterCrystalGoal} bossDefeated={st.winterBossDefeated}
+        ? <WinterResult lang={lang} won={winterWon} owned={winterOwned} newlyEarned={winterMedalEarned}
+            claim={winterClaim} onRetryClaim={cloud ? () => { void winterClaims?.retry(); } : undefined}
+            crystals={st.winterCrystals} goal={st.winterCrystalGoal}
+            bossesDefeated={st.winterBossesDefeated} bossIndex={st.winterBossIndex} phase={st.winterBossPhase}
             open={winterAvailable} onRetry={playWinter} onQuit={quit} />
         : <GameOverScreen lang={lang} st={st} scores={scores} onRestart={play} onQuit={quit} highlight={highlight} status={rankStatus} />
       )}
       {starting && <div className="absolute inset-0 z-50 grid place-items-center bg-slate-950/85 p-4">
         <div role="status" className="glass max-w-sm space-y-4 rounded-2xl border border-cyan-400/25 p-6 text-center text-sm text-cyan-100">
-          {starting === 'waiting' ? (lang === 'ru' ? 'Подключаемся к рейтингу…' : 'Starting ranked run…') : <>
-            <p>{lang === 'ru' ? 'Рейтинговый старт недоступен. Проверь связь и синхронизацию профиля.' : 'Ranked start unavailable. Check your connection and profile sync.'}</p>
-            <button className="block w-full rounded-xl bg-cyan-400/15 py-3 font-bold" onClick={() => { launching.current = false; void launch(); }}>
+          {starting === 'waiting' ? (startingWinter.current
+            ? (lang === 'ru' ? 'Готовим забег события…' : 'Starting an event run…')
+            : (lang === 'ru' ? 'Подключаемся к рейтингу…' : 'Starting ranked run…')) : <>
+            <p>{startingWinter.current
+              ? (lang === 'ru' ? 'Не удалось начать забег события. Проверь связь и вход в аккаунт.' : 'Could not start the event run. Check your connection and account.')
+              : (lang === 'ru' ? 'Рейтинговый старт недоступен. Проверь связь и синхронизацию профиля.' : 'Ranked start unavailable. Check your connection and profile sync.')}</p>
+            <button className="block w-full rounded-xl bg-cyan-400/15 py-3 font-bold" onClick={() => { launching.current = false; void launch(startingWinter.current); }}>
               {lang === 'ru' ? 'Повторить подключение' : 'Retry connection'}
             </button>
             <button className="py-1" onClick={() => { launching.current = false; setStarting(null); }}>{lang === 'ru' ? 'Назад' : 'Back'}</button>
