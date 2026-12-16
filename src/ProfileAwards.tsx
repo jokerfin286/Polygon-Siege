@@ -62,7 +62,7 @@ export function ProfileAwards({ lang, meta, cosmetics = false }: { lang: Lang; m
   const awards: Award[] = [];
   if (cosmetics === true) awards.push(
     { kind: 'owner-admin', name: ru ? 'Админ' : 'Admin',
-      detail: ru ? 'Косметическая медаль. Не даёт прав администратора.' : 'Cosmetic medal. Does not grant admin permissions.' },
+      detail: ru ? 'Данная медаль выдается администраторам игры' : 'This medal is awarded to game administrators' },
     { kind: 'owner-creator', name: ru ? 'Создатель' : 'Creator',
       detail: ru ? 'Особая медаль создателя Polygon Siege.' : 'Special medal for the creator of Polygon Siege.' },
     { kind: 'owner-beta', name: 'Beta Tester',
