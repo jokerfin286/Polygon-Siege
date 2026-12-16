@@ -1,3 +1,4 @@
+import { watchLeaderboard } from './leaderboard-refresh';
 import { useEffect, useId, useRef, useState } from 'react';
 import { request } from '../account/api';
 import { isCosmeticTitle, type CosmeticTitle } from '../account/progress';
@@ -115,10 +116,10 @@ interface Props {
   online: boolean;
   signedIn: boolean;
   publicAppearance: string;
-  status: RankStatus | null;
+  boardRevision: number;
 }
 
-export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, status }: Props) {
+export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, boardRevision }: Props) {
   const ru = lang === 'ru';
   const [world, setWorld] = useState(false);
   const [board, setBoard] = useState<Board | null>(null);
@@ -136,15 +137,10 @@ export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, 
     setBoard(null);
     setSelection(null);
     setFailed(false);
+    setRefreshing(false);
   };
   useEffect(() => {
-    if (!world || !online) return;
-    let active = true;
-    let current = 0;
-    let tones = false;
-    let signal: AbortController | undefined;
-    let expiry: number | undefined;
-
+    if (!world || !online) { setRefreshing(false); return; }
     function clearTones() {
       const strip = (row: Entry): Entry => {
         const { titleTone, ...rest } = row;
@@ -153,67 +149,23 @@ export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, 
       setBoard(board => board && (board.mine?.titleTone || board.top.some(row => row.titleTone))
         ? { top: board.top.map(strip), mine: board.mine ? strip(board.mine) : null } : board);
     }
-    function cancel() {
-      ++current;
-      signal?.abort();
-      signal = undefined;
-      window.clearTimeout(expiry);
-    }
-    async function check(visibleFeedback = false) {
-      if (document.hidden || signal || !active) return;
-      const sequence = ++current;
-      const controller = new AbortController();
-      signal = controller;
-      if (visibleFeedback) {
-        setRefreshing(true);
+    return watchLeaderboard(async signal => readBoard(await request('leaderboard', {}, signal)), {
+      loading: setRefreshing,
+      loaded: snapshot => {
+        const next = signedIn ? snapshot : { top: snapshot.top, mine: null };
+        setBoard(next);
         setFailed(false);
-      }
-      try {
-        const value = await request('leaderboard', {}, controller.signal);
-        const snapshot = readBoard(value);
-        if (!active || sequence !== current || document.hidden) return;
-        window.clearTimeout(expiry);
-        setBoard(snapshot);
-        setFailed(false);
-        tones = snapshot.top.some(row => !!row.titleTone);
-        if (tones) expiry = window.setTimeout(clearTones, 8000);
-      } catch {
-        if (active && sequence === current) {
-          window.clearTimeout(expiry);
-          clearTones();
-          setFailed(true);
-        }
-      } finally {
-        if (sequence === current) {
-          signal = undefined;
-          setRefreshing(false);
-        }
-      }
-    }
-    function revalidate() { cancel(); clearTones(); if (!document.hidden) void check(true); }
-    function disconnected() { cancel(); clearTones(); setFailed(true); setRefreshing(false); }
-
-    revalidate();
-    const timer = window.setInterval(() => { if (tones) void check(); }, 5000);
-    document.addEventListener('visibilitychange', revalidate);
-    window.addEventListener('focus', revalidate);
-    window.addEventListener('offline', disconnected);
-    window.addEventListener('online', revalidate);
-    return () => {
-      active = false;
-      cancel();
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', revalidate);
-      window.removeEventListener('focus', revalidate);
-      window.removeEventListener('offline', disconnected);
-      window.removeEventListener('online', revalidate);
-    };
-  }, [world, online, reload, status, publicAppearance]);
+        return !!next.mine?.titleTone || next.top.some(row => !!row.titleTone);
+      },
+      failed: () => setFailed(true),
+      clearTones,
+    });
+  }, [world, online, reload, boardRevision, publicAppearance, signedIn]);
 
   const entries = world ? board?.top : scores.map((s, i) => ({
     ...s, name: new Date(s.date).toLocaleDateString(lang), rank: i + 1, ms: Math.round(s.time * 1000),
   }));
-  const mine = world ? board?.mine : null;
+  const mine = world && signedIn ? board?.mine : null;
   const selectedEntry = board?.top.find(row => row.name === selection?.name) ?? null;
   const profile = usePublicProfileDetails(world && online && !failed ? selection : null, selectedEntry?.name ?? null, reload);
   const message = !world ? t(lang, 'noRuns')
@@ -236,7 +188,7 @@ export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, 
       </div>
       {world ? <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
         <span className="hidden sm:inline">{ru ? 'Основная игра' : 'Main game'} · </span>{ru ? 'Топ-100' : 'Top 100'}
-        {online && <button type="button" ref={refreshButton} aria-label={ru ? 'Обновить' : 'Refresh'} className="h-8 w-8 rounded-lg border border-white/10 text-lg text-cyan-200 hover:bg-white/10" onClick={refresh}>↻</button>}
+        {online && <button type="button" ref={refreshButton} aria-busy={refreshing || undefined} aria-label={ru ? 'Обновить' : 'Refresh'} className="h-8 w-8 rounded-lg border border-white/10 text-lg text-cyan-200 hover:bg-white/10" onClick={refresh}>↻</button>}
       </div> : <h3 className="text-xs font-bold text-amber-200">{t(lang, 'highScores')}</h3>}
     </div>
     {world && !!board?.top.length && <p className="px-4 pb-2 text-xs text-slate-300">

@@ -76,10 +76,12 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const currentRankedRun = useRef<string | null>(null);
   const [rankStatus, setRankStatus] = useState<RankStatus | null>(null);
   const [menuWorldRecord, setMenuWorldRecord] = useState(false);
+  const [boardRevision, setBoardRevision] = useState(0);
   const [submissions] = useState(() => cloud ? new Submissions(cloud.user.id, (status, runId) => {
     // Background retries may confirm a record after a different run has started.
     // Keep that news on the menu without attributing it to the current result.
     if (status === 'worldRecord') setMenuWorldRecord(true);
+    if (status === 'best' || status === 'worldRecord') setBoardRevision(value => value + 1);
     if (!currentRankedRun.current || currentRankedRun.current === runId) setRankStatus(status);
   }) : null);
   const [starting, setStarting] = useState<'waiting' | 'failed' | null>(null);
@@ -580,7 +582,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (
         <StartScreen lang={lang} best={best} scores={scores} coins={meta.coins} recovered={recovered}
-          online={available} signedIn={!!cloud} publicAppearance={publicAppearance} status={menuWorldRecord ? 'worldRecord' : rankStatus}
+          online={available} signedIn={!!cloud} publicAppearance={publicAppearance} boardRevision={boardRevision} status={menuWorldRecord ? 'worldRecord' : rankStatus}
           menuDecor={<WinterMenuDecor active={winterAvailable} lowGraphics={!shakeEnabled} />}
           eventCard={<WinterMenu lang={lang} owned={winterOwned} collection={winterCollection} goal={WINTER_CRYSTAL_GOAL}
             signedIn={!!cloud} choosing={choosingMode} modifier={shownModifier} dayChanged={dayChanged} serverOpen={serverWinter?.open}
