@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Game, type PublicState, setBestCache } from './game/engine';
 import { render } from './game/render';
 import { sfx } from './game/sfx';
@@ -6,8 +6,10 @@ import {
   loadScores, loadMuted, saveMuted, loadBest, loadShakeEnabled, saveShakeEnabled,
   addResult, clearPendingResult, loadPendingResult, savePendingResult, settleResult, type RunResult, type ScoreRow,
 } from './game/storage';
-import { loadMeta, saveMeta, buildStartConfig, type Meta } from './game/meta';
+import { loadMeta, saveMeta, buildStartConfig, THEMES, type Meta } from './game/meta';
 import { StartScreen, LevelUpScreen, PauseScreen, GameOverScreen, CampaignClearScreen, DashButton } from './ui/Screens';
+import { winterOpen, WINTER_OPENS, WINTER_CLOSES } from './game/winterEvent';
+import { WinterCard, WinterResult, WinterTimer } from './ui/WinterEvent';
 import { ShopModal } from './ui/Shop';
 import { FieldGuide } from './ui/FieldGuide';
 import { Settings } from './ui/Settings';
@@ -24,6 +26,9 @@ const INITIAL: PublicState = {
   phase: 'menu', score: 0, best: 0, level: 1, kills: 0, time: 0, hp: 100, maxHp: 100,
   shapeId: 'circle', weapons: ['disc'], choices: [], rerolls: 0, wave: 1, combo: 0, owned: {}, paused: false, coinsEarned: 0, bonusScore: 0, bonusCoins: 0, victory: false, endless: false,
 };
+
+const idle = () => () => {};
+const noWinterReward = () => false;
 
 const available = typeof document !== 'undefined' && document.documentElement.dataset.accounts === 'enabled';
 
@@ -73,6 +78,16 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const ptrId = useRef<number | null>(null);
 
   const [st, setSt] = useState<PublicState>(INITIAL);
+  const [winterRun, setWinterRun] = useState(false);
+  const [winterWon, setWinterWon] = useState(false);
+  const cloudWinterOwned = useSyncExternalStore(cloud?.subscribe ?? idle, () => !!cloud?.progress?.meta.winter2026, noWinterReward);
+  const [winterAvailable, setWinterAvailable] = useState(() => winterOpen());
+  useEffect(() => {
+    const refresh = () => setWinterAvailable(winterOpen());
+    const timer = window.setInterval(refresh, 15000);
+    window.addEventListener('focus', refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
+  }, []);
   const [scores, setScores] = useState<ScoreRow[]>(() => cloud?.progress?.scores ?? loadScores());
   const [accountOpen, setAccountOpen] = useState((!!cloud && !cloud.progress) || location.href === transferUrl);
   const [legacy, setLegacy] = useState(available && location.hash === '#from-pages');
@@ -84,6 +99,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [shakeEnabled, setShakeEnabled] = useState(loadShakeEnabled);
   const [highlight, setHighlight] = useState(-1);
   const [meta, setMeta] = useState<Meta>(() => cloud?.progress?.meta ?? loadMeta());
+  const winterOwned = cloud ? cloudWinterOwned : !!meta.winter2026;
   const [shopOpen, setShopOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -131,6 +147,25 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       return saved;
     };
     g.onResult = result => {
+      if (g.winterMode) {
+        setWinterWon(g.winterWon);
+        if (g.winterWon) {
+          const progress = cloud?.progress;
+          const current = progress?.meta ?? metaRef.current;
+          if (!current.winter2026) {
+            const next: Meta = { ...current, winter2026: true };
+            if (progress && cloud) setCanSave(cloud.change({ ...progress, meta: next }));
+            else if (!cloud) {
+              const stored = saveMeta(next);
+              setCanSave(stored);
+              if (!stored) return;
+            } else return;
+            metaRef.current = next;
+            setMeta(next);
+          }
+        }
+        return;
+      }
       const current = cloud?.progress;
       const saved = current
         ? addResult(result, current.meta, current.scores, current.best)
@@ -286,14 +321,14 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   }, [cloud, persistMeta, submissions]);
 
   /* ---------------- actions ---------------- */
-  const launch = useCallback(async (competitive: boolean) => {
+  const launch = useCallback(async (competitive: boolean, winter = false) => {
     const g = gameRef.current;
-    if (!g || launching.current) return;
+    if (!g || launching.current || (winter && !winterOpen())) return;
     launching.current = true;
     sfx.resume();
     sfx.select();
     let ticket: Ticket | undefined;
-    if (competitive && cloud) {
+    if (!winter && competitive && cloud) {
       setStarting('waiting');
       try { ticket = await startRanked(cloud); }
       catch (error) {
@@ -307,16 +342,24 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     launching.current = false;
     setStarting(null);
     log.current = ticket ? new RunLog(ticket) : null;
-    setRankStatus(!ticket && cloud ? 'local' : null);
+    if (!winter) setRankStatus(!ticket && cloud ? 'local' : null);
     setHighlight(-1);
     setRecovered(null);
-    g.applyMeta(buildStartConfig(metaRef.current));
-    g.reset(ticket);
+    setWinterRun(winter);
+    setWinterWon(false);
+    g.applyMeta(winter
+      ? { mods: {}, rerollTokens: 0, coinMul: 1, color: '#bfe8ff', theme: THEMES.find(theme => theme.id === 'ice') ?? THEMES[0] }
+      : buildStartConfig(metaRef.current));
+    g.reset(ticket, winter);
     if (document.hidden) g.pause();
   }, [cloud]);
   const play = useCallback(() => {
     if (!overlayRef.current) void launch(ranked);
   }, [launch, ranked]);
+
+  const playWinter = useCallback(() => {
+    if (!overlayRef.current) void launch(false, true);
+  }, [launch]);
 
   const updateMeta = useCallback((m: Meta) => {
     persistMeta(m);
@@ -354,6 +397,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const quit = useCallback(() => {
     sfx.select();
     gameRef.current?.leaveRun();
+    setWinterRun(false);
     log.current = null;
   }, []);
 
@@ -419,11 +463,14 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         </button>
       )}
 
+      {winterRun && st.phase === 'playing' && <div className="pointer-events-none absolute inset-x-0 bottom-5 z-20 text-center"><WinterTimer lang={lang} elapsed={st.time} /></div>}
       {st.phase === 'playing' && <DashButton onPress={dash} ringRef={dashRing} fillRef={dashFill} />}
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (
         <StartScreen lang={lang} best={best} scores={scores} coins={meta.coins} recovered={recovered}
           online={available} signedIn={!!cloud} status={rankStatus}
+          eventCard={(winterOwned || Date.now() >= WINTER_OPENS - 7 * 86400000 && Date.now() < WINTER_CLOSES)
+            && <WinterCard lang={lang} open={winterAvailable} owned={winterOwned} onPlay={playWinter} />}
           options={cloud && <label className="flex items-center gap-2 text-xs text-cyan-100">
             <input type="checkbox" className="h-4 w-4 accent-cyan-300" checked={ranked} onChange={e => {
               setRanked(e.target.checked);
@@ -453,12 +500,13 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       )}
       {st.phase === 'clear' && <CampaignClearScreen lang={lang} st={st} onContinue={continueEndless} onQuit={quit} />}
       {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onReroll={reroll} onQuit={quit} />}
-      {st.phase === 'paused' && !guideOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={play} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
+      {st.phase === 'paused' && !guideOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
       {settingsOpen && <Settings lang={lang} muted={muted} shakeEnabled={shakeEnabled} onMute={toggleMute}
         onShake={changeShake} onLang={changeLang} onClose={() => setSettingsOpen(false)} />}
       {guideOpen && <FieldGuide lang={lang} onClose={closeGuide} />}
-      {st.phase === 'dead' && (
-        <GameOverScreen lang={lang} st={st} scores={scores} onRestart={play} onQuit={quit} highlight={highlight} status={rankStatus} />
+      {st.phase === 'dead' && (winterRun
+        ? <WinterResult lang={lang} won={winterWon} owned={winterOwned} open={winterAvailable} onRetry={playWinter} onQuit={quit} />
+        : <GameOverScreen lang={lang} st={st} scores={scores} onRestart={play} onQuit={quit} highlight={highlight} status={rankStatus} />
       )}
       {starting && <div className="absolute inset-0 z-50 grid place-items-center bg-slate-950/85 p-4">
         <div role="status" className="glass max-w-sm space-y-4 rounded-2xl border border-cyan-400/25 p-6 text-center text-sm text-cyan-100">

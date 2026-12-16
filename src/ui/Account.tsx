@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 import { AccountError, api, codeOf } from '../account/api';
 import { copy, problem } from '../account/copy';
 import { blankProgress, hasProgress, loginPattern, maxSaveBytes, passwordMax, passwordMin,
-  readProgress, type Progress } from '../account/progress';
+  preserveWinter, readProgress, type Progress } from '../account/progress';
 import { CloudSave } from '../account/sync';
 import { t, type Lang } from '../i18n';
 import { accountSite, importProgress, pages, transferUrl } from '../account/migration';
@@ -303,7 +303,16 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
         <Summary data={cloud.progress!} label={c.local} lang={lang} />
         <button className={secondary} onClick={() => void act(() => cloud.chooseDevice())}>{c.keepLocal}</button>
         <Summary data={view.conflict.progress!} label={c.server} lang={lang} />
-        <button className={secondary} onClick={() => onSwitch(new CloudSave(cloud.chooseServer()))}>{c.keepCloud}</button>
+        <button className={secondary} onClick={() => {
+          const pending = cloud.progress;
+          const latest = cloud.chooseServer();
+          const next = new CloudSave(latest);
+          if (latest.progress) {
+            const merged = preserveWinter(latest.progress, pending);
+            if (merged !== latest.progress) next.change(merged);
+          }
+          onSwitch(next);
+        }}>{c.keepCloud}</button>
         {exportButton(cloud.progress!)}
       </> : <>
         <Summary data={cloud.progress!} label={c.progress} lang={lang} />

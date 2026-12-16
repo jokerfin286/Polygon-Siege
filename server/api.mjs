@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { isIP } from 'node:net';
 import { ranking } from './ranking.mjs';
-import { loginPattern, passwordMin, passwordMax, readProgress, maxSaveBytes } from '../src/account/progress.ts';
+import { loginPattern, passwordMin, passwordMax, readProgress, preserveWinter, maxSaveBytes } from '../src/account/progress.ts';
 
 const derive = promisify(scrypt);
 const hashPassword = (password, salt) =>
@@ -152,7 +152,8 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     }
     const progress = readProgress(data.progress);
     if (!progress || !Number.isSafeInteger(data.revision) || data.revision < 0) return fail(400, 'badSave');
-    const json = JSON.stringify(progress);
+    const canonical = readProgress(preserveWinter(progress, account(id).progress));
+    const json = JSON.stringify(canonical);
     const result = update.run(json, clock(), id, data.revision);
     const latest = account(id);
     if (!result.changes && JSON.stringify(latest.progress) !== json) {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { WINTER_SECONDS, WINTER_OPENS, WINTER_CLOSES, winterOpen } from '../src/game/winterEvent';
 import { adjacentMount, segmentDistanceSq } from '../src/game/aim';
 import { BOSS_IDS, ENEMIES, EXPANSION_UPGRADES, SHAPES, UPGRADES, WEAPONS } from '../src/game/defs';
 import { RU_ENEMIES, RU_SHAPES, RU_UPGRADES, enemyTactic, t } from '../src/i18n';
@@ -53,7 +54,7 @@ const upgrade = (game: GameType, id: string, ranks = 1) => {
 };
 
 async function main() {
-  const { Game } = await import('../src/game/engine');
+  const { Game, getBestCache, setBestCache } = await import('../src/game/engine');
   const { render } = await import('../src/game/render');
   const { loadScores, clearScores, loadShakeEnabled, saveShakeEnabled, loadBest,
     addResult, clearPendingResult, loadPendingResult, savePendingResult, settleResult } = await import('../src/game/storage');
@@ -66,6 +67,53 @@ async function main() {
     value.reset(); value.invuln = 100000;
     return value;
   };
+
+  test('New Year opening and closing times use inclusive/exclusive UTC boundaries', () => {
+    assert.equal(winterOpen(WINTER_OPENS - 1), false);
+    assert.equal(winterOpen(WINTER_OPENS), true);
+    assert.equal(winterOpen(WINTER_CLOSES - 1), true);
+    assert.equal(winterOpen(WINTER_CLOSES), false);
+  });
+
+  test('New Year mode pauses, settles once, skips campaign cache and resets before normal play', () => {
+    const value = game();
+    const previousBest = getBestCache();
+    setBestCache(123);
+    const outcomes: boolean[] = [];
+    let checkpoints = 0;
+    value.onResult = () => outcomes.push(value.winterMode && value.winterWon);
+    value.onCheckpoint = () => { checkpoints++; return true; };
+    try {
+      value.reset(undefined, true);
+      value.invuln = 100000;
+      value.elapsed = WINTER_SECONDS - 0.02;
+      value.score = 2000;
+      value.pause();
+      value.frame(60);
+      assert.equal(value.elapsed, WINTER_SECONDS - 0.02);
+      assert.equal(value.winterWon, false);
+      value.resume();
+      value.frame(0.03);
+      assert.equal(value.elapsed, WINTER_SECONDS);
+      assert.equal(value.phase, 'dead');
+      assert.equal(value.winterWon, true);
+      assert.equal(value.coinsEarned, 0);
+      assert.equal(value.endless, false);
+      assert.equal(getBestCache(), 123);
+      value.frame(0.05);
+      value.checkpoint();
+      assert.equal(checkpoints, 0);
+      assert.deepEqual(outcomes, [true]);
+      value.reset(undefined, true);
+      hooks(value).die();
+      assert.deepEqual(outcomes, [true, false]);
+      value.reset({ runId: 'ranked-regression', seed: 777 });
+      assert.equal(value.winterMode, false);
+      assert.equal(value.winterWon, false);
+      assert.equal(value.elapsed, 0);
+      assert.equal(value.phase, 'playing');
+    } finally { setBestCache(previousBest); }
+  });
 
   test('Every muzzle hits the target, including even mount counts and sidearms', () => {
     for (const radius of Object.values(SHAPES).map((s) => s.size)) {

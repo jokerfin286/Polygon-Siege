@@ -29,7 +29,7 @@ export function blankProgress(): Progress {
 export function hasProgress(p: Progress) {
   const m = p.meta;
   return !!(p.best || p.scores.length || m.coins || m.rerollStock || Object.values(m.upgrades).some(Boolean)
-    || m.colorId !== 'teal' || m.themeId !== 'nebula'
+    || m.winter2026 === true || m.colorId !== 'teal' || m.themeId !== 'nebula'
     || COLORS.some(c => c.cost && m.unlockedColors.includes(c.id))
     || THEMES.some(t => t.cost && m.unlockedThemes.includes(t.id)));
 }
@@ -68,6 +68,10 @@ export function readProgress(input: unknown): Progress | null {
     coins: m.coins, colorId: m.colorId, themeId: m.themeId,
     unlockedColors, unlockedThemes, upgrades, rerollStock: m.rerollStock,
   };
+  if (m.winter2026 !== undefined) {
+    if (m.winter2026 !== true) return null;
+    meta.winter2026 = true;
+  }
   if (m.lastPayout != null) {
     if (!isId(m.lastPayout.runId) || !count(m.lastPayout.coins)) return null;
     meta.lastPayout = { runId: m.lastPayout.runId, coins: m.lastPayout.coins };
@@ -83,4 +87,10 @@ export function readProgress(input: unknown): Progress | null {
   }
   scores.sort((a, b) => b.score - a.score);
   return { version: 1, meta, scores, best: Math.max(p.best, scores[0]?.score ?? 0) };
+}
+
+// Keep earned private cosmetics without merging balances, scores, or choices.
+export function preserveWinter(progress: Progress, other: Progress | null): Progress {
+  if (progress.meta.winter2026 || !other?.meta.winter2026) return progress;
+  return { ...progress, meta: { ...progress.meta, winter2026: true } };
 }

@@ -1,4 +1,4 @@
-import { hasProgress, type Progress } from './progress.ts';
+import { hasProgress, preserveWinter, type Progress } from './progress.ts';
 
 declare const __ACCOUNT_SITE__: string;
 export const accountSite = typeof __ACCOUNT_SITE__ === 'string' ? __ACCOUNT_SITE__ : '';
@@ -25,5 +25,5 @@ export function importProgress(current: Progress, chosen: Progress): Progress {
     seen.add(key);
     return true;
   }).slice(0, 10);
-  return { ...chosen, scores, best: Math.max(chosen.best, current.best) };
+  return preserveWinter({ ...chosen, scores, best: Math.max(chosen.best, current.best) }, current);
 }

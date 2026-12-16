@@ -1,5 +1,5 @@
 import { AccountError, api, codeOf } from './api.ts';
-import { readProgress, type Account, type Progress } from './progress.ts';
+import { preserveWinter, readProgress, type Account, type Progress } from './progress.ts';
 
 type Status = 'synced' | 'saving' | 'offline' | 'expired' | 'conflict' | 'badSave';
 export interface SyncView {
@@ -37,7 +37,8 @@ export class CloudSave {
     try {
       const queued = JSON.parse(localStorage.getItem(this.key) || 'null');
       if (!queued) return;
-      const progress = readProgress(queued.progress);
+      const parsed = readProgress(queued.progress);
+      const progress = parsed && preserveWinter(parsed, account.progress);
       if (!progress || typeof queued.id !== 'string' || !Number.isSafeInteger(queued.revision) || queued.revision < 0) return;
       this.progress = progress;
       this.pending = { id: queued.id, progress, revision: queued.revision };
@@ -75,6 +76,7 @@ export class CloudSave {
   }
 
   change(progress: Progress) {
+    progress = preserveWinter(progress, this.progress);
     this.progress = progress;
     const id = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
     this.pending = { id, progress, revision: this.revision };
@@ -101,11 +103,14 @@ export class CloudSave {
         this.revision = saved.revision;
         this.view = { status: 'saving', updatedAt: saved.updatedAt };
         if (this.pending === item) {
+          this.progress = saved.progress;
           this.removeIfCurrent(item);
           this.pending = null;
         } else {
           // A purchase or another result arrived while this write was in flight.
           this.pending.revision = this.revision;
+          this.pending.progress = preserveWinter(this.pending.progress, saved.progress);
+          this.progress = this.pending.progress;
           this.persist();
         }
       } catch (error) {
@@ -130,6 +135,8 @@ export class CloudSave {
   async chooseDevice() {
     const latest = this.view.conflict;
     if (!latest || !this.pending) return;
+    this.pending.progress = preserveWinter(this.pending.progress, latest.progress);
+    this.progress = this.pending.progress;
     this.pending.revision = this.revision = latest.revision;
     this.persist();
     this.notify('saving');

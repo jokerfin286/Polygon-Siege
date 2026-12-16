@@ -1,3 +1,4 @@
+import { WINTER_SECONDS } from './winterEvent.ts';
 import {
   SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CORE_LEVEL_INTERVAL, buildPool,
   type EnemyDef, type WeaponId, type UpgDef, type PoolEntry,
@@ -291,7 +292,12 @@ export class Game {
 
   /* ------------------------------------------------ setup */
 
-  reset(ticket?: { runId: string; seed: number }) {
+  winterMode = false;
+  winterWon = false;
+
+  reset(ticket?: { runId: string; seed: number }, winter = false) {
+    this.winterMode = winter && !ticket;
+    this.winterWon = false;
     this.seed = ticket?.seed ?? null;
     this.rankedMove = null;
     this.eid = 1; this.aimA = this.moveX = this.moveY = this.stateT = 0;
@@ -615,8 +621,13 @@ export class Game {
       this.timeScale += (ts - this.timeScale) * Math.min(1, dt * 12);
       const sdt = dt * this.timeScale;
       if (this.fx.hitStop > 0) { this.fx.hitStop -= dt; }
-      else this.update(sdt);
-      if (!this.victory && this.defeatedBosses.size === BOSS_IDS.length) this.clearCampaign();
+      else this.update(this.winterMode ? Math.min(sdt, Math.max(0, WINTER_SECONDS - this.elapsed)) : sdt);
+      if (this.winterMode) {
+        if (this.hp > 0 && this.elapsed >= WINTER_SECONDS) {
+          this.winterWon = true;
+          this.finishRun(false);
+        }
+      } else if (!this.victory && this.defeatedBosses.size === BOSS_IDS.length) this.clearCampaign();
       if (this.endless) {
         this.checkpointTimer += dt;
         // All pickups in a frame count, including those queuing more level-ups.
@@ -811,7 +822,7 @@ export class Game {
 
   private hurtPlayer(dmg: number, sx: number, sy: number) {
     if (this.invuln > 0 || this.phase !== 'playing') return;
-    if (!this.victory && this.defeatedBosses.size === BOSS_IDS.length) return;
+    if (!this.winterMode && !this.victory && this.defeatedBosses.size === BOSS_IDS.length) return;
     const st = this.stats!;
     let d = Math.max(1, (dmg - st.armor) * (1 - st.damageReduction));
     if (this.shield > 0) {
@@ -918,7 +929,7 @@ export class Game {
 
   // A checkpoint never pays out while the run is still in progress.
   checkpoint() {
-    if (!this.victory || this.phase === 'menu' || this.phase === 'dead') return;
+    if (this.winterMode || !this.victory || this.phase === 'menu' || this.phase === 'dead') return;
     this.checkpointTimer = 0;
     this.checkpointScore = this.score;
     const saved = this.onCheckpoint(this.result());
@@ -929,10 +940,10 @@ export class Game {
     if (this.phase === 'dead' || this.phase === 'menu') return;
     this.phase = 'dead';
     const result = this.result();
-    this.coinsEarned = result.coins;
+    this.coinsEarned = this.winterMode ? 0 : result.coins;
     if (this.victory) this.onCheckpoint(result);
     this.onResult(result);
-    setBestCache(Math.max(getBestCache(), result.score));
+    if (!this.winterMode) setBestCache(Math.max(getBestCache(), result.score));
     if (died) {
       this.fx.doFlash('#ffffff', 0.9, 0.5);
       this.fx.addShake(30);

@@ -58,8 +58,8 @@ export function LangToggle({ lang, onChange, className = '' }: { lang: Lang; onC
 
 /* ------------------------------------------------------- */
 
-export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, status, options, onPlay, onShop, onLang, onGuide, onSettings }: {
-  online: boolean; signedIn: boolean; status: RankStatus | null; options: ReactNode;
+export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, status, options, eventCard, onPlay, onShop, onLang, onGuide, onSettings }: {
+  online: boolean; signedIn: boolean; status: RankStatus | null; options: ReactNode; eventCard?: ReactNode;
   profile: ReactNode;
   lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
   onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
@@ -105,6 +105,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
             </span>
           </button>
           {options}
+          {eventCard}
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               onClick={onShop}
@@ -378,8 +379,8 @@ function Row({ label, value, color }: { label: string; value: string | number; c
   );
 }
 
-export function PauseScreen({ lang, st, onResume, onRestart, onQuit, onGuide, onSettings }: {
-  lang: Lang; st: PublicState; onResume: () => void; onRestart: () => void; onQuit: () => void; onGuide: () => void; onSettings: () => void;
+export function PauseScreen({ lang, st, onResume, onRestart, restartDisabled, onQuit, onGuide, onSettings }: {
+  lang: Lang; st: PublicState; onResume: () => void; onRestart: () => void; restartDisabled?: boolean; onQuit: () => void; onGuide: () => void; onSettings: () => void;
 }) {
   const totalTiers = Object.values(st.owned).reduce((a, b) => a + b, 0);
   return (
@@ -432,7 +433,7 @@ export function PauseScreen({ lang, st, onResume, onRestart, onQuit, onGuide, on
           {st.endless ? (
             <button onClick={onQuit} className="w-full rounded-xl border border-amber-400/40 bg-amber-400/10 py-2.5 text-sm font-bold text-amber-200">{t(lang, 'cashOut')}</button>
           ) : <div className="grid grid-cols-2 gap-2">
-            <button onClick={onRestart} className="w-full rounded-xl border border-white/15 bg-white/5 py-2.5 text-sm font-bold tracking-wider text-slate-200 active:scale-[0.98]">{t(lang, 'restart')}</button>
+            <button onClick={onRestart} disabled={restartDisabled} className="w-full rounded-xl border border-white/15 bg-white/5 py-2.5 text-sm font-bold tracking-wider text-slate-200 active:scale-[0.98] disabled:opacity-50">{t(lang, 'restart')}</button>
             <button onClick={onQuit} className="w-full rounded-xl border border-white/10 py-2.5 text-sm font-semibold tracking-wider text-slate-400 active:scale-[0.98]">{t(lang, 'menu')}</button>
           </div>}
         </div>

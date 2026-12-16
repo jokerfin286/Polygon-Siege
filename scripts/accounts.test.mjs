@@ -120,6 +120,25 @@ test('Two sessions, persistent SQLite, registration, login, conflicts, ownership
   await assert.rejects(api.session(), { code: 'expired' });
   deviceA.select();
   assert.deepEqual(await api.session(), changed);
+  const won = example(400);
+  won.meta.winter2026 = true;
+  const rewarded = await api.save(a.user.id, changed.revision, won);
+  assert.deepEqual(await api.save(a.user.id, changed.revision, won), rewarded, 'lost response remains idempotent');
+  deviceB.select();
+  await api.authenticate('login', credentials);
+  assert.equal((await api.session()).progress.meta.winter2026, true, 'second device reads the unlock');
+  await assert.rejects(api.save(a.user.id, changed.revision, example(500)), { code: 'conflict' });
+  const retained = await api.save(a.user.id, rewarded.revision, example(37));
+  assert.equal(retained.progress.meta.coins, 37, 'old clients still save ordinary changes');
+  assert.equal(retained.progress.meta.winter2026, true, 'old clients cannot erase the unlock');
+  assert.equal(readProgress({ ...won, meta: { ...won.meta, winter2026: 'yes' } }), null);
+  const rewardOnly = blankProgress();
+  rewardOnly.meta.winter2026 = true;
+  assert.equal(hasProgress(rewardOnly), true);
+  deviceC.select();
+  await api.authenticate('login', { ...credentials, login: 'Another_4' });
+  assert.equal((await api.session()).progress, null, 'unlock cannot leak to a different account');
+  deviceA.select();
   now += 31 * 86400 * 1000;
   await assert.rejects(api.session(), { code: 'expired' });
 });
@@ -208,4 +227,24 @@ test('Conflicting devices explicitly choose one complete save and never add bala
     } else assert.equal(sync.chooseServer().progress.meta.coins, 999);
     assert.equal(values.size, 0);
   }
+});
+
+test('A seasonal reward survives offline and newer ordinary edits in the queue', async () => {
+  mockStorage();
+  const won = example(12);
+  won.meta.winter2026 = true;
+  const offline = new CloudSave(initial, { save: async () => { throw new Error('offline'); } });
+  offline.change(won);
+  await offline.flush();
+  offline.change(example(15));
+  await offline.flush();
+  const retry = new CloudSave(initial, { save: async (id, revision, progress) => {
+    assert.equal(id, 'alice');
+    assert.equal(progress.meta.coins, 15);
+    assert.equal(progress.meta.winter2026, true);
+    return { ...initial, revision: revision + 1, progress };
+  } });
+  await retry.flush();
+  assert.equal(retry.snapshot().status, 'synced');
+  assert.equal(retry.progress.meta.winter2026, true);
 });

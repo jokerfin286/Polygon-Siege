@@ -158,7 +158,9 @@ test('Pages routes preserve an explicit export and a guest fallback. Imports kee
   a.best = 13_500_000;
   a.scores = [{ name: 'YOU', score: a.best, shape: 'star', level: 210, kills: 12, time: 1600, date: 1 }];
   b.scores = [...a.scores, { ...a.scores[0], score: 550, date: 2 }];
+  a.meta.winter2026 = true;
   const saved = importProgress(a, b);
+  assert.equal(saved.meta.winter2026, true, "an older guest import cannot erase earned cosmetics");
   assert.equal(saved.meta.coins, 700);
   assert.equal(saved.best, a.best);
   assert.equal(saved.scores.length, 2);

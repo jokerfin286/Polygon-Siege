@@ -129,6 +129,7 @@ export interface Meta {
   rerollStock: number;
   // Stored with the balance in a single write so a recovery can safely retry.
   lastPayout?: { runId: string; coins: number };
+  winter2026?: true; // Private cosmetics only; no economic or ranked effects.
 }
 
 const KEY = 'polygon-siege-meta-v1';
@@ -161,6 +162,7 @@ export function loadMeta(): Meta {
       unlockedThemes: Array.from(new Set([...def.unlockedThemes, ...(m.unlockedThemes || [])])),
       upgrades,
       rerollStock: Math.max(0, Math.min(REROLL_MAX, Math.floor(m.rerollStock ?? migrated))),
+      ...(m.winter2026 === true ? { winter2026: true as const } : {}),
       lastPayout: typeof m.lastPayout?.runId === 'string' && Number.isSafeInteger(m.lastPayout.coins) &&
         m.lastPayout.coins >= 0 ? m.lastPayout : undefined,
     };
