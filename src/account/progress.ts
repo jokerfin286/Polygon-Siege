@@ -10,11 +10,18 @@ export interface Progress {
 }
 
 export interface Player { id: string; login: string }
+export type CosmeticTitle = 'admin' | 'creator' | 'beta';
+export const isCosmeticTitle = (value: unknown): value is CosmeticTitle =>
+  value === 'admin' || value === 'creator' || value === 'beta';
+
+export interface AccountCosmetics { title: CosmeticTitle | null }
+
 export interface Account {
   user: Player;
   revision: number;
   updatedAt: number;
   progress: Progress | null;
+  cosmetics?: AccountCosmetics;
 }
 
 export const loginPattern = /^[\p{L}\p{N}][\p{L}\p{N}_-]{2,19}$/u;

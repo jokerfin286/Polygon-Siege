@@ -136,3 +136,7 @@
   .ps-title-picker-chevron,
   .ps-title-picker-list { transition: none; }
 }
+
+.ps-title-picker-glyph[data-variant="admin"] { color: #ff9a9e; }
+.ps-title-picker-glyph[data-variant="creator"] { color: #ffe19a; }
+.ps-title-picker-glyph[data-variant="beta"] { color: #a7dbff; }

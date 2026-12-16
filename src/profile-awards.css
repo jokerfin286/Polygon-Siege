@@ -19,6 +19,9 @@
 .profile-award-rare { color: #57f7ee; }
 .profile-award-epic { color: #caa3ff; }
 .profile-award-legendary { color: #ffd576; }
+.profile-award-owner-admin { color: #ff828c; }
+.profile-award-owner-creator { color: #f8d37a; }
+.profile-award-owner-beta { color: #91baff; }
 .profile-award:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .profile-award:hover svg, .profile-award:focus-visible svg { filter: drop-shadow(0 0 6px currentColor); }
 .profile-award-tip {

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { AccountError, api, codeOf } from '../account/api';
 import { copy, problem } from '../account/copy';
-import { blankProgress, hasProgress, loginPattern, maxSaveBytes, passwordMax, passwordMin,
-  preserveWinter, readProgress, type Progress } from '../account/progress';
+import { blankProgress, hasProgress, isCosmeticTitle, loginPattern, maxSaveBytes, passwordMax, passwordMin,
+  preserveWinter, readProgress, type CosmeticTitle, type Progress } from '../account/progress';
 import { CloudSave } from '../account/sync';
 import { t, type Lang } from '../i18n';
 import { accountSite, importProgress, pages, transferUrl } from '../account/migration';
@@ -11,6 +11,7 @@ import { importGuest } from '../game/storage';
 import { ProfileStats, ProfileRuns } from '../ProfileStats';
 import { ProfileAwards } from '../ProfileAwards';
 import { ProfileTitlePicker } from '../ProfileTitlePicker';
+import { TitleText } from '../TitleText';
 import '../profile-shell.css';
 
 interface Props {
@@ -33,6 +34,12 @@ const primary = 'w-full rounded-xl border border-cyan-300/45 bg-cyan-400/15 px-3
 const secondary = 'w-full rounded-xl border border-white/15 bg-white/[0.03] px-3 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-white/10 disabled:opacity-50';
 const field = 'mt-1.5 block w-full rounded-xl border border-white/15 bg-black/35 px-3.5 py-3 text-base text-white outline-none focus:border-cyan-300 focus:ring-2 focus:ring-cyan-400/15';
 
+const cosmeticNames = {
+  ru: { admin: 'Админ', creator: 'Создатель', beta: 'Beta' },
+  en: { admin: 'Admin', creator: 'Creator', beta: 'Beta' },
+};
+const cosmeticVariants = ['admin', 'creator', 'beta'] as const satisfies readonly CosmeticTitle[];
+
 function ProfileIcon() {
   return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
     <path d="M12 1.8 21 7v10l-9 5.2L3 17V7Z" strokeLinejoin="round" />
@@ -45,11 +52,13 @@ export function ProfileButton({ lang, cloud, open }: Pick<Props, 'lang' | 'cloud
   const view = useProfileStatus(cloud);
   const c = copy(lang);
   const meta = cloud?.progress?.meta;
-  const title = meta?.winter2026 && meta.winterTitle ? c.winterTitle : null;
+  const cosmetic = cloud?.cosmetics?.title ?? undefined;
+  const title = cosmetic ? cosmeticNames[lang][cosmetic] : meta?.winter2026 && meta.winterTitle ? c.winterTitle : null;
   return <button type="button" onClick={open} className="flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl border border-cyan-300/20 bg-cyan-300/5 px-4 py-2 text-sm text-cyan-100 transition hover:border-cyan-300/50 hover:bg-cyan-400/10">
     <ProfileIcon />
-    <span className="min-w-0 max-w-40 truncate font-bold">{cloud?.user.login ?? c.account}</span>
-    {title && <span className="rounded-full border border-amber-300/30 bg-amber-300/10 px-2 py-0.5 text-xs font-semibold text-amber-100">{title}</span>}
+    <span className="min-w-0 max-w-40 truncate font-bold"><TitleText variant={cosmetic}>{cloud?.user.login ?? c.account}</TitleText></span>
+    {title && <span className={'rounded-full border px-2 py-0.5 text-xs font-semibold ' +
+      (cosmetic ? 'border-white/20 bg-white/5' : 'border-amber-300/30 bg-amber-300/10 text-amber-100')}><TitleText variant={cosmetic}>{title}</TitleText></span>}
     {view && <span className={'text-xs ' + (view.status === 'synced' ? 'text-emerald-300' : 'text-amber-200')}>{c[view.status]}</span>}
   </button>;
 }
@@ -123,6 +132,19 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
+
+  useEffect(() => {
+    if (!cloud) return;
+    let active = true;
+    const refresh = () => {
+      void cloud.refreshCosmetics().catch(error => {
+        if (active && codeOf(error) === 'expired') cloud.expire();
+      });
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => { active = false; window.removeEventListener('focus', refresh); };
+  }, [cloud]);
 
   async function act(work: () => Promise<void>) {
     if (busy) return;
@@ -235,7 +257,28 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
   // conflicts and session recovery, so browser focus trapping stays intact.
   if (available && cloud?.progress && !imported && !expired && view && !view.conflict) {
     const meta = current.meta;
+    const cosmetics = cloud.cosmetics;
+    const cosmetic = cosmetics?.title ?? undefined;
     const equipped = !!(meta.winter2026 && meta.winterTitle);
+    const titleOptions = [
+      { value: '', label: c.noTitle },
+      ...(meta.winter2026 ? [{ value: 'winter', label: c.winterTitle }] : []),
+      ...(cosmetics ? cosmeticVariants.map(variant => ({ value: variant, variant, label: cosmeticNames[lang][variant] })) : []),
+    ];
+    const changeTitle = async (value: string) => {
+      if (isCosmeticTitle(value)) {
+        await cloud.selectCosmeticTitle(value);
+        return;
+      }
+      if (cloud.cosmetics?.title) await cloud.selectCosmeticTitle(null);
+      const enabled = value === 'winter';
+      const latest = cloud.progress?.meta;
+      if (!latest?.winter2026 || enabled === !!latest.winterTitle) return;
+      const next = { ...latest };
+      if (enabled) next.winterTitle = true;
+      else delete next.winterTitle;
+      onProfileChange(next);
+    };
     const savesLabel = ru ? 'Синхронизация и сохранения' : 'Sync and saves';
     const state = view.status === 'synced' ? 'ok' : view.status === 'saving' ? 'busy' : 'error';
     return <dialog ref={dialog} aria-labelledby="account-title" className="ps-profile-overlay"
@@ -254,17 +297,12 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
             </svg>
           </div>
           <div className="ps-profile-name">
-            <h3>{cloud.user.login}</h3>
-            {meta.winter2026 ? <ProfileTitlePicker label={c.titleChoice} description={c.privateTitle} disabled={busy}
-              options={[{ value: '', label: c.noTitle }, { value: 'winter', label: c.winterTitle }]}
-              value={equipped ? 'winter' : ''} onChange={value => {
-                const enabled = value === 'winter';
-                const latest = cloud.progress?.meta;
-                if (!latest?.winter2026 || enabled === !!latest.winterTitle) return;
-                const next = { ...latest };
-                if (enabled) next.winterTitle = true;
-                else delete next.winterTitle;
-                onProfileChange(next);
+            <h3><TitleText variant={cosmetic}>{cloud.user.login}</TitleText></h3>
+            {titleOptions.length > 1 ? <ProfileTitlePicker label={c.titleChoice} description={c.privateTitle} disabled={busy}
+              options={titleOptions} value={cosmetic ?? (equipped ? 'winter' : '')}
+              onChange={value => {
+                if (cosmetics) return act(() => changeTitle(value));
+                return changeTitle(value);
               }} /> : <p className="mt-1 text-sm text-slate-400">{c.noTitle}</p>}
           </div>
           <button type="button" className="ps-profile-sync" data-state={state} aria-expanded={showSaves}
@@ -286,7 +324,7 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
           {exportButton(current)}
         </fieldset>
         <ProfileStats lang={lang} data={current} />
-        <ProfileAwards lang={lang} meta={meta} />
+        <ProfileAwards lang={lang} meta={meta} cosmetics={!!cosmetics} />
         <ProfileRuns lang={lang} data={current} />
         {error && <p role="alert" className="mt-3 text-sm text-rose-300">{problem(lang, error)}</p>}
         {error === 'different' && <button className={secondary + ' mt-3'} onClick={() => onSwitch(null)}>{c.returnGuest}</button>}

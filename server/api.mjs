@@ -17,8 +17,11 @@ const appRoot = fileURLToPath(new URL('../', import.meta.url));
 const defaultDb = resolve(appRoot, 'data', 'polygon.sqlite');
 const sessionSeconds = 30 * 24 * 3600;
 const authPaths = new Set(['/api/login', '/api/register']);
+const titlePath = '/api/profile/cosmetic-title';
+const cosmeticTitles = new Set(['admin', 'creator', 'beta']);
+const normalizeLogin = value => value.trim().normalize('NFKC');
 const paths = new Set([...authPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset',
-  '/api/leaderboard', '/api/runs/start', '/api/runs/finish']);
+  '/api/leaderboard', '/api/runs/start', '/api/runs/finish', titlePath]);
 
 function send(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
@@ -40,7 +43,8 @@ async function parseBody(req, limit = maxSaveBytes) {
   } catch { return null; }
 }
 
-export function createApi({ origin, database = process.env.POLYGON_DB || defaultDb, clock = Date.now, railway = false }) {
+export function createApi({ origin, database = process.env.POLYGON_DB || defaultDb, clock = Date.now, railway = false,
+  cosmeticOwnerLogin = process.env.POLYGON_COSMETIC_OWNER_LOGIN }) {
   const host = new URL(origin);
   const secure = host.protocol === 'https:';
   if (origin !== host.origin || (!secure && (host.protocol !== 'http:' ||
@@ -58,7 +62,26 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     'CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);',
   ].join(' '));
   const ranks = ranking(db, clock);
-  const selectUser = db.prepare('SELECT id, login, revision, updated_at, progress FROM players WHERE id=?');
+  const selectUser = db.prepare('SELECT id, login, login_key, revision, updated_at, progress FROM players WHERE id=?');
+  // Resolve only an existing player at startup. A later registration of a
+  // previously unclaimed login does not acquire cosmetic eligibility.
+  const ownerLogin = typeof cosmeticOwnerLogin === 'string' ? normalizeLogin(cosmeticOwnerLogin) : '';
+  const ownerKey = loginPattern.test(ownerLogin) ? ownerLogin.toLowerCase() : null;
+  const ownerId = ownerKey === null ? null :
+    db.prepare('SELECT id FROM players WHERE login_key=?').get(ownerKey)?.id ?? null;
+  const mayChooseTitle = row => ownerId !== null && row?.id === ownerId && row.login_key === ownerKey;
+  // Deploying disabled code does not create even the private table.
+  let selectTitle, setTitle, unsetTitle;
+  if (ownerId !== null) {
+    db.exec(`CREATE TABLE IF NOT EXISTS cosmetic_titles (
+      player_id TEXT PRIMARY KEY NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      title TEXT NOT NULL CHECK (title IN ('admin', 'creator', 'beta'))
+    ) STRICT;`);
+    selectTitle = db.prepare('SELECT title FROM cosmetic_titles WHERE player_id=?');
+    setTitle = db.prepare(`INSERT INTO cosmetic_titles (player_id,title) VALUES (?,?)
+      ON CONFLICT(player_id) DO UPDATE SET title=excluded.title`);
+    unsetTitle = db.prepare('DELETE FROM cosmetic_titles WHERE player_id=?');
+  }
   const currentUser = db.prepare('SELECT player_id FROM sessions WHERE token_hash=? AND expires>?');
   const update = db.prepare('UPDATE players SET progress=?, revision=revision+1, updated_at=? WHERE id=? AND revision=?');
   const dropSession = db.prepare('DELETE FROM sessions WHERE token_hash=?');
@@ -67,7 +90,8 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   function account(id) {
     const row = selectUser.get(id);
     return { user: { id, login: row.login }, revision: row.revision, updatedAt: row.updated_at,
-      progress: row.progress ? JSON.parse(row.progress) : null };
+      progress: row.progress ? JSON.parse(row.progress) : null,
+      ...(mayChooseTitle(row) ? { cosmetics: { title: selectTitle.get(id)?.title ?? null } } : {}) };
   }
 
   // Bounded work per process, per address and per normalized login.
@@ -99,7 +123,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     const tokenHash = digest(token ?? '');
     if (authPaths.has(route)) {
       if (typeof data.login !== 'string' || typeof data.password !== 'string') return fail(400, 'invalid');
-      const login = data.login.trim().normalize('NFKC');
+      const login = normalizeLogin(data.login);
       if (!loginPattern.test(login)) return fail(400, 'badLogin');
       const length = Array.from(data.password).length;
       if (length < passwordMin || length > passwordMax) return fail(400, 'badPassword');
@@ -145,6 +169,14 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     // The cookie chooses the account. The payload must also match, so an old tab
     // can never submit its pending progress under a newly signed-in account.
     if (data.userId !== id) return fail(401, 'expired');
+    if (route === titlePath) {
+      if (!mayChooseTitle(selectUser.get(id))) return fail(403, 'forbidden');
+      if (data.title !== null && !cosmeticTitles.has(data.title)) return fail(400, 'badCosmeticTitle');
+      if (throttle(titlePath + ':' + id, 30)) return fail(429, 'rate');
+      if (data.title === null) unsetTitle.run(id);
+      else setTitle.run(id, data.title);
+      return send(res, 200, account(id));
+    }
     if (route === '/api/runs/start' || route === '/api/runs/finish') {
       if (throttle(route + ':' + id, 15)) return fail(429, 'rate');
       const response = route === '/api/runs/start' ? ranks.start(account(id), data) : await ranks.finish(id, data);

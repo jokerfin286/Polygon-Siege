@@ -4,7 +4,7 @@ import { RESET_REWARDS, type Meta, type ResetReward } from './game/meta';
 import type { Lang } from './i18n';
 import './profile-awards.css';
 
-type Kind = 'winter' | 'trail' | ResetReward;
+type Kind = 'winter' | 'trail' | 'owner-admin' | 'owner-creator' | 'owner-beta' | ResetReward;
 type Award = { kind: Kind; name: string; detail: string };
 const labels = {
   ru: { common: 'Искра', rare: 'Орбита', epic: 'Пульсар', legendary: 'Сверхновая' },
@@ -23,6 +23,23 @@ function Insignia({ kind }: { kind: Kind }) {
       <path d="M4 29c12-17 26 15 44-10M6 38c14-19 26 12 45-10" />
       <path stroke="#bca6ff" d="M8 45c14-17 27 9 40-7M26 6l2 7 7 2-7 2-2 7-2-7-7-2 7-2Z"/>
     </>}
+    {kind === 'owner-admin' && <>
+      <path d="M28 3c6 4 14 7 21 8v13c0 12-6 21-21 29C13 45 7 36 7 24V11c7-1 15-4 21-8Z" fill="currentColor" fillOpacity=".08"/>
+      <path d="M28 10c5 3 10 5 15 6v8c0 9-5 16-15 22-10-6-15-13-15-22v-8c5-1 10-3 15-6Z"/>
+      <path d="m20 27 5 5 11-11" strokeWidth="2.6"/>
+    </>}
+    {kind === 'owner-creator' && <>
+      <path d="m28 3 20 9 5 20-12 16H15L3 32l5-20 20-9Z" fill="currentColor" fillOpacity=".08"/>
+      <path d="m14 21 8 5 6-9 6 9 8-5-4 14H18Zm6 19h16" strokeWidth="2"/>
+      <path d="M28 10v4m-2-2h4M10 28l-3 4 5 2m34-6 3 4-5 2" />
+    </>}
+    {kind === 'owner-beta' && <>
+      <path d="M18 5h20l13 13v20L38 51H18L5 38V18L18 5Z" fill="currentColor" fillOpacity=".08"/>
+      <path d="M22 14h12m-9 0v9L15 38a3 3 0 0 0 2.5 4.5h21a3 3 0 0 0 2.5-4.5L31 23v-9M20 33h16" strokeWidth="2"/>
+      <path d="M41 14v8m-4-4h8"/>
+      <circle cx="27" cy="37" r="1" fill="currentColor" stroke="none"/>
+      <circle cx="32" cy="39" r="1" fill="currentColor" stroke="none"/>
+    </>}
     {kind === 'common' && <path d="M28 4 52 28 28 52 4 28Zm4 11L19 30h8l-3 11 13-16h-8Z"/>}
     {kind === 'rare' && <>
       <circle cx="28" cy="28" r="22"/><circle cx="28" cy="28" r="14"/><circle cx="28" cy="28" r="6"/>
@@ -36,13 +53,21 @@ function Insignia({ kind }: { kind: Kind }) {
   </svg>;
 }
 
-export function ProfileAwards({ lang, meta }: { lang: Lang; meta: Meta }) {
+export function ProfileAwards({ lang, meta, cosmetics = false }: { lang: Lang; meta: Meta; cosmetics?: boolean }) {
   const ru = lang === 'ru';
   const c = copy(lang);
   const id = useId();
   const row = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState<{ kind: Kind; x: number; y: number; arrow: number } | null>(null);
   const awards: Award[] = [];
+  if (cosmetics === true) awards.push(
+    { kind: 'owner-admin', name: ru ? 'Админ' : 'Admin',
+      detail: ru ? 'Косметическая медаль. Не даёт прав администратора.' : 'Cosmetic medal. Does not grant admin permissions.' },
+    { kind: 'owner-creator', name: ru ? 'Создатель' : 'Creator',
+      detail: ru ? 'Особая медаль создателя Polygon Siege.' : 'Special medal for the creator of Polygon Siege.' },
+    { kind: 'owner-beta', name: 'Beta Tester',
+      detail: ru ? 'Особая медаль за тестирование бета-версий Polygon Siege.' : 'Special medal for testing Polygon Siege beta builds.' },
+  );
   if (meta.winter2026) awards.push({ kind: 'winter', name: c.winterMedal, detail: c.winterAchievement });
   if (meta.winterTrail2026) awards.push({
     kind: 'trail', name: ru ? 'Северное сияние' : 'Northern Lights',

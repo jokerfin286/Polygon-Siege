@@ -1,6 +1,6 @@
 import { canReset, sameReset } from '../game/meta.ts';
 import { AccountError, api, codeOf } from './api.ts';
-import { preserveWinter, readProgress, type Account, type Progress } from './progress.ts';
+import { preserveWinter, readProgress, type Account, type AccountCosmetics, type CosmeticTitle, type Progress } from './progress.ts';
 
 type Status = 'synced' | 'saving' | 'offline' | 'expired' | 'conflict' | 'badSave';
 export interface SyncView {
@@ -28,6 +28,9 @@ export class CloudSave {
   private sending: Promise<void> | null = null;
   private transport: Pick<typeof api, 'save'>;
   progress: Progress | null;
+  private accountCosmetics: AccountCosmetics | undefined;
+  private cosmeticRequest = 0;
+  private cosmeticSaving = false;
 
   constructor(account: Account, transport: Pick<typeof api, 'save'> = api) {
     this.user = account.user;
@@ -35,6 +38,7 @@ export class CloudSave {
     this.revision = account.revision;
     this.transport = transport;
     this.progress = account.progress;
+    this.accountCosmetics = account.cosmetics;
     this.view = { status: 'synced', updatedAt: account.updatedAt };
     try {
       const queued = JSON.parse(localStorage.getItem(this.key) || 'null');
@@ -57,6 +61,39 @@ export class CloudSave {
   snapshot = () => this.view;
   get snapshotRevision() { return this.revision; }
   expire() { this.notify('expired'); }
+  get cosmetics() { return this.view.status === 'expired' ? undefined : this.accountCosmetics; }
+
+  private applyCosmetics(account: Account, requestId: number) {
+    if (account.user.id !== this.user.id) throw new AccountError('expired');
+    if (requestId !== this.cosmeticRequest || this.view.status === 'expired') return;
+    if (!!this.accountCosmetics === !!account.cosmetics &&
+        this.accountCosmetics?.title === account.cosmetics?.title) return;
+    this.accountCosmetics = account.cosmetics;
+    this.notify(this.view.status, this.view.conflict);
+  }
+
+  async refreshCosmetics() {
+    if (this.cosmeticSaving || this.view.status === 'expired') return;
+    const requestId = ++this.cosmeticRequest;
+    this.applyCosmetics(await api.session(), requestId);
+  }
+
+  async selectCosmeticTitle(title: CosmeticTitle | null) {
+    if (!this.cosmetics) throw new AccountError('forbidden');
+    if (this.cosmeticSaving) throw new AccountError('unavailable');
+    const requestId = ++this.cosmeticRequest;
+    this.cosmeticSaving = true;
+    try {
+      const account = await api.setCosmeticTitle(this.user.id, title);
+      this.applyCosmetics(account, requestId);
+      if (account.cosmetics?.title !== title) throw new AccountError('unavailable');
+    } catch (error) {
+      // The write may have succeeded even if its reply was lost.
+      this.cosmeticSaving = false;
+      if (codeOf(error) !== 'expired') await this.refreshCosmetics().catch(() => {});
+      throw error;
+    } finally { this.cosmeticSaving = false; }
+  }
 
   private notify(status: Status, conflict?: Account) {
     this.view = { status, updatedAt: this.view.updatedAt, conflict };

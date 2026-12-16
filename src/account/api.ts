@@ -1,4 +1,4 @@
-import { readProgress, type Account, type Progress } from './progress.ts';
+import { isCosmeticTitle, readProgress, type Account, type CosmeticTitle, type Progress } from './progress.ts';
 
 export class AccountError extends Error {
   code: string;
@@ -25,10 +25,12 @@ export function checkAccount(data: Account): Account {
       !Number.isSafeInteger(data.revision) || data.revision < 0 || !Number.isFinite(data.updatedAt)) {
     throw new AccountError('unavailable');
   }
-  if (!data.revision && data.progress === null) return data;
+  const title = data.cosmetics?.title;
+  const cosmetics = title === null || isCosmeticTitle(title) ? { title } : undefined;
+  if (!data.revision && data.progress === null) return { ...data, cosmetics };
   const progress = readProgress(data.progress);
   if (!progress) throw new AccountError('badSave');
-  return { ...data, progress };
+  return { ...data, progress, cosmetics };
 }
 
 export async function request(path: string, body: object) {
@@ -56,6 +58,9 @@ export const api = {
   },
   async resetShop(userId: string, revision: number, requestId: string) {
     return checkAccount(await request('shop/reset', { userId, revision, requestId }));
+  },
+  async setCosmeticTitle(userId: string, title: CosmeticTitle | null) {
+    return checkAccount(await request('profile/cosmetic-title', { userId, title }));
   },
   async logout(userId: string) { await request('logout', { userId }); },
 };

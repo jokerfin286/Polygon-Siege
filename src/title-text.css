@@ -1,0 +1,44 @@
+.ps-title-text { position: relative; }
+.ps-title-text[data-variant="admin"] .ps-title-text-value { color: #ff9a9e; }
+.ps-title-text[data-variant="creator"] .ps-title-text-value {
+  color: #ffe19a;
+  text-shadow: 0 0 .34em #ffd67780, 0 0 .8em #ffae3970;
+}
+.ps-title-text[data-variant="beta"] {
+  padding-inline: .5em;
+}
+.ps-title-text[data-variant="beta"] .ps-title-text-value {
+  color: #a7dbff;
+  text-shadow: 0 0 .48em #56aaff8a;
+}
+@supports ((background-clip: text) or (-webkit-background-clip: text)) {
+  .ps-title-text[data-variant="admin"] .ps-title-text-value {
+    background-image: linear-gradient(100deg, #ffc4c6, #ff6473 52%, #ffadb6);
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+}
+.ps-title-text-bolt {
+  position: absolute;
+  inline-size: .73em;
+  block-size: .86em;
+  color: #8fceff;
+  opacity: .43;
+  pointer-events: none;
+  filter: drop-shadow(0 0 .2em #52aaff);
+}
+.ps-title-text-bolt-start { inset-inline-start: -.2em; inset-block-start: -.22em; }
+.ps-title-text-bolt-end { inset-inline-end: -.2em; inset-block-end: -.18em; }
+@media (prefers-reduced-motion: no-preference) {
+  .ps-title-text-bolt { animation: ps-title-beta-glow 4.4s ease-in-out infinite; }
+  .ps-title-text-bolt-end { animation-delay: -2.2s; }
+  @keyframes ps-title-beta-glow {
+    0%, 62%, 100% { opacity: .38; }
+    78% { opacity: .78; }
+  }
+}
+@media (forced-colors: active) {
+  .ps-title-text[data-variant] .ps-title-text-value { -webkit-text-fill-color: currentColor; background: none; text-shadow: none; }
+  .ps-title-text-bolt { display: none; }
+}
