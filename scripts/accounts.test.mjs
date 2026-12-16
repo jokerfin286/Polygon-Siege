@@ -8,6 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { createApi } from '../server/api.mjs';
 import { blankProgress, readProgress, hasProgress } from '../src/account/progress.ts';
 import { AccountError, api } from '../src/account/api.ts';
+import { canReset, shopSpent, resetOdds, resetPurchases, resetGuest, saveMeta, loadMeta, newMeta } from '../src/game/meta.ts';
+import { importProgress } from '../src/account/migration.ts';
 import { CloudSave } from '../src/account/sync.ts';
 
 function mockStorage() {
@@ -247,4 +249,116 @@ test('A seasonal reward survives offline and newer ordinary edits in the queue',
   await retry.flush();
   assert.equal(retry.snapshot().status, 'synced');
   assert.equal(retry.progress.meta.winter2026, true);
+});
+
+
+test('Shop reset: inventory accounting, exact odds, durable guest exchange and stale imports', async () => {
+  const values = mockStorage();
+  const original = example(777);
+  original.meta.winter2026 = true;
+  const m = original.meta;
+  assert.equal(shopSpent(m), 2000 + 3000 + 240 + 389 + 300 + 420 + 540);
+  const used = { ...m, shopSpent: shopSpent(m), rerollStock: 0 };
+  assert.equal(shopSpent(used), shopSpent(m), 'consumption does not undo tracked spending');
+  assert.equal(canReset({ ...newMeta(), shopSpent: 300 }), false);
+  assert.equal(resetPurchases(newMeta(), 'empty', 0), null);
+  for (const [spent, expected] of [[1999, [78, 18, 3, 1]], [2000, [62, 26, 10, 2]],
+    [10000, [45, 32, 18, 5]], [30000, [30, 35, 25, 10]]]) {
+    const owned = { ...newMeta(), rerollStock: 1, shopSpent: spent };
+    const tally = { common: 0, rare: 0, epic: 0, legendary: 0 };
+    for (let roll = 0; roll < 100; roll++) tally[resetPurchases(owned, 'trial', roll).lastReset.reward]++;
+    assert.deepEqual(tally, resetOdds(spent));
+    assert.deepEqual(Object.values(tally), expected);
+  }
+  assert.equal(saveMeta(m), true);
+  const next = await resetGuest(m, 'guest-1');
+  assert.deepEqual(loadMeta(), next);
+  assert.equal(next.coins, m.coins);
+  assert.equal(next.winter2026, true);
+  assert.deepEqual(next.lastPayout, m.lastPayout);
+  assert.equal(shopSpent(next), 0);
+  assert.equal(canReset(next), false);
+  assert.deepEqual(next.unlockedColors, newMeta().unlockedColors);
+  assert.deepEqual(next.unlockedThemes, newMeta().unlockedThemes);
+  assert.equal(next.rerollStock, 0);
+  assert.deepEqual(next.upgrades, {});
+  assert.equal(await resetGuest(m, 'guest-2'), null);
+  assert.equal(saveMeta(m), false, 'stale tab cannot restore guest purchases');
+  assert.deepEqual(loadMeta(), next);
+  const after = { ...original, meta: next };
+  assert.deepEqual(importProgress(after, original), after);
+  assert.deepEqual(readProgress(after), after);
+  assert.equal(readProgress({ ...after, meta: { ...next, shopSpent: -1 } }), null);
+  assert.equal(readProgress({ ...after, meta: { ...next, resetRewards: { common: -1 } } }), null);
+  const repeat = { ...next, rerollStock: 1, shopSpent: 300 };
+  assert.equal(saveMeta(repeat), true);
+  const again = await resetGuest(repeat, 'guest-3');
+  assert.equal(Object.values(again.resetRewards).reduce((a,b) => a+b, 0), 2);
+  assert.equal(values.size, 1);
+});
+
+test('Atomic online reset: two devices, lost reply, old saves and simultaneous requests', async t => {
+  mockStorage();
+  let backend;
+  const server = createServer((req, res) => backend.handle(req, res));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  backend = createApi({ origin, database: ':memory:' });
+  const network = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = network;
+    await new Promise(resolve => server.close(resolve));
+    backend.close();
+  });
+  const cookies = ['', ''];
+  let device = 0, lost = false;
+  globalThis.fetch = async (path, opts) => {
+    const response = await network(origin + path, { ...opts, headers: { ...opts.headers, origin, cookie: cookies[device] } });
+    if (response.headers.has('set-cookie')) cookies[device] = response.headers.get('set-cookie').split(';')[0];
+    if (path === '/api/shop/reset' && !lost && response.ok) {
+      lost = true;
+      await response.text();
+      throw new Error('dropped reply');
+    }
+    return response;
+  };
+  const credentials = { login: 'ResetTest', password: randomUUID(), remember: false };
+  const { user } = await api.authenticate('register', credentials);
+  const before = example(835);
+  before.meta.winter2026 = true;
+  const base = await api.save(user.id, 0, before);
+  const first = new CloudSave(base);
+  device = 1;
+  const second = new CloudSave(await api.authenticate('login', credentials));
+  device = 0;
+  const receipt = await first.resetShop('client-1');
+  assert.ok(lost);
+  assert.equal(receipt.coins, 835);
+  assert.equal(receipt.winter2026, true);
+  assert.equal(first.snapshotRevision, base.revision + 1);
+  assert.equal(first.progress.best, before.best);
+  assert.deepEqual(first.progress.scores, before.scores);
+  assert.deepEqual(receipt.lastPayout, before.meta.lastPayout);
+  assert.equal(await first.resetShop('double-click'), null);
+  device = 1;
+  const after = await api.session();
+  assert.deepEqual(after.progress.meta, receipt);
+  await assert.rejects(api.resetShop(user.id, base.revision, 'client-2'), { code: 'conflict' });
+  await assert.rejects(api.resetShop(user.id, after.revision, 'empty'), { code: 'badSave' });
+  await assert.rejects(api.save(user.id, after.revision, before), { code: 'conflict' });
+  assert.deepEqual(importProgress(after.progress, before), after.progress);
+  second.change(before);
+  await second.flush();
+  assert.equal(second.staleInventory, true);
+  await assert.rejects(second.chooseDevice(), { code: 'badSave' });
+  assert.deepEqual(second.chooseServer(), after);
+  const paid = { ...receipt, coins: 535, rerollStock: 1, shopSpent: 300 };
+  const fresh = await api.save(user.id, after.revision, { ...after.progress, meta: paid });
+  assert.deepEqual(await api.resetShop(user.id, base.revision, 'client-1'), fresh);
+  const race = await Promise.allSettled(['r1','r2'].map(id => api.resetShop(user.id, fresh.revision, id)));
+  assert.equal(race.filter(r => r.status === 'fulfilled').length, 1);
+  const final = await api.session();
+  assert.equal(final.revision, fresh.revision + 1);
+  assert.equal(final.progress.meta.coins, 535);
+  assert.equal(Object.values(final.progress.meta.resetRewards).reduce((a,b) => a+b, 0), 2);
 });

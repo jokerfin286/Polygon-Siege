@@ -1,3 +1,4 @@
+import { canReset, sameReset } from '../game/meta.ts';
 import { AccountError, api, codeOf } from './api.ts';
 import { preserveWinter, readProgress, type Account, type Progress } from './progress.ts';
 
@@ -124,6 +125,40 @@ export class CloudSave {
     this.notify('synced');
   }
 
+  // Never enqueue a destructive action. Confirm it against the server's
+  // revision, then adopt the receipt rather than rolling a second time.
+  async resetShop(requestId: string) {
+    await this.flush();
+    if (this.dirty || this.view.status !== 'synced' || !this.progress || !canReset(this.progress.meta)) return null;
+    const revision = this.revision;
+    this.notify('saving');
+    try {
+      const submit = () => api.resetShop(this.user.id, revision, requestId);
+      const saved = await submit().catch(error => {
+        if (error instanceof AccountError) throw error;
+        return submit();
+      });
+      if (saved.user.id !== this.user.id || saved.progress?.meta.lastReset?.id !== requestId || this.dirty) {
+        throw new AccountError('unavailable');
+      }
+      this.progress = saved.progress;
+      this.revision = saved.revision;
+      this.view = { status: 'synced', updatedAt: saved.updatedAt };
+      this.notify('synced');
+      return saved.progress.meta;
+    } catch (error) {
+      // On an ambiguous response, leave the profile untouched: Sync in the
+      // account dialog reloads the actual server state before another attempt.
+      this.notify(codeOf(error) === 'expired' ? 'expired' : 'offline');
+      return null;
+    }
+  }
+
+  get staleInventory() {
+    const latest = this.view.conflict?.progress?.meta;
+    return !!(latest?.lastReset && this.pending && !sameReset(this.pending.progress.meta, latest));
+  }
+
   // A conflict is resolved only by an explicit choice in the profile dialog.
   chooseServer() {
     const latest = this.view.conflict;
@@ -135,6 +170,7 @@ export class CloudSave {
   async chooseDevice() {
     const latest = this.view.conflict;
     if (!latest || !this.pending) return;
+    if (this.staleInventory) throw new AccountError('badSave');
     this.pending.progress = preserveWinter(this.pending.progress, latest.progress);
     this.progress = this.pending.progress;
     this.pending.revision = this.revision = latest.revision;

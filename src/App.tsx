@@ -6,10 +6,10 @@ import {
   loadScores, loadMuted, saveMuted, loadBest, loadShakeEnabled, saveShakeEnabled,
   addResult, clearPendingResult, loadPendingResult, savePendingResult, settleResult, type RunResult, type ScoreRow,
 } from './game/storage';
-import { loadMeta, saveMeta, buildStartConfig, THEMES, type Meta } from './game/meta';
+import { loadMeta, saveMeta, buildStartConfig, THEMES, shopSpent, resetGuest, type Meta } from './game/meta';
 import { StartScreen, LevelUpScreen, PauseScreen, GameOverScreen, CampaignClearScreen, DashButton } from './ui/Screens';
-import { winterOpen, WINTER_OPENS, WINTER_CLOSES } from './game/winterEvent';
-import { WinterCard, WinterResult, WinterTimer } from './ui/WinterEvent';
+import { winterOpen } from './game/winterEvent';
+import { WinterMenu, WinterResult, WinterTimer } from './ui/WinterEvent';
 import { ShopModal } from './ui/Shop';
 import { FieldGuide } from './ui/FieldGuide';
 import { Settings } from './ui/Settings';
@@ -66,11 +66,6 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const log = useRef<RunLog | null>(null);
   const [rankStatus, setRankStatus] = useState<RankStatus | null>(null);
   const [submissions] = useState(() => cloud ? new Submissions(cloud.user.id, setRankStatus) : null);
-  const rankingKey = 'polygon-siege-ranked:' + cloud?.user.id;
-  const [ranked, setRanked] = useState(() => {
-    try { return !!cloud && localStorage.getItem(rankingKey) !== 'off'; }
-    catch { return !!cloud; }
-  });
   const [starting, setStarting] = useState<'waiting' | 'failed' | null>(null);
   const launching = useRef(false);
   const dashRing = useRef<SVGCircleElement | null>(null);
@@ -78,13 +73,14 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const ptrId = useRef<number | null>(null);
 
   const [st, setSt] = useState<PublicState>(INITIAL);
+  const [choosingMode, setChoosingMode] = useState(false);
   const [winterRun, setWinterRun] = useState(false);
   const [winterWon, setWinterWon] = useState(false);
   const cloudWinterOwned = useSyncExternalStore(cloud?.subscribe ?? idle, () => !!cloud?.progress?.meta.winter2026, noWinterReward);
   const [winterAvailable, setWinterAvailable] = useState(() => winterOpen());
   useEffect(() => {
     const refresh = () => setWinterAvailable(winterOpen());
-    const timer = window.setInterval(refresh, 15000);
+    const timer = window.setInterval(refresh, 1000);
     window.addEventListener('focus', refresh);
     return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, []);
@@ -104,7 +100,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [guideOpen, setGuideOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const overlayRef = useRef(false);
-  overlayRef.current = shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
+  overlayRef.current = choosingMode || shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
   const [lang, setLang] = useState<Lang>(() => loadLang());
   const metaRef = useRef<Meta>(meta);
   metaRef.current = meta;
@@ -190,7 +186,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       setRecovered(pending);
     }
     g.onSpendReroll = () => {
-      const next = { ...metaRef.current, rerollStock: Math.max(0, metaRef.current.rerollStock - 1) };
+      const next = { ...metaRef.current, shopSpent: shopSpent(metaRef.current), rerollStock: Math.max(0, metaRef.current.rerollStock - 1) };
       persistMeta(next);
     };
     g.lang = loadLang();
@@ -321,14 +317,14 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   }, [cloud, persistMeta, submissions]);
 
   /* ---------------- actions ---------------- */
-  const launch = useCallback(async (competitive: boolean, winter = false) => {
+  const launch = useCallback(async (winter = false) => {
     const g = gameRef.current;
     if (!g || launching.current || (winter && !winterOpen())) return;
     launching.current = true;
     sfx.resume();
     sfx.select();
     let ticket: Ticket | undefined;
-    if (!winter && competitive && cloud) {
+    if (!winter && cloud) {
       setStarting('waiting');
       try { ticket = await startRanked(cloud); }
       catch (error) {
@@ -342,7 +338,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     launching.current = false;
     setStarting(null);
     log.current = ticket ? new RunLog(ticket) : null;
-    if (!winter) setRankStatus(!ticket && cloud ? 'local' : null);
+    if (!winter) setRankStatus(null);
     setHighlight(-1);
     setRecovered(null);
     setWinterRun(winter);
@@ -353,12 +349,15 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     g.reset(ticket, winter);
     if (document.hidden) g.pause();
   }, [cloud]);
+  const chooseMode = useCallback(() => {
+    if (!overlayRef.current) setChoosingMode(true);
+  }, []);
   const play = useCallback(() => {
-    if (!overlayRef.current) void launch(ranked);
-  }, [launch, ranked]);
+    if (!overlayRef.current) void launch();
+  }, [launch]);
 
   const playWinter = useCallback(() => {
-    if (!overlayRef.current) void launch(false, true);
+    if (!overlayRef.current) void launch(true);
   }, [launch]);
 
   const updateMeta = useCallback((m: Meta) => {
@@ -367,6 +366,19 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     const g = gameRef.current;
     if (g) { g.applyMeta(buildStartConfig(m)); g.push(); }
   }, [persistMeta]);
+
+  const resetShop = useCallback(async () => {
+    const id = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    const next = cloud ? await cloud.resetShop(id) : await resetGuest(metaRef.current, id);
+    if (!next?.lastReset) return null;
+    // The guest write / account transaction has already committed.
+    setCanSave(true);
+    metaRef.current = next;
+    setMeta(next);
+    const g = gameRef.current;
+    if (g) { g.applyMeta(buildStartConfig(next)); g.push(); }
+    return next.lastReset.reward;
+  }, [cloud]);
 
   const changeLang = useCallback((l: Lang) => {
     saveLang(l);
@@ -463,21 +475,19 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         </button>
       )}
 
-      {winterRun && st.phase === 'playing' && <div className="pointer-events-none absolute inset-x-0 bottom-5 z-20 text-center"><WinterTimer lang={lang} elapsed={st.time} /></div>}
+      {winterRun && st.phase === 'playing' && <div className="pointer-events-none absolute inset-x-0 top-2 z-20 text-center"><WinterTimer lang={lang} elapsed={st.time} /></div>}
       {st.phase === 'playing' && <DashButton onPress={dash} ringRef={dashRing} fillRef={dashFill} />}
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (
         <StartScreen lang={lang} best={best} scores={scores} coins={meta.coins} recovered={recovered}
           online={available} signedIn={!!cloud} status={rankStatus}
-          eventCard={(winterOwned || Date.now() >= WINTER_OPENS - 7 * 86400000 && Date.now() < WINTER_CLOSES)
-            && <WinterCard lang={lang} open={winterAvailable} owned={winterOwned} onPlay={playWinter} />}
-          options={cloud && <label className="flex items-center gap-2 text-xs text-cyan-100">
-            <input type="checkbox" className="h-4 w-4 accent-cyan-300" checked={ranked} onChange={e => {
-              setRanked(e.target.checked);
-              try { localStorage.setItem(rankingKey, e.target.checked ? 'on' : 'off'); } catch { /* session only */ }
-            }} />
-            {lang === 'ru' ? 'Мировой рейтинг · логин и рекорд видны всем' : 'World ranking · your login and best run are public'}
-          </label>}
+          eventCard={<WinterMenu lang={lang} owned={winterOwned} signedIn={!!cloud} choosing={choosingMode}
+            onBack={() => setChoosingMode(false)}
+            onStart={winter => { setChoosingMode(false); void launch(winter); }} />}
+          options={cloud && <p className="text-center text-xs text-cyan-100">
+            {lang === 'ru' ? 'В обычном режиме твой логин и лучший подтверждённый результат видны всем в мировом рейтинге.'
+              : 'In normal mode, your login and best verified score are public on the world leaderboard.'}
+          </p>}
           profile={<>
             {legacy && <div className="flex w-full items-center justify-center gap-2 text-sm text-amber-200">
               <button className="rounded-xl border border-amber-300/30 bg-amber-300/10 px-4 py-2" onClick={() => setAccountOpen(true)}>
@@ -491,12 +501,12 @@ function GameShell({ cloud, onSwitch, unreachable }: {
             <ProfileButton lang={lang} cloud={cloud} open={() => setAccountOpen(true)} />
             {unreachable && <span className="w-full text-center text-xs text-amber-200">{copy(lang).sessionFailed}</span>}
           </>}
-          onPlay={play} onShop={openShop} onLang={changeLang} onGuide={openGuide} onSettings={openSettings} />
+          onPlay={chooseMode} onShop={openShop} onLang={changeLang} onGuide={openGuide} onSettings={openSettings} />
       )}
       {accountOpen && <AccountDialog lang={lang} cloud={cloud} available={available}
         guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onClose={() => setAccountOpen(false)} />}
       {st.phase === 'menu' && shopOpen && (
-        <ShopModal lang={lang} meta={meta} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
+        <ShopModal lang={lang} meta={meta} signedIn={!!cloud} onReset={resetShop} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
       )}
       {st.phase === 'clear' && <CampaignClearScreen lang={lang} st={st} onContinue={continueEndless} onQuit={quit} />}
       {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onReroll={reroll} onQuit={quit} />}
@@ -512,8 +522,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         <div role="status" className="glass max-w-sm space-y-4 rounded-2xl border border-cyan-400/25 p-6 text-center text-sm text-cyan-100">
           {starting === 'waiting' ? (lang === 'ru' ? 'Подключаемся к рейтингу…' : 'Starting ranked run…') : <>
             <p>{lang === 'ru' ? 'Рейтинговый старт недоступен. Проверь связь и синхронизацию профиля.' : 'Ranked start unavailable. Check your connection and profile sync.'}</p>
-            <button className="block w-full rounded-xl bg-cyan-400/15 py-3 font-bold" onClick={() => { launching.current = false; void launch(false); }}>
-              {lang === 'ru' ? 'Играть без рейтинга' : 'Play unranked'}
+            <button className="block w-full rounded-xl bg-cyan-400/15 py-3 font-bold" onClick={() => { launching.current = false; void launch(); }}>
+              {lang === 'ru' ? 'Повторить подключение' : 'Retry connection'}
             </button>
             <button className="py-1" onClick={() => { launching.current = false; setStarting(null); }}>{lang === 'ru' ? 'Назад' : 'Back'}</button>
           </>}

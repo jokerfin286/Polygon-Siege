@@ -54,5 +54,8 @@ export const api = {
   async save(userId: string, revision: number, progress: Progress) {
     return checkAccount(await request('progress', { userId, revision, progress }));
   },
+  async resetShop(userId: string, revision: number, requestId: string) {
+    return checkAccount(await request('shop/reset', { userId, revision, requestId }));
+  },
   async logout(userId: string) { await request('logout', { userId }); },
 };

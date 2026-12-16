@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { WINTER_SECONDS, WINTER_OPENS, WINTER_CLOSES, winterOpen } from '../src/game/winterEvent';
+import { WINTER_SECONDS, WINTER_OPENS, WINTER_CLOSES, winterOpen, winterCountdown } from '../src/game/winterEvent';
 import { adjacentMount, segmentDistanceSq } from '../src/game/aim';
 import { BOSS_IDS, ENEMIES, EXPANSION_UPGRADES, SHAPES, UPGRADES, WEAPONS } from '../src/game/defs';
 import { RU_ENEMIES, RU_SHAPES, RU_UPGRADES, enemyTactic, t } from '../src/i18n';
@@ -68,7 +68,27 @@ async function main() {
     return value;
   };
 
+  test('Camera shows 8% more without changing the arena or stacking zoom on restart', () => {
+    const value = game();
+    for (const ranked of [false, true]) {
+      for (let i = 0; i < 2; i++) {
+        value.reset(ranked ? { runId: 'zoom', seed: 777 } : undefined);
+        assert.equal(value.worldW, 2220);
+        assert.equal(value.worldH, 1665);
+        assert.ok(Math.abs(value.W / value.viewScale - 1296) < 1e-6);
+        assert.ok(Math.abs(value.H / value.viewScale - 972) < 1e-6);
+        assert.ok(Math.abs((value.px - value.camX) * value.viewScale - value.W / 2) < 1e-6);
+      }
+    }
+  });
+
   test('New Year opening and closing times use inclusive/exclusive UTC boundaries', () => {
+    assert.equal(WINTER_OPENS, Date.parse('2026-12-16T10:00:00+03:00'));
+    assert.equal(WINTER_CLOSES, Date.parse('2027-01-11T00:00:00Z'));
+    assert.deepEqual(winterCountdown(WINTER_OPENS - 1), { days: 0, clock: '00:00:01' });
+    assert.deepEqual(winterCountdown(WINTER_OPENS), { days: 25, clock: '17:00:00' });
+    assert.deepEqual(winterCountdown(WINTER_CLOSES - 1000), { days: 0, clock: '00:00:01' });
+    assert.deepEqual(winterCountdown(WINTER_CLOSES + 1), { days: 0, clock: '00:00:00' });
     assert.equal(winterOpen(WINTER_OPENS - 1), false);
     assert.equal(winterOpen(WINTER_OPENS), true);
     assert.equal(winterOpen(WINTER_CLOSES - 1), true);

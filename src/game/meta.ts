@@ -129,6 +129,10 @@ export interface Meta {
   rerollStock: number;
   // Stored with the balance in a single write so a recovery can safely retry.
   lastPayout?: { runId: string; coins: number };
+  /** Missing in pre-v2.2 saves; reconstructed from the inventory on first use. */
+  shopSpent?: number;
+  resetRewards?: Partial<Record<ResetReward, number>>;
+  lastReset?: { id: string; reward: ResetReward };
   winter2026?: true; // Private cosmetics only; no economic or ranked effects.
 }
 
@@ -162,6 +166,8 @@ export function loadMeta(): Meta {
       unlockedThemes: Array.from(new Set([...def.unlockedThemes, ...(m.unlockedThemes || [])])),
       upgrades,
       rerollStock: Math.max(0, Math.min(REROLL_MAX, Math.floor(m.rerollStock ?? migrated))),
+      ...(Number.isSafeInteger(m.shopSpent) && m.shopSpent >= 0 ? { shopSpent: m.shopSpent } : {}),
+      ...readResetRecord(m),
       ...(m.winter2026 === true ? { winter2026: true as const } : {}),
       lastPayout: typeof m.lastPayout?.runId === 'string' && Number.isSafeInteger(m.lastPayout.coins) &&
         m.lastPayout.coins >= 0 ? m.lastPayout : undefined,
@@ -169,8 +175,18 @@ export function loadMeta(): Meta {
   } catch { return def; }
 }
 
-export function saveMeta(m: Meta) {
-  try { localStorage.setItem(KEY, JSON.stringify(m)); return true; } catch { return false; }
+export function saveMeta(m: Meta, expectedReset = m.lastReset?.id) {
+  try {
+    // An older tab must not resurrect inventory after another tab reset it.
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      let previous: Meta | undefined;
+      try { previous = JSON.parse(raw); } catch { /* replace malformed legacy data */ }
+      if (previous?.lastReset && previous.lastReset.id !== expectedReset) return false;
+    }
+    localStorage.setItem(KEY, JSON.stringify(m));
+    return true;
+  } catch { return false; }
 }
 
 export function shopCost(def: ShopDef, level: number): number {
@@ -211,4 +227,87 @@ export function buildStartConfig(m: Meta): StartConfig {
     color: getColor(m),
     theme: getTheme(m),
   };
+}
+
+/* Collectible emblems are private cosmetics, never gameplay modifiers. */
+export const RESET_REWARDS = ['common', 'rare', 'epic', 'legendary'] as const;
+export type ResetReward = typeof RESET_REWARDS[number];
+
+export function readResetRecord(m: Meta): Pick<Meta, 'lastReset' | 'resetRewards'> | null {
+  if (m.lastReset === undefined && m.resetRewards === undefined) return {};
+  const last = m.lastReset, rewards = m.resetRewards;
+  if (!last || typeof last.id !== 'string' || !/^[a-z0-9-]{1,80}$/i.test(last.id) ||
+      !RESET_REWARDS.includes(last.reward) || !rewards || typeof rewards !== 'object' ||
+      Array.isArray(rewards) || !rewards[last.reward] ||
+      !Object.keys(rewards).every(id => RESET_REWARDS.includes(id as ResetReward))) return null;
+  const resetRewards: NonNullable<Meta['resetRewards']> = {};
+  for (const tier of RESET_REWARDS) {
+    const n = rewards[tier];
+    if (n === undefined) continue;
+    if (!Number.isSafeInteger(n) || n < 1) return null;
+    resetRewards[tier] = n;
+  }
+  return { lastReset: { id: last.id, reward: last.reward }, resetRewards };
+}
+
+export function sameReset(a: Meta, b: Meta) {
+  return a.lastReset?.id === b.lastReset?.id && a.lastReset?.reward === b.lastReset?.reward &&
+    RESET_REWARDS.every(tier => a.resetRewards?.[tier] === b.resetRewards?.[tier]);
+}
+
+// Legacy files did not log purchases. Count every level, each owned item once,
+// and only the rerolls still visible; spent pre-v2.2 tokens are unknowable.
+function inventoryCost(m: Meta) {
+  let total = 0;
+  for (const c of COLORS) if (m.unlockedColors.includes(c.id)) total += c.cost;
+  for (const t of THEMES) if (m.unlockedThemes.includes(t.id)) total += t.cost;
+  for (const item of SHOP) {
+    const levels = Math.min(item.max, m.upgrades[item.id] || 0);
+    for (let i = 0; i < levels; i++) total += shopCost(item, i);
+  }
+  for (let i = 0; i < Math.min(REROLL_MAX, m.rerollStock); i++) total += rerollCost(i);
+  return total;
+}
+
+export function shopSpent(m: Meta) {
+  return Math.max(m.shopSpent ?? 0, inventoryCost(m));
+}
+
+export function canReset(m: Meta) {
+  return inventoryCost(m) > 0;
+}
+
+export function resetOdds(spent: number): Record<ResetReward, number> {
+  if (spent >= 30000) return { common: 30, rare: 35, epic: 25, legendary: 10 };
+  if (spent >= 10000) return { common: 45, rare: 32, epic: 18, legendary: 5 };
+  if (spent >= 2000) return { common: 62, rare: 26, epic: 10, legendary: 2 };
+  return { common: 78, rare: 18, epic: 3, legendary: 1 };
+}
+
+export function resetPurchases(m: Meta, id: string, roll: number) {
+  if (!canReset(m) || id === m.lastReset?.id || !Number.isInteger(roll) || roll < 0 || roll >= 100) return null;
+  const odds = resetOdds(shopSpent(m));
+  let threshold = 0;
+  const reward = RESET_REWARDS.find(tier => roll < (threshold += odds[tier]))!;
+  const count = (m.resetRewards?.[reward] ?? 0) + 1;
+  if (!Number.isSafeInteger(count)) return null;
+  return {
+    ...m, ...newMeta(), coins: m.coins, shopSpent: 0,
+    resetRewards: { ...m.resetRewards, [reward]: count }, lastReset: { id, reward },
+  };
+}
+
+export async function resetGuest(expected: Meta, id: string) {
+  function commit() {
+    const current = loadMeta();
+    // Do not exchange a different inventory than the one the player confirmed.
+    if (!sameReset(expected, current) || expected.coins !== current.coins ||
+        shopSpent(expected) !== shopSpent(current) || expected.rerollStock !== current.rerollStock ||
+        SHOP.some(d => expected.upgrades[d.id] !== current.upgrades[d.id]) ||
+        COLORS.some(c => expected.unlockedColors.includes(c.id) !== current.unlockedColors.includes(c.id)) ||
+        THEMES.some(t => expected.unlockedThemes.includes(t.id) !== current.unlockedThemes.includes(t.id))) return null;
+    const next = resetPurchases(current, id, Math.floor(Math.random() * 100));
+    return next && saveMeta(next, current.lastReset?.id) ? next : null;
+  }
+  return globalThis.navigator?.locks ? navigator.locks.request(KEY, commit) : commit();
 }

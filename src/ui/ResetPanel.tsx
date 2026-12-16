@@ -1,0 +1,142 @@
+import { useRef, useState } from 'react';
+import { canReset, resetOdds, RESET_REWARDS, shopSpent, type Meta, type ResetReward } from '../game/meta';
+import { sfx } from '../game/sfx';
+import type { Lang } from '../i18n';
+
+const copy = {
+  ru: {
+    title: 'Сброс покупок', spent: 'Потрачено с прошлого сброса',
+    rules: 'Обменяйте все покупки на один случайный знак. Чем больше потрачено, тем выше шанс редкого знака, но всегда может выпасть обычный.',
+    lose: 'Вы навсегда потеряете купленные скины, арены, все уровни улучшений и запас перебросов. Потраченные монеты не вернутся.',
+    keep: 'Останутся монеты на балансе, рекорды, знаки и награды событий.',
+    guest: 'Гостевой профиль: коллекция хранится только в этом браузере.',
+    account: 'Для сброса нужно подключение к серверу. Знак сохранится в аккаунте.',
+    collection: 'Коллекция и шансы', count: 'Получено', note: 'Знаки можно собирать повторно. Они не влияют на игру.',
+    names: { common: 'Искра', rare: 'Орбита', epic: 'Пульсар', legendary: 'Сверхновая' },
+    rarity: { common: 'Обычный', rare: 'Редкий', epic: 'Эпический', legendary: 'Легендарный' },
+    start: 'Обменять покупки', empty: 'Нет покупок для сброса', confirm: 'Сбросить все покупки?',
+    agree: 'Я понимаю, что отменить сброс нельзя.', cancel: 'Отмена', reset: 'Сбросить навсегда',
+    saving: 'Сохраняем…', won: 'Знак в коллекции', done: 'Готово',
+    error: 'Не удалось подтвердить сброс. Проверьте сохранение или синхронизируйте профиль перед повтором.',
+  },
+  en: {
+    title: 'Shop reset', spent: 'Spent since last reset',
+    rules: 'Trade all purchases for one random badge. Spending more improves your odds of a rare badge, but you can always get a common one.',
+    lose: 'You permanently lose purchased skins, arenas, all upgrade levels and remaining rerolls. Spent coins are not refunded.',
+    keep: 'You keep your coin balance, records, badges and event rewards.',
+    guest: 'Guest profile: your collection is saved only in this browser.',
+    account: 'A reset needs a server connection. Your badge is saved to your account.',
+    collection: 'Collection & odds', count: 'Owned', note: 'You can collect duplicates. Badges do not affect gameplay.',
+    names: { common: 'Spark', rare: 'Orbit', epic: 'Pulsar', legendary: 'Supernova' },
+    rarity: { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' },
+    start: 'Trade purchases', empty: 'No purchases to reset', confirm: 'Reset all purchases?',
+    agree: 'I understand this cannot be undone.', cancel: 'Cancel', reset: 'Reset permanently',
+    saving: 'Saving…', won: 'Badge collected', done: 'Done',
+    error: 'Reset not confirmed. Check your save or sync your profile before trying again.',
+  },
+};
+
+const colors = { common: '#b7d4ee', rare: '#55e6f4', epic: '#c4a4ff', legendary: '#ffce67' };
+
+function Badge({ id }: { id: ResetReward }) {
+  return <svg aria-hidden="true" viewBox="0 0 48 48" className="mx-auto h-12 w-12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+    <path d="M24 2 43 13v22L24 46 5 35V13Z" fill="currentColor" fillOpacity=".08" strokeOpacity=".5" />
+    {id === 'common' && <path d="M24 11 27 21 37 24 27 27 24 37 21 27 11 24 21 21Z" fill="currentColor" fillOpacity=".4" />}
+    {id === 'rare' && <>
+      <circle cx="24" cy="24" r="8" fill="currentColor" fillOpacity=".4" />
+      <ellipse cx="24" cy="24" rx="17" ry="5" transform="rotate(-32 24 24)" />
+    </>}
+    {id === 'epic' && <>
+      <circle cx="24" cy="24" r="12" strokeDasharray="13 6" />
+      <path d="M21 21 26 6 27 21 34 24 27 27 22 42 21 27 14 24Z" fill="currentColor" />
+    </>}
+    {id === 'legendary' && <>
+      <path d="M24 6 27 17 36 12 31 21 41 24 31 27 36 36 27 31 24 42 21 31 12 36 17 27 7 24 17 21 12 12 21 17Z" fill="currentColor" fillOpacity=".3" />
+      <circle cx="24" cy="24" r="4" fill="currentColor" />
+    </>}
+  </svg>;
+}
+
+const button = 'min-h-11 rounded-xl border px-3 py-2 text-sm font-bold disabled:opacity-50';
+const primary = button + ' w-full border-cyan-300/50 bg-cyan-400/15 text-cyan-100 enabled:hover:bg-cyan-400/25';
+
+export function ResetPanel({ lang, meta, signedIn, onReset }: {
+  lang: Lang; meta: Meta; signedIn: boolean; onReset: () => Promise<ResetReward | null>;
+}) {
+  const x = copy[lang];
+  const spent = shopSpent(meta);
+  const odds = resetOdds(spent);
+  const eligible = canReset(meta);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const busy = useRef(false);
+  const [agreed, setAgreed] = useState(false);
+  const [stage, setStage] = useState<'confirm' | 'saving' | 'error' | ResetReward>('confirm');
+
+  async function submit() {
+    if (busy.current || !eligible || !agreed || stage !== 'confirm') return;
+    busy.current = true;
+    setStage('saving');
+    try {
+      const reward = await onReset();
+      setStage(reward ?? 'error');
+      if (reward) sfx.levelUp();
+    } catch { setStage('error'); }
+    finally { busy.current = false; }
+  }
+
+  return <section className="space-y-3 text-sm text-slate-300">
+    <div className="rounded-2xl border border-cyan-300/25 bg-cyan-400/5 p-3">
+      <h3 className="font-display text-base font-bold text-cyan-100">{x.title}</h3>
+      <p className="mt-1">{x.rules}</p>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-1 border-t border-cyan-200/15 pt-2">
+        <span>{x.spent}</span><strong className="tnum text-amber-300">🪙 {spent.toLocaleString(lang)}</strong>
+      </div>
+    </div>
+
+    <div>
+      <h4 className="mb-1.5 font-bold text-white">{x.collection}</h4>
+      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {RESET_REWARDS.map(id => <li key={id} style={{ color: colors[id] }} className="rounded-xl border border-white/15 bg-slate-950/50 p-2 text-center">
+          <Badge id={id} />
+          <div className="font-bold">{x.names[id]}</div>
+          <div className="tnum text-xs">{x.rarity[id]} · {odds[id].toLocaleString(lang)}%</div>
+          <div className="tnum mt-1 text-xs text-slate-300">{x.count}: {meta.resetRewards?.[id] ?? 0}</div>
+        </li>)}
+      </ul>
+      <p className="mt-2 text-xs text-slate-400">{x.note}</p>
+    </div>
+
+    <p className="text-rose-200">{x.lose}</p>
+    <p>{x.keep}</p>
+    <p className="text-xs text-slate-400">{signedIn ? x.account : x.guest}</p>
+    <button type="button" className={primary} disabled={!eligible} onClick={() => {
+      sfx.select(); setAgreed(false); setStage('confirm'); dialog.current?.showModal();
+    }}>{eligible ? x.start : x.empty}</button>
+
+    <dialog ref={dialog} aria-label={x.title} onCancel={e => { if (busy.current) e.preventDefault(); }}
+      className="m-auto max-h-[92dvh] w-[min(26rem,92vw)] overflow-y-auto rounded-2xl border border-white/20 bg-slate-950 p-5 text-sm text-slate-200 shadow-xl backdrop:bg-black/80">
+      {stage === 'confirm' ? <div className="space-y-3">
+        <h3 className="font-display text-lg font-bold text-rose-200">{x.confirm}</h3>
+        <p>{x.lose}</p>
+        <p>{x.keep}</p>
+        <label className="flex min-h-11 cursor-pointer items-center gap-3 text-rose-200">
+          <input type="checkbox" className="size-5 shrink-0 accent-rose-400" checked={agreed} onChange={e => setAgreed(e.target.checked)} />
+          {x.agree}
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={button + ' grow border-white/30 bg-white/10'} onClick={() => dialog.current?.close()}>{x.cancel}</button>
+          <button type="button" className={button + ' grow border-rose-400/50 bg-rose-400/15 text-rose-100'} disabled={!agreed || !eligible} onClick={submit}>{x.reset}</button>
+        </div>
+      </div> : <div className="space-y-4 text-center">
+        {stage === 'saving' ? <p role="status">{x.saving}</p> : stage === 'error'
+          ? <p role="alert" className="text-amber-200">{x.error}</p>
+          : <div role="status" style={{ color: colors[stage] }}>
+              <p>{x.won}</p><Badge id={stage} />
+              <h3 className="font-display text-xl font-bold">{x.names[stage]}</h3>
+              <p>{x.rarity[stage]}</p>
+            </div>}
+        {stage !== 'saving' && <button type="button" className={primary} onClick={() => dialog.current?.close()}>{x.done}</button>}
+      </div>}
+    </dialog>
+  </section>;
+}

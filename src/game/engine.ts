@@ -110,6 +110,7 @@ export class Game {
   // world (arena) can be larger than the viewport; a camera follows the player
   worldW = 1200; worldH = 900;
   camX = 0; camY = 0; viewScale = 1;
+  private arenaScale = 1;
 
   // meta-progression config applied at run start
   startMods: Record<string, number> = {};
@@ -263,7 +264,9 @@ export class Game {
   }
 
   private sizeArena() {
+    // Keep arena dimensions and spawn distances independent of the camera zoom.
     const zoom = clamp(Math.min(this.W, this.H) / 900, 0.6, 1);
+    this.arenaScale = zoom;
     // Resizing the window must not move entities or change ranked spawn points.
     if (this.seed !== null) {
       this.worldW = 2220; this.worldH = 1665;
@@ -273,6 +276,7 @@ export class Game {
       this.worldW = Math.round(Math.max(1200, this.W / zoom * 1.85));
       this.worldH = Math.round(Math.max(900, this.H / zoom * 1.85));
     }
+    this.viewScale /= 1.08; // Show 8% more in each direction without scaling the HUD.
   }
 
   private centerCamera() {
@@ -2442,9 +2446,9 @@ export class Game {
     return base * (1 + (t / 72) * 0.30 + Math.pow(t / 118, 1.6) * 0.72);
   }
 
-  // spawn just outside the visible viewport, around the player, clamped to world
+  // Use the original simulation viewport, not the zoomed-out camera.
   private offscreenPoint(extra = 60): { x: number; y: number } {
-    const viewW = this.W / this.viewScale, viewH = this.H / this.viewScale;
+    const viewW = this.W / this.arenaScale, viewH = this.H / this.arenaScale;
     const rad = (this.seed === null ? Math.hypot(viewW, viewH) * 0.5 : 750) + extra;
     for (let tries = 0; tries < 8; tries++) {
       const a = this.random() * Math.PI * 2;

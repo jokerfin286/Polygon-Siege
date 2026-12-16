@@ -1,4 +1,4 @@
-import { COLORS, SHOP, THEMES, REROLL_MAX, newMeta, type Meta } from '../game/meta.ts';
+import { COLORS, SHOP, THEMES, REROLL_MAX, newMeta, readResetRecord, type Meta } from '../game/meta.ts';
 import { SHAPES } from '../game/defs.ts';
 import type { ScoreRow } from '../game/storage.ts';
 
@@ -29,7 +29,7 @@ export function blankProgress(): Progress {
 export function hasProgress(p: Progress) {
   const m = p.meta;
   return !!(p.best || p.scores.length || m.coins || m.rerollStock || Object.values(m.upgrades).some(Boolean)
-    || m.winter2026 === true || m.colorId !== 'teal' || m.themeId !== 'nebula'
+    || m.lastReset || m.shopSpent || m.winter2026 === true || m.colorId !== 'teal' || m.themeId !== 'nebula'
     || COLORS.some(c => c.cost && m.unlockedColors.includes(c.id))
     || THEMES.some(t => t.cost && m.unlockedThemes.includes(t.id)));
 }
@@ -68,6 +68,13 @@ export function readProgress(input: unknown): Progress | null {
     coins: m.coins, colorId: m.colorId, themeId: m.themeId,
     unlockedColors, unlockedThemes, upgrades, rerollStock: m.rerollStock,
   };
+  const record = readResetRecord(m);
+  if (!record) return null;
+  Object.assign(meta, record);
+  if (m.shopSpent !== undefined) {
+    if (!count(m.shopSpent)) return null;
+    meta.shopSpent = m.shopSpent;
+  }
   if (m.winter2026 !== undefined) {
     if (m.winter2026 !== true) return null;
     meta.winter2026 = true;

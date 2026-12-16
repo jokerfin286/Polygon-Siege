@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { SHOP, COLORS, THEMES, shopCost, rerollCost, REROLL_MAX, type Meta } from '../game/meta';
+import { SHOP, COLORS, THEMES, shopCost, rerollCost, REROLL_MAX, shopSpent, type Meta, type ResetReward } from '../game/meta';
 import { sfx } from '../game/sfx';
 import { t, type Lang, shopName, shopDesc, themeName, colorName, RU_THEMES } from '../i18n';
 import { LangToggle } from './Screens';
+import { ResetPanel } from './ResetPanel';
 
 function CoinPill({ coins }: { coins: number }) {
   return (
@@ -78,10 +79,11 @@ function hexPts(cx: number, cy: number, r: number) {
   return p.join(' ');
 }
 
-export function ShopModal({ lang, meta, onChange, onClose, onLang }: {
+export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onReset }: {
+  signedIn: boolean; onReset: () => Promise<ResetReward | null>;
   lang: Lang; meta: Meta; onChange: (m: Meta) => void; onClose: () => void; onLang: (l: Lang) => void;
 }) {
-  const [tab, setTab] = useState<'shop' | 'reroll' | 'color' | 'location'>('shop');
+  const [tab, setTab] = useState<'shop' | 'reroll' | 'color' | 'location' | 'reset'>('shop');
   const [flash, setFlash] = useState('');
 
   const deny = (id: string) => { sfx.select(); setFlash(id); setTimeout(() => setFlash(''), 320); };
@@ -93,7 +95,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang }: {
     const cost = shopCost(def, lv);
     if (meta.coins < cost) return deny(id);
     sfx.buy();
-    onChange({ ...meta, coins: meta.coins - cost, upgrades: { ...meta.upgrades, [id]: lv + 1 } });
+    onChange({ ...meta, coins: meta.coins - cost, shopSpent: shopSpent(meta) + cost, upgrades: { ...meta.upgrades, [id]: lv + 1 } });
   };
 
   const buyReroll = () => {
@@ -102,7 +104,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang }: {
     const cost = rerollCost(stock);
     if (meta.coins < cost) return deny('reroll');
     sfx.buy();
-    onChange({ ...meta, coins: meta.coins - cost, rerollStock: stock + 1 });
+    onChange({ ...meta, coins: meta.coins - cost, shopSpent: shopSpent(meta) + cost, rerollStock: stock + 1 });
   };
 
   const selectColor = (id: string) => {
@@ -110,7 +112,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang }: {
     if (meta.unlockedColors.includes(id)) { sfx.select(); onChange({ ...meta, colorId: id }); return; }
     if (meta.coins < def.cost) return deny(id);
     sfx.buy();
-    onChange({ ...meta, coins: meta.coins - def.cost, unlockedColors: [...meta.unlockedColors, id], colorId: id });
+    onChange({ ...meta, coins: meta.coins - def.cost, shopSpent: shopSpent(meta) + def.cost, unlockedColors: [...meta.unlockedColors, id], colorId: id });
   };
 
   const selectTheme = (id: string) => {
@@ -118,7 +120,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang }: {
     if (meta.unlockedThemes.includes(id)) { sfx.select(); onChange({ ...meta, themeId: id }); return; }
     if (meta.coins < def.cost) return deny(id);
     sfx.buy();
-    onChange({ ...meta, coins: meta.coins - def.cost, unlockedThemes: [...meta.unlockedThemes, id], themeId: id });
+    onChange({ ...meta, coins: meta.coins - def.cost, shopSpent: shopSpent(meta) + def.cost, unlockedThemes: [...meta.unlockedThemes, id], themeId: id });
   };
 
   const stock = meta.rerollStock || 0;
@@ -128,7 +130,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang }: {
   return (
     <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#04070f]/85 px-3 py-4 backdrop-blur-md">
       <div className="glass anim-in flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-cyan-400/25 shadow-[0_0_80px_rgba(56,245,224,0.12)]">
-        <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2 sm:px-4 sm:py-3">
           <h2 className="font-display text-lg font-black tracking-widest text-cyan-100 sm:text-xl">{t(lang, 'shopTitle')}</h2>
           <div className="flex items-center gap-2">
             <CoinPill coins={meta.coins} />
@@ -137,12 +139,13 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang }: {
           </div>
         </div>
 
-        <div className="flex gap-1 overflow-x-auto border-b border-white/10 px-3 pt-2">
-          {(['shop', 'reroll', 'color', 'location'] as const).map((id) => (
+        <div className="flex shrink-0 flex-wrap justify-center gap-1 border-b border-white/10 px-2 pt-2">
+          {(['shop', 'reroll', 'color', 'location', 'reset'] as const).map((id) => (
             <button
               key={id}
+              aria-pressed={tab === id}
               onClick={() => { sfx.select(); setTab(id); }}
-              className={`shrink-0 rounded-t-lg px-3.5 py-2 font-display text-[11px] font-bold tracking-widest transition ${tab === id ? 'bg-white/8 text-cyan-200' : 'text-slate-500 hover:text-slate-300'}`}
+              className={`shrink-0 rounded-t-lg px-2 py-2 sm:px-3.5 font-display text-[11px] font-bold tracking-widest transition ${tab === id ? 'bg-white/8 text-cyan-200' : 'text-slate-400 hover:text-slate-200'}`}
             >
               {t(lang, 'tab_' + id)}
               {id === 'reroll' && stock > 0 && (
@@ -152,7 +155,8 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang }: {
           ))}
         </div>
 
-        <div className="scroll-thin overflow-y-auto p-4">
+        <div key={tab} className="scroll-thin overflow-y-auto p-3 sm:p-4">
+          {tab === 'reset' && <ResetPanel lang={lang} meta={meta} signedIn={signedIn} onReset={onReset} />}
           {tab === 'shop' && (
             <div className="grid gap-2 sm:grid-cols-2">
               {SHOP.map((s) => {

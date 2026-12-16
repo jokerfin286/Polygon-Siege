@@ -14,7 +14,6 @@ const labels = {
     verified: 'Забег проверен. Предыдущий рекорд сохранён.',
     retry: 'Нет связи с рейтингом. Отправим результат повторно.',
     rejected: 'Сервер не подтвердил забег. Результат остался в личной истории.',
-    local: 'Этот забег учитывается только в личной истории.',
     limit: 'Достигнут лимит журнала. Этот результат останется в личной истории.',
   },
   en: {
@@ -22,7 +21,6 @@ const labels = {
     verified: 'Verified. Your previous record stands.',
     retry: 'Leaderboard offline. Will retry automatically.',
     rejected: 'Run could not be verified. Your personal history is unchanged by verification.',
-    local: 'This run counts towards your personal history only.',
     limit: 'Replay limit reached. This run counts towards personal history only.',
   },
 };
@@ -89,6 +87,7 @@ export function Leaderboard({ lang, scores, online, signedIn, status }: Props) {
   const entries = world ? board?.top : scores.map((s, i) => ({
     ...s, name: new Date(s.date).toLocaleDateString(lang), rank: i + 1, ms: Math.round(s.time * 1000),
   }));
+  const mine = world ? board?.mine : null;
   const message = !world ? t(lang, 'noRuns')
     : !online ? (ru ? 'Мировой рейтинг доступен в онлайн-версии игры.' : 'Open the online game for world rankings.')
     : failed ? (ru ? 'Не удалось загрузить рейтинг. Попробуй обновить.' : 'Could not load scores. Try refreshing.')
@@ -118,12 +117,14 @@ export function Leaderboard({ lang, scores, online, signedIn, status }: Props) {
         <span className="text-right">{ru ? 'Очки' : 'Score'}</span><span className="pl-3">{ru ? 'Форма' : 'Shape'}</span>
         <span className="text-right">{ru ? 'Ур.' : 'Lvl'}</span><span className="text-right">{ru ? 'Время' : 'Time'}</span>
       </div>
-      {entries.map((row, i) => <Row key={world ? row.name : i} row={row} lang={lang} />)}
+      {entries.map((row, i) => <Row key={world ? row.name : i} row={row} lang={lang} mine={mine?.name === row.name} />)}
     </div> : <p role="status" className="px-4 pb-4 pt-2 text-center text-xs text-slate-400">{message}</p>}
-    {world && board && (board.mine ? <Row row={board.mine} lang={lang} mine /> :
+    {world && board && (mine
+      ? !board.top.some(row => row.name === mine.name) && <Row row={mine} lang={lang} mine />
+      :
       <p className="border-t border-cyan-300/15 bg-cyan-300/5 px-4 py-3 text-xs text-slate-300">
         <b className="text-cyan-200">{ru ? 'Моё место' : 'My rank'} · </b>
-        {signedIn ? (ru ? 'Заверши рейтинговый забег основной игры.' : 'Finish a ranked main game run.')
+        {signedIn ? (ru ? 'Заверши забег в обычном режиме.' : 'Finish a run in normal mode.')
           : (ru ? 'Войди в аккаунт для участия в рейтинге основной игры.' : 'Sign in to rank in the main game.')}
       </p>)}
   </section>;

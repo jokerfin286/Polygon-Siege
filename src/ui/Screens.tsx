@@ -77,6 +77,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
   return (
     <div className="absolute inset-0 flex items-center justify-center overflow-hidden px-3 py-4">
       <div className="glass scroll-thin anim-in max-h-full w-full max-w-4xl overflow-y-auto rounded-3xl border border-cyan-400/20 p-5 shadow-[0_0_80px_rgba(56,245,224,0.12)] sm:p-8">
+        {eventCard}
         <div className="text-center">
           <div className="mb-1 font-display text-[10px] tracking-[0.35em] text-cyan-300/70">
             {t(lang, 'tagline', { n: TOTAL_TIERS })}
@@ -105,7 +106,6 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
             </span>
           </button>
           {options}
-          {eventCard}
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               onClick={onShop}

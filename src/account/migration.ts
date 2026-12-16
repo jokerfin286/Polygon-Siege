@@ -1,3 +1,4 @@
+import { sameReset } from '../game/meta.ts';
 import { hasProgress, preserveWinter, type Progress } from './progress.ts';
 
 declare const __ACCOUNT_SITE__: string;
@@ -18,6 +19,7 @@ export function migrationRoute(url: URL, site: string, legacy: () => boolean) {
 // scores across both devices, including older rows that predate run IDs.
 export function importProgress(current: Progress, chosen: Progress): Progress {
   if (!hasProgress(current)) return chosen;
+  if (current.meta.lastReset && !sameReset(current.meta, chosen.meta)) return current;
   const seen = new Set<string>();
   const scores = [...current.scores, ...chosen.scores].sort((a, b) => b.score - a.score).filter(row => {
     const key = row.runId ?? JSON.stringify([row.date, row.score, row.time, row.level, row.shape, row.kills]);

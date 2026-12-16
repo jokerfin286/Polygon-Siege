@@ -1,10 +1,11 @@
-import { randomBytes, randomUUID, createHash, timingSafeEqual, scrypt } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID, createHash, timingSafeEqual, scrypt } from 'node:crypto';
 import { promisify } from 'node:util';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { isIP } from 'node:net';
+import { resetPurchases, sameReset } from '../src/game/meta.ts';
 import { ranking } from './ranking.mjs';
 import { loginPattern, passwordMin, passwordMax, readProgress, preserveWinter, maxSaveBytes } from '../src/account/progress.ts';
 
@@ -16,7 +17,7 @@ const appRoot = fileURLToPath(new URL('../', import.meta.url));
 const defaultDb = resolve(appRoot, 'data', 'polygon.sqlite');
 const sessionSeconds = 30 * 24 * 3600;
 const authPaths = new Set(['/api/login', '/api/register']);
-const paths = new Set([...authPaths, '/api/session', '/api/logout', '/api/progress',
+const paths = new Set([...authPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset',
   '/api/leaderboard', '/api/runs/start', '/api/runs/finish']);
 
 function send(res, status, body) {
@@ -150,9 +151,31 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       if (response.error) return fail(response.error === 'busy' ? 503 : 400, response.error);
       return send(res, 200, response);
     }
+    const previous = account(id);
+    if (route === '/api/shop/reset') {
+      // Only a synchronized account may trade its current inventory. The client
+      // chooses neither the spending basis nor the reward. A lost reply can
+      // safely retry the same operation, even if the player now owns new items.
+      if (typeof data.requestId !== 'string' || !/^[a-z0-9-]{1,80}$/i.test(data.requestId) ||
+          !Number.isSafeInteger(data.revision) || !previous.progress) return fail(400, 'badSave');
+      if (previous.progress.meta.lastReset?.id === data.requestId) return send(res, 200, previous);
+      if (previous.revision !== data.revision) return send(res, 409, { error: 'conflict', latest: previous });
+      const meta = resetPurchases(previous.progress.meta, data.requestId, randomInt(100));
+      if (!meta) return fail(400, 'badSave');
+      const next = JSON.stringify({ ...previous.progress, meta });
+      const result = update.run(next, clock(), id, data.revision);
+      const latest = account(id);
+      if (!result.changes) return send(res, 409, { error: 'conflict', latest });
+      return send(res, 200, latest);
+    }
     const progress = readProgress(data.progress);
     if (!progress || !Number.isSafeInteger(data.revision) || data.revision < 0) return fail(400, 'badSave');
-    const canonical = readProgress(preserveWinter(progress, account(id).progress));
+    // A stale tab, an old offline queue or a pre-reset file must never
+    // resurrect the surrendered inventory via ordinary snapshot writes.
+    if (previous.progress?.meta.lastReset && !sameReset(progress.meta, previous.progress.meta)) {
+      return send(res, 409, { error: 'conflict', latest: previous });
+    }
+    const canonical = readProgress(preserveWinter(progress, previous.progress));
     const json = JSON.stringify(canonical);
     const result = update.run(json, clock(), id, data.revision);
     const latest = account(id);

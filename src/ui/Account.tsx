@@ -6,6 +6,7 @@ import { blankProgress, hasProgress, loginPattern, maxSaveBytes, passwordMax, pa
 import { CloudSave } from '../account/sync';
 import { t, type Lang } from '../i18n';
 import { accountSite, importProgress, pages, transferUrl } from '../account/migration';
+import { sameReset } from '../game/meta';
 import { importGuest } from '../game/storage';
 
 interface Props {
@@ -85,6 +86,7 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
   const onServer = location.origin === accountSite && available;
   const current = cloud?.progress ?? guest;
   const setup = cloud && !cloud.progress;
+  const oldShop = !setup && !!(imported && current.meta.lastReset && !sameReset(current.meta, imported.meta));
   const expired = view?.status === 'expired';
   const registration = mode === 'register';
   useEffect(() => {
@@ -161,6 +163,7 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
 
   function useImport(data: Progress) {
     if (cloud?.dirty) return setError('unsynced');
+    if (oldShop) return setError('badSave');
     const chosen = setup ? data : importProgress(current, data);
     if (cloud) {
       if (setup) begin(chosen);
@@ -192,7 +195,7 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
       }
       const latest = await api.session();
       if (latest.user.id !== cloud.user.id) throw new AccountError('different');
-      if (latest.revision !== cloud.snapshotRevision) onSwitch(new CloudSave(latest));
+      if (latest.revision !== cloud.snapshotRevision || cloud.snapshot().status === 'offline') onSwitch(new CloudSave(latest));
       else setChecked(true);
     });
   }
@@ -248,7 +251,10 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
           {exportButton(current)}
         </>}
         <p className="text-xs text-slate-300">{ru ? 'Старые рекорды останутся личными.' : 'Old scores stay private.'}</p>
-        <button className={primary} onClick={() => useImport(imported)}>{cloud ? c.useFile : (ru ? 'Сохранить для гостя на этом устройстве' : 'Save as guest on this device')}</button>
+        {oldShop && <p role="alert" className="text-sm text-amber-200">{ru
+          ? 'У этой копии другая история сбросов. Чтобы не восстановить отданные покупки, выбери файл после последнего сброса.'
+          : 'This save has a different reset history. Choose a file from after your latest reset to avoid restoring surrendered purchases.'}</p>}
+        <button className={primary} disabled={oldShop} onClick={() => useImport(imported)}>{cloud ? c.useFile : (ru ? 'Сохранить для гостя на этом устройстве' : 'Save as guest on this device')}</button>
         <button className={secondary} onClick={() => setImported(null)}>{ru ? 'Отмена' : 'Cancel'}</button>
       </> : !cloud || expired ? <>
         {!expired && location.hash === '#from-pages' && loadSave}
@@ -301,7 +307,10 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
         <h3 className="font-bold text-amber-200">{c.choose}</h3>
         <p className="text-sm text-slate-300">{c.conflictInfo}</p>
         <Summary data={cloud.progress!} label={c.local} lang={lang} />
-        <button className={secondary} onClick={() => void act(() => cloud.chooseDevice())}>{c.keepLocal}</button>
+        {cloud.staleInventory && <p className="text-sm text-amber-200">{ru
+          ? 'На другом устройстве уже сбросили покупки. Скачай местную копию для архива и выбери облачное сохранение.'
+          : 'The shop was reset on another device. Export this device’s copy for your records and choose the cloud save.'}</p>}
+        <button className={secondary} disabled={cloud.staleInventory} onClick={() => void act(() => cloud.chooseDevice())}>{c.keepLocal}</button>
         <Summary data={view.conflict.progress!} label={c.server} lang={lang} />
         <button className={secondary} onClick={() => {
           const pending = cloud.progress;

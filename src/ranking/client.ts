@@ -3,7 +3,7 @@ import type { CloudSave } from '../account/sync.ts';
 import type { RunResult } from '../game/storage.ts';
 import { rules, summary, type Proof, type Ticket } from './run.ts';
 
-export type RankStatus = 'pending' | 'best' | 'verified' | 'retry' | 'rejected' | 'local' | 'limit';
+export type RankStatus = 'pending' | 'best' | 'verified' | 'retry' | 'rejected' | 'limit';
 
 export async function startRanked(cloud: CloudSave): Promise<Ticket> {
   await cloud.flush();

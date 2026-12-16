@@ -1122,15 +1122,18 @@ function drawHUD(g: Game, ctx: CanvasRenderingContext2D, t: number) {
 
   // ---- score (top centre) ----
   ctx.textAlign = 'center';
-  ctx.font = `800 34px ${MONO}`;
-  ctx.fillStyle = 'rgba(0,0,0,0.45)';
-  const scoreWidth = Math.max(90, W - 228);
-  ctx.fillText(fmt(g.score), W / 2 + 2, 44, scoreWidth);
-  ctx.fillStyle = '#eaf6ff';
-  ctx.fillText(fmt(g.score), W / 2, 42, scoreWidth);
-  ctx.font = `700 11px ${FONT}`;
-  ctx.fillStyle = 'rgba(160,200,240,0.75)';
-  ctx.fillText(tr(g.lang, 'hud_score'), W / 2, 58);
+  // In the event, the accessible countdown occupies the score slot.
+  if (!g.winterMode) {
+    ctx.font = `800 34px ${MONO}`;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    const scoreWidth = Math.max(90, W - 228);
+    ctx.fillText(fmt(g.score), W / 2 + 2, 44, scoreWidth);
+    ctx.fillStyle = '#eaf6ff';
+    ctx.fillText(fmt(g.score), W / 2, 42, scoreWidth);
+    ctx.font = `700 11px ${FONT}`;
+    ctx.fillStyle = 'rgba(160,200,240,0.75)';
+    ctx.fillText(tr(g.lang, 'hud_score'), W / 2, 58);
+  }
   if (g.combo > 1) {
     const k = Math.min(1, g.comboT / (2.1 * (1 + (g.stats?.comboPow || 0) * 0.5)));
     ctx.font = `800 ${18 + Math.min(12, g.combo * 0.4)}px ${FONT}`;
@@ -1151,7 +1154,8 @@ function drawHUD(g: Game, ctx: CanvasRenderingContext2D, t: number) {
   ctx.fillText(`${fmtTime(g.elapsed)}   ${tr(g.lang, 'hud_lv', { n: g.level })}`, pad, pad + 32);
   ctx.fillStyle = '#e2bb79';
   ctx.font = `700 11px ${FONT}`;
-  const progress = g.endless ? tr(g.lang, 'endlessMode') : tr(g.lang, 'hud_bosses', { n: g.bossesCleared, total: BOSS_IDS.length });
+  const progress = g.winterMode ? tr(g.lang, 'bnr_survive')
+    : g.endless ? tr(g.lang, 'endlessMode') : tr(g.lang, 'hud_bosses', { n: g.bossesCleared, total: BOSS_IDS.length });
   ctx.fillText(progress, pad, pad + 50, Math.max(92, W / 2 - 88));
 
   // ---- hp bar (bottom-left) ----
