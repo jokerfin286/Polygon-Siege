@@ -1,0 +1,44 @@
+.profile-awards { min-width: 0; }
+.profile-awards h3 {
+  color: #f5f8ff; font-size: 21px; line-height: 1.3; font-weight: 700;
+  letter-spacing: -.025em; margin: 0;
+}
+.profile-awards > p { color: #a4bbd3; font-size: 14px; margin: 12px 0; }
+.profile-award-row {
+  position: relative; display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: center; gap: 8px clamp(8px, 2.2vw, 36px); margin: 14px auto 0;
+}
+.profile-award {
+  width: 56px; height: 56px; display: grid; place-items: center; color: #a6f6ff;
+  background: transparent; padding: 1px; border: 0; border-radius: 10px; cursor: pointer;
+  touch-action: manipulation;
+}
+.profile-award svg { display: block; width: 100%; height: auto; }
+.profile-award-trail { color: #72edc2; }
+.profile-award-common { color: #ffa65a; }
+.profile-award-rare { color: #57f7ee; }
+.profile-award-epic { color: #caa3ff; }
+.profile-award-legendary { color: #ffd576; }
+.profile-award:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.profile-award:hover svg, .profile-award:focus-visible svg { filter: drop-shadow(0 0 6px currentColor); }
+.profile-award-tip {
+  --half: min(50%, 184px);
+  --center: clamp(var(--half), var(--award-x), 100% - var(--half));
+  position: absolute; z-index: 4; left: calc(var(--center) - var(--half)); width: min(100%, 368px);
+  box-sizing: border-box; margin-bottom: 8px; padding: 9px 16px 11px; border: 1px solid #45cddd;
+  border-radius: 14px; color: #e8f4ff; background: #041019; font-size: 14px; line-height: 1.4;
+  text-align: left; box-shadow: 0 8px 26px #0005; overflow-wrap: anywhere;
+}
+.profile-award-tip strong { display: block; color: #94fbff; font-size: 16px; margin-bottom: 2px; }
+.profile-award-tip::after {
+  content: ''; position: absolute; width: 11px; height: 11px; bottom: -6px;
+  left: clamp(14px, var(--arrow-x), 100% - 14px); transform: translateX(-50%) rotate(45deg);
+  background: #041019; border-right: 1px solid #45cddd; border-bottom: 1px solid #45cddd;
+}
+@media (max-width: 600px) {
+  .profile-awards h3 { font-size: 17px; }
+  .profile-award { width: 44px; height: 44px; }
+  .profile-award-row { margin-top: 8px; gap: 6px 10px; }
+  .profile-award-tip { padding: 8px 12px; font-size: 13px; }
+  .profile-award-tip strong { font-size: 14px; }
+}

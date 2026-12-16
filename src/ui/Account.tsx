@@ -8,6 +8,9 @@ import { t, type Lang } from '../i18n';
 import { accountSite, importProgress, pages, transferUrl } from '../account/migration';
 import { sameReset, type Meta } from '../game/meta';
 import { importGuest } from '../game/storage';
+import { ProfileStats, ProfileRuns } from '../ProfileStats';
+import { ProfileAwards } from '../ProfileAwards';
+import '../profile-shell.css';
 
 interface Props {
   lang: Lang;
@@ -50,31 +53,6 @@ export function ProfileButton({ lang, cloud, open }: Pick<Props, 'lang' | 'cloud
   </button>;
 }
 
-function ProfileRewards({ lang, meta, changeTitle }: { lang: Lang; meta: Meta; changeTitle: (enabled: boolean) => void }) {
-  const c = copy(lang);
-  const earnedWinter = meta.winter2026 === true;
-  return <section aria-labelledby="profile-medals" className="space-y-3 rounded-2xl border border-white/10 bg-black/25 p-3.5">
-    <h3 id="profile-medals" className="text-sm font-bold text-cyan-200">{c.medals}</h3>
-    {earnedWinter ? <ul>
-      <li className="flex items-center gap-3 rounded-xl border border-amber-300/20 bg-amber-300/5 p-2.5">
-        <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-amber-300/35 bg-amber-300/10 text-lg text-amber-200">✦</span>
-        <span className="min-w-0"><strong className="block text-sm text-amber-100">{c.winterMedal}</strong>
-          <span className="block text-xs text-slate-400">{c.winterAchievement}</span></span>
-      </li>
-    </ul> : <p className="text-sm text-slate-400">{c.noMedals}</p>}
-    {earnedWinter && <>
-      <label className="block text-sm font-semibold text-slate-100">{c.titleChoice}
-        <select className={field} value={meta.winterTitle ? 'winter' : ''} aria-describedby="profile-title-privacy"
-          onChange={event => changeTitle(event.currentTarget.value === 'winter')}>
-          <option value="">{c.noTitle}</option>
-          <option value="winter">{c.winterTitle}</option>
-        </select>
-      </label>
-      <p className="text-xs text-slate-400" id="profile-title-privacy">{c.privateTitle}</p>
-    </>}
-  </section>;
-}
-
 function Summary({ lang, data, label }: { lang: Lang; data: Progress; label: string }) {
   const c = copy(lang);
   const ranks = Object.values(data.meta.upgrades).reduce((a,b) => a+b, 0);
@@ -107,6 +85,7 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [checked, setChecked] = useState(false);
+  const [showSaves, setShowSaves] = useState(false);
   const [imported, setImported] = useState<Progress | null>(null);
   const source = useRef<Window | null>(null);
   const [waiting, setWaiting] = useState(false);
@@ -136,8 +115,12 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
   }, [onServer]);
   useEffect(() => {
     const modal = dialog.current!;
+    const opener = document.activeElement;
     modal.showModal();
-    return () => modal.close();
+    return () => {
+      modal.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
   }, []);
 
   async function act(work: () => Promise<void>) {
@@ -247,6 +230,79 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
       }} />
     </label>
   </div>;
+  // Keep the native dialog mounted when switching between profile, import,
+  // conflicts and session recovery, so browser focus trapping stays intact.
+  if (available && cloud?.progress && !imported && !expired && view && !view.conflict) {
+    const meta = current.meta;
+    const equipped = !!(meta.winter2026 && meta.winterTitle);
+    const savesLabel = ru ? 'Синхронизация и сохранения' : 'Sync and saves';
+    const state = view.status === 'synced' ? 'ok' : view.status === 'saving' ? 'busy' : 'error';
+    return <dialog ref={dialog} aria-labelledby="account-title" className="ps-profile-overlay"
+      onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}
+      onClick={e => { if (!busy && e.target === e.currentTarget) onClose(); }}>
+      <div className="ps-profile">
+        <header className="ps-profile-head">
+          <ProfileIcon />
+          <h2 id="account-title">{c.title}</h2>
+          <button type="button" className="ps-profile-close" disabled={busy} onClick={onClose} aria-label={c.close}>×</button>
+        </header>
+        <div className="ps-profile-identity">
+          <div className="ps-profile-avatar" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+              <path d="M20 2h24l18 18v24L44 62H20L2 44V20Z" />
+            </svg>
+          </div>
+          <div className="ps-profile-name">
+            <h3>{cloud.user.login}</h3>
+            {meta.winter2026 ? <label className="ps-profile-title">
+              {equipped && <span aria-hidden="true">❄︎</span>}
+              <select aria-label={c.titleChoice} aria-describedby="profile-title-privacy" disabled={busy}
+                value={equipped ? 'winter' : ''} onChange={event => {
+                  const enabled = event.currentTarget.value === 'winter';
+                  const latest = cloud.progress?.meta;
+                  if (!latest?.winter2026 || enabled === !!latest.winterTitle) return;
+                  const next = { ...latest };
+                  if (enabled) next.winterTitle = true;
+                  else delete next.winterTitle;
+                  onProfileChange(next);
+                }}>
+                <option value="">{c.noTitle}</option>
+                <option value="winter">{c.winterTitle}</option>
+              </select>
+              <span className="sr-only" id="profile-title-privacy">{c.privateTitle}</span>
+            </label> : <p className="mt-1 text-sm text-slate-400">{c.noTitle}</p>}
+          </div>
+          <button type="button" className="ps-profile-sync" data-state={state} aria-expanded={showSaves}
+            aria-controls="profile-saves" title={savesLabel} disabled={busy}
+            onClick={() => setShowSaves(value => !value)}>
+            <span aria-live="polite">{c[view.status]}</span>
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor">
+              <path d={showSaves ? 'm3 10 5-5 5 5' : 'm3 6 5 5 5-5'} strokeWidth="1.5" />
+            </svg>
+          </button>
+        </div>
+        <fieldset id="profile-saves" hidden={!showSaves} disabled={busy}
+          className="mb-4 min-w-0 space-y-3 rounded-xl border border-cyan-300/15 p-3">
+          <legend className="px-2 text-sm text-cyan-200">{savesLabel}</legend>
+          <p className="text-xs text-slate-300">{c.saved} · {view.updatedAt ? new Date(view.updatedAt).toLocaleString(lang) : c.never}</p>
+          <p className="text-sm text-slate-300">{c.ready}</p>
+          <button className={primary} onClick={sync}>{busy ? c.waiting : checked ? c.upToDate : c.sync}</button>
+          {loadSave}
+          {exportButton(current)}
+        </fieldset>
+        <ProfileStats lang={lang} data={current} />
+        <ProfileAwards lang={lang} meta={meta} />
+        <ProfileRuns lang={lang} data={current} />
+        {error && <p role="alert" className="mt-3 text-sm text-rose-300">{problem(lang, error)}</p>}
+        {error === 'different' && <button className={secondary + ' mt-3'} onClick={() => onSwitch(null)}>{c.returnGuest}</button>}
+        <footer className="ps-profile-foot">
+          <button type="button" className="ps-profile-signout" disabled={busy} onClick={logout}>{c.logout}</button>
+          <button type="button" className="ps-profile-done" disabled={busy} onClick={onClose}>{ru ? 'Готово' : 'Done'}</button>
+        </footer>
+      </div>
+    </dialog>;
+  }
+
   return <dialog ref={dialog} aria-labelledby="account-title" onCancel={e => { e.preventDefault(); if (!busy && !setup) onClose(); }}
     className="glass anim-in scroll-thin m-auto max-h-[92dvh] w-[min(26rem,94vw)] overflow-y-auto rounded-3xl border border-cyan-300/25 p-5 text-slate-100 backdrop:bg-[#030813]/85 backdrop:backdrop-blur-sm sm:p-6">
     <header className="mb-4 flex items-center justify-between gap-2">
@@ -352,26 +408,7 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
           onSwitch(next);
         }}>{c.keepCloud}</button>
         {exportButton(cloud.progress!)}
-      </> : <>
-        <ProfileRewards lang={lang} meta={current.meta} changeTitle={enabled => {
-          const latest = cloud.progress?.meta;
-          if (!latest?.winter2026 || enabled === !!latest.winterTitle) return;
-          const next = { ...latest };
-          if (enabled) next.winterTitle = true;
-          else delete next.winterTitle;
-          onProfileChange(next);
-        }} />
-        <Summary data={cloud.progress!} label={c.progress} lang={lang} />
-        <div role="status" className="rounded-xl bg-white/5 p-3 text-sm text-slate-300">
-          <div className={view?.status === 'synced' ? 'text-emerald-300' : 'text-amber-200'}>{view && c[view.status]}</div>
-          <div className="mt-1 text-xs">{c.saved} · {view?.updatedAt ? new Date(view.updatedAt).toLocaleString(lang) : c.never}</div>
-        </div>
-        <p className="text-sm text-slate-300">{c.ready}</p>
-        <button className={primary} onClick={sync}>{busy ? c.waiting : checked ? c.upToDate : c.sync}</button>
-        {loadSave}
-        {exportButton(cloud.progress!)}
-        <button className={secondary} onClick={logout}>{c.logout}</button>
-      </>}
+      </> : null}
     </fieldset>
     {error && <p role="alert" className="mt-3 text-sm font-semibold text-rose-300">{error === 'storage' ? t(lang, 'saveUnavailable') : problem(lang, error)}</p>}
     {error === 'different' && <button className={secondary + ' mt-3'} onClick={() => onSwitch(null)}>{c.returnGuest}</button>}
