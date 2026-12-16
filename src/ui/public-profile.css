@@ -1,0 +1,113 @@
+.ps-public-profile {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  width: min(32rem, calc(100vw - 24px));
+  min-width: 0;
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: clamp(14px, 4vw, 29px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  text-align: start;
+  color: #f4f7ff;
+  background: linear-gradient(158deg, #112239, #0b1528 65%, #080f1c);
+  border: 1px solid #28738e;
+  border-radius: 20px;
+  box-shadow: 0 12px 64px #010811c9, 0 0 48px #22e8f213;
+  font: 500 1rem/1.35 "Segoe UI", system-ui, sans-serif;
+  scrollbar-color: #3a647e transparent;
+}
+.ps-public-profile::backdrop {
+  background: radial-gradient(ellipse at 50% 40%, #0522348c, #020a15d9);
+}
+.ps-public-profile-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #315675;
+}
+.ps-public-profile-head > svg {
+  flex: none;
+  width: 31px;
+  height: 31px;
+  color: #83f5fc;
+}
+.ps-public-profile-head h2 {
+  margin: 0 auto 0 0;
+  font-size: clamp(18px, 5vw, 24px);
+  font-weight: 650;
+}
+.ps-public-profile-close, .ps-public-profile-done, .ps-public-profile-refresh {
+  flex: none;
+  min-height: 44px;
+  border: 1px solid #35566d;
+  border-radius: 10px;
+  color: #f4f7ff;
+  background: #102236;
+  cursor: pointer;
+}
+.ps-public-profile-close { width: 44px; font-size: 23px; line-height: 1; }
+.ps-public-profile-done { min-width: 96px; padding: 6px 14px; color: #93f5fa; border-color: #20768c; background: #123143; }
+.ps-public-profile button:focus-visible { outline: 2px solid #9af4ff; outline-offset: 2px; }
+@media (hover: hover) {
+  .ps-public-profile button:hover { background-color: #1a3e53; }
+}
+.ps-public-profile-name {
+  margin: 15px 0 13px;
+  font-size: clamp(20px, 5vw, 27px);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.ps-public-profile-metrics, .ps-public-profile-run {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid #314963;
+  border-radius: 12px;
+  background: #091626;
+  text-align: center;
+}
+.ps-public-profile-run {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, .8fr) minmax(0, 1fr);
+  margin-top: 10px;
+}
+.ps-public-profile dl div { min-width: 0; padding: 9px 5px; }
+.ps-public-profile dl div + div { border-inline-start: 1px solid #34506a; }
+.ps-public-profile dt { color: #b7c8e3; font-size: .79rem; }
+.ps-public-profile dd {
+  margin-top: .18rem;
+  color: #eef5ff;
+  font-size: .95rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ps-public-profile-metrics dd {
+  color: #ffe78c;
+  font-size: clamp(19px, 5vw, 26px);
+}
+.ps-public-profile-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 15px; }
+.ps-public-profile-refresh { padding: 6px 12px; }
+.ps-public-profile-refresh[aria-disabled="true"] { opacity: .7; cursor: default; }
+.ps-public-profile-status,
+.ps-public-profile-missing {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #354c65;
+  border-radius: 9px;
+  color: #c5d5ef;
+  background: #0c1a2c;
+  font-size: .9rem;
+}
+.ps-public-profile-status:empty { display: none; }
+@media (max-width: 360px) {
+  .ps-public-profile-head { gap: 7px; }
+  .ps-public-profile-head > svg { width: 25px; height: 25px; }
+  .ps-public-profile dl div { padding-inline: 3px; }
+}
+@media (forced-colors: active) {
+  .ps-public-profile dd { color: CanvasText !important; }
+}

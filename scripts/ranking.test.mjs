@@ -82,10 +82,11 @@ test('Main game only, two devices, lost receipt, lower score, private data and r
       return data;
     };
   };
-  const first = device(), second = device(), guest = device();
+  const first = device(), second = device(), other = device(), guest = device();
   const credentials = { login: 'Orbit', password: randomUUID() };
   const { user } = await first('register', credentials);
   await second('login', credentials);
+  const { user: otherUser } = await other('register', { login: 'OtherPilot', password: randomUUID() });
   const old = blankProgress();
   old.best = 13_000_000;
   old.meta.rerollStock = 1;
@@ -119,7 +120,11 @@ test('Main game only, two devices, lost receipt, lower score, private data and r
   const { score, shape, level, ms } = runs[0].outcome;
   assert.deepEqual(board.mine, { name: credentials.login, score, shape, level, ms, rank: 1 });
   assert.deepEqual(board.top[0], board.mine);
-  assert.deepEqual(await guest('leaderboard'), { top: board.top, mine: null });
+  assert.deepEqual(Object.keys(board.top[0]).sort(), ['level', 'ms', 'name', 'rank', 'score', 'shape']);
+  const peek = { userId: user.id, login: user.login };
+  assert.deepEqual(await guest('leaderboard', peek), { top: board.top, mine: null });
+  assert.deepEqual(await other('leaderboard', peek), { top: board.top, mine: null });
+  assert.deepEqual(await second('leaderboard', { userId: otherUser.id, login: otherUser.login }), board);
   assert.equal((await first('session')).progress.best, old.best);
   const check = spawnSync(process.execPath, ['server/review.mjs', credentials.login], {
     encoding: 'utf8', env: { ...process.env, POLYGON_DB: database, RAILWAY_PROJECT_ID: '', RAILWAY_SERVICE_ID: '' },

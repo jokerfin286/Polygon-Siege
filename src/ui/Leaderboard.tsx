@@ -1,12 +1,31 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { request } from '../account/api';
 import { SHAPES } from '../game/defs';
 import type { ScoreRow } from '../game/storage';
 import { shapeName, t, type Lang } from '../i18n';
 import type { RankStatus } from '../ranking/client';
+import { PublicProfile, type PublicProfileEntry } from './PublicProfile';
 
-type Entry = { rank: number; name: string; score: number; shape: string; level: number; ms: number };
+type Entry = PublicProfileEntry;
 type Board = { top: Entry[]; mine: Entry | null };
+
+// Project only fields already displayed in the verified public leaderboard.
+function readEntry(value: unknown): Entry {
+  if (!value || typeof value !== 'object') throw new Error('Invalid leaderboard row');
+  const { rank, name, score, shape, level, ms } = value as Partial<Entry>;
+  if (typeof name !== 'string' || name.length < 1 || name.length > 40 ||
+      typeof shape !== 'string' || !Object.prototype.hasOwnProperty.call(SHAPES, shape) ||
+      ![rank, score, level, ms].every(n => Number.isSafeInteger(n) && Number(n) >= 0) ||
+      !rank || !level) throw new Error('Invalid leaderboard row');
+  return { rank, name, score: score!, shape, level, ms: ms! };
+}
+
+function readBoard(value: unknown): Board {
+  if (!value || typeof value !== 'object') throw new Error('Invalid leaderboard');
+  const { top, mine } = value as Partial<Board>;
+  if (!Array.isArray(top) || top.length > 100) throw new Error('Invalid leaderboard');
+  return { top: top.map(readEntry), mine: mine === null ? null : readEntry(mine) };
+}
 
 const labels = {
   ru: {
@@ -52,24 +71,38 @@ function duration(ms: number) {
 
 const grid = 'grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-2 px-2.5 sm:grid-cols-[3rem_minmax(0,1fr)_8.75rem_7.5rem_3rem_5.25rem] sm:px-4';
 
-function Row({ row, lang, mine = false }: { row: Entry; lang: Lang; mine?: boolean }) {
+function Row({ row, lang, mine = false, onOpen }: {
+  row: Entry; lang: Lang; mine?: boolean; onOpen?: (name: string, opener: HTMLButtonElement) => void;
+}) {
+  const detailsId = useId();
   const core = SHAPES[row.shape];
   const shape = shapeName(lang, row.shape, core.name);
-  return <div className={grid + ' tnum gap-y-0.5 py-2 text-xs sm:text-sm ' +
-    (mine ? 'border-t border-cyan-300/30 bg-cyan-400/10' : 'border-t border-white/5 even:bg-white/[0.025]')}>
+  const css = grid + ' tnum gap-y-0.5 py-2 text-xs sm:text-sm ' +
+    (mine ? 'border-t border-cyan-300/30 bg-cyan-400/10' : 'border-t border-white/5 even:bg-white/[0.025]');
+  const fields = <>
     <span className={'row-span-2 font-mono font-bold sm:row-span-1 ' +
       (row.rank === 1 ? 'text-amber-300' : row.rank <= 3 ? 'text-cyan-200' : 'text-slate-400')}>{row.rank}</span>
-    <div className="min-w-0">
-      {mine && <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">{lang === 'ru' ? 'Моё место' : 'My rank'}</div>}
-      <div className="truncate font-semibold text-slate-100" title={row.name}>{row.name}</div>
-    </div>
+    <span className="min-w-0">
+      {mine && <span className="block text-[10px] font-bold uppercase tracking-wider text-cyan-300">{lang === 'ru' ? 'Моё место' : 'My rank'}</span>}
+      <span className={'block truncate font-semibold ' + (onOpen ? 'text-cyan-100 group-hover:underline group-focus-visible:underline' : 'text-slate-100')} title={row.name}>{row.name}</span>
+    </span>
     <span className="text-right font-bold text-amber-200">{row.score.toLocaleString(lang)}</span>
-    <div className="col-span-2 flex items-center justify-between gap-1 text-[11px] text-slate-400 sm:contents">
+    <span className="col-span-2 flex items-center justify-between gap-1 text-[11px] text-slate-400 sm:contents">
       <span className="truncate sm:pl-3 sm:text-xs" style={{ color: core.color }}>{shape}</span>
       <span className="sm:text-right"><span className="sm:hidden">{t(lang, 'lv')} </span>{row.level}</span>
       <span className="font-mono sm:text-right">{duration(row.ms)}</span>
-    </div>
-  </div>;
+    </span>
+  </>;
+  return onOpen ? <button type="button" className={css + ' group box-border min-h-11 w-full cursor-pointer text-left hover:bg-cyan-200/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-200'}
+    aria-haspopup="dialog" aria-describedby={detailsId}
+    aria-label={(lang === 'ru' ? 'Открыть публичный профиль: ' : 'Open public profile: ') + row.name}
+    onKeyDown={event => { if (event.key === ' ') event.stopPropagation(); }}
+    onClick={event => onOpen(row.name, event.currentTarget)}>{fields}
+    <span className="sr-only" id={detailsId}>{lang === 'ru'
+      ? `Место ${row.rank}. Очки ${row.score.toLocaleString(lang)}. ${shape}. Уровень ${row.level}. ${duration(row.ms)}`
+      : `Rank ${row.rank}. Score ${row.score.toLocaleString(lang)}. ${shape}. Level ${row.level}. ${duration(row.ms)}`}</span>
+  </button> :
+    <div className={css}>{fields}</div>;
 }
 
 interface Props {
@@ -85,15 +118,30 @@ export function Leaderboard({ lang, scores, online, signedIn, status }: Props) {
   const [world, setWorld] = useState(false);
   const [board, setBoard] = useState<Board | null>(null);
   const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [reload, setReload] = useState(0);
+  const [selection, setSelection] = useState<{ name: string; opener: HTMLButtonElement } | null>(null);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const worldButton = useRef<HTMLButtonElement>(null);
+  const refresh = () => setReload(x => x + 1);
+  const openPublic = (name: string, opener: HTMLButtonElement) => setSelection({ name, opener });
+  const switchBoard = (next: boolean) => {
+    if (world === next) return;
+    setWorld(next);
+    setBoard(null);
+    setSelection(null);
+    setFailed(false);
+  };
   useEffect(() => {
     if (!world || !online) return;
     let active = true;
     setFailed(false);
-    setBoard(null);
-    request('leaderboard', {}).then(data => {
+    setRefreshing(true);
+    request('leaderboard', {}).then(readBoard).then(data => {
       if (active) setBoard(data);
-    }).catch(() => { if (active) setFailed(true); });
+    }).catch(() => { if (active) setFailed(true); }).finally(() => {
+      if (active) setRefreshing(false);
+    });
     return () => { active = false; };
   }, [world, online, reload, status]);
 
@@ -101,16 +149,17 @@ export function Leaderboard({ lang, scores, online, signedIn, status }: Props) {
     ...s, name: new Date(s.date).toLocaleDateString(lang), rank: i + 1, ms: Math.round(s.time * 1000),
   }));
   const mine = world ? board?.mine : null;
+  const selectedEntry = board?.top.find(row => row.name === selection?.name) ?? null;
   const message = !world ? t(lang, 'noRuns')
     : !online ? (ru ? 'Мировой рейтинг доступен в онлайн-версии игры.' : 'Open the online game for world rankings.')
-    : failed ? (ru ? 'Не удалось загрузить рейтинг. Попробуй обновить.' : 'Could not load scores. Try refreshing.')
+    : failed && !board ? (ru ? 'Не удалось загрузить рейтинг. Попробуй обновить.' : 'Could not load scores. Try refreshing.')
     : !board ? (ru ? 'Загрузка…' : 'Loading…')
     : (ru ? 'В основной игре пока нет подтверждённых рекордов.' : 'No verified main game runs yet.');
 
   return <section aria-label={t(lang, 'highScores')} className="mt-5 overflow-hidden rounded-2xl border border-cyan-300/20 bg-[#050b18]/75">
     <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 sm:px-4">
       <div className="flex items-center rounded-xl border border-white/10 bg-black/30 p-1">
-        {[false, true].map(w => <button key={String(w)} aria-pressed={world === w} onClick={() => setWorld(w)}
+        {[false, true].map(w => <button key={String(w)} ref={w ? worldButton : undefined} aria-pressed={world === w} onClick={() => switchBoard(w)}
           className={'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition sm:px-5 sm:text-sm ' +
             (world === w ? 'bg-cyan-300/15 text-cyan-200 ring-1 ring-cyan-300/25' : 'text-slate-400 hover:text-white')}>
           {w && <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -121,16 +170,22 @@ export function Leaderboard({ lang, scores, online, signedIn, status }: Props) {
       </div>
       {world ? <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
         <span className="hidden sm:inline">{ru ? 'Основная игра' : 'Main game'} · </span>{ru ? 'Топ-100' : 'Top 100'}
-        {online && <button aria-label={ru ? 'Обновить' : 'Refresh'} className="h-8 w-8 rounded-lg border border-white/10 text-lg text-cyan-200 hover:bg-white/10" onClick={() => setReload(x => x + 1)}>↻</button>}
+        {online && <button type="button" ref={refreshButton} aria-label={ru ? 'Обновить' : 'Refresh'} className="h-8 w-8 rounded-lg border border-white/10 text-lg text-cyan-200 hover:bg-white/10" onClick={refresh}>↻</button>}
       </div> : <h3 className="text-xs font-bold text-amber-200">{t(lang, 'highScores')}</h3>}
     </div>
+    {world && !!board?.top.length && <p className="px-4 pb-2 text-xs text-slate-300">
+      {ru ? 'Нажми на строку игрока, чтобы открыть его публичную карточку.' : 'Select a row to open the player’s public profile.'}
+    </p>}
+    {world && failed && board && <p role="status" className="px-4 pb-2 text-xs text-amber-200">
+      {ru ? 'Не удалось обновить рейтинг. Показаны последние загруженные данные.' : 'Could not refresh the leaderboard. Showing the last loaded data.'}
+    </p>}
     {entries?.length ? <div className="scroll-thin max-h-[min(42dvh,22rem)] overflow-y-auto">
       <div className={grid + ' sticky top-0 z-10 hidden bg-[#111c2c] py-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 sm:grid'}>
         <span>#</span><span>{world ? (ru ? 'Игрок' : 'Player') : (ru ? 'Дата' : 'Date')}</span>
         <span className="text-right">{ru ? 'Очки' : 'Score'}</span><span className="pl-3">{ru ? 'Форма' : 'Shape'}</span>
         <span className="text-right">{ru ? 'Ур.' : 'Lvl'}</span><span className="text-right">{ru ? 'Время' : 'Time'}</span>
       </div>
-      {entries.map((row, i) => <Row key={world ? row.name : i} row={row} lang={lang} mine={mine?.name === row.name} />)}
+      {entries.map((row, i) => <Row key={world ? row.name : i} row={row} lang={lang} mine={mine?.name === row.name} onOpen={world ? openPublic : undefined} />)}
     </div> : <p role="status" className="px-4 pb-4 pt-2 text-center text-xs text-slate-400">{message}</p>}
     {world && board && (mine
       ? !board.top.some(row => row.name === mine.name) && <Row row={mine} lang={lang} mine />
@@ -140,5 +195,8 @@ export function Leaderboard({ lang, scores, online, signedIn, status }: Props) {
         {signedIn ? (ru ? 'Заверши забег в обычном режиме.' : 'Finish a run in normal mode.')
           : (ru ? 'Войди в аккаунт для участия в рейтинге основной игры.' : 'Sign in to rank in the main game.')}
       </p>)}
+    {world && online && selection && <PublicProfile lang={lang} entry={selectedEntry}
+      returnFocus={selection.opener} fallbackFocus={refreshButton.current ?? worldButton.current}
+      stale={failed} refreshing={refreshing} onRefresh={refresh} onClose={() => setSelection(null)} />}
   </section>;
 }
