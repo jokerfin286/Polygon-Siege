@@ -1,7 +1,7 @@
-// The event's verified simulation can run in a browser and in a Node worker
-// with different JS engine versions. Keep its nontrivial math on identical
+// Verified simulations can run in a browser and in a Node worker
+// with different JS engine versions. Keep nontrivial math on identical
 // operation sequences instead of relying on engine-specific libm functions.
-// Ordinary gameplay and its replay continue to use their original Math.
+// Winter and main rules v2 share these functions; legacy main rules v1 do not.
 const pi = Math.PI;
 const tau = 2 * pi;
 

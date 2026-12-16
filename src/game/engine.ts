@@ -9,6 +9,7 @@ import {
 } from './defs.ts';
 import { FX } from './fx.ts';
 import { winterMath } from './winterMath.ts';
+import { portableMainRules, type Ticket } from '../ranking/run.ts';
 import { sfx } from './sfx.ts';
 import { savePendingResult, settleResult, type RunResult } from './storage.ts';
 import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
@@ -318,7 +319,9 @@ export class Game {
   /* ------------------------------------------------ setup */
 
   winterMode = false;
-  private get math() { return this.winterMode ? winterMath : Math; }
+  private portableMain = false;
+  get usesPortableMath() { return this.winterMode || this.portableMain; }
+  private get math() { return this.usesPortableMath ? winterMath : Math; }
   winterWon = false;
   winterCrystals = 0;
   winterBossDefeated = false;
@@ -331,7 +334,8 @@ export class Game {
   private nextWinterBoss = WINTER_BOSS_TIMES[0] as number;
   private winterCasts = 0;
 
-  reset(ticket?: { runId: string; seed: number }, winter = false, modifier?: WinterModifier) {
+  reset(ticket?: Ticket, winter = false, modifier?: WinterModifier) {
+    this.portableMain = !winter && ticket?.rules === portableMainRules;
     this.winterMode = winter;
     this.winterModifier = winter ? modifier : undefined;
     this.winterWon = false;
@@ -1499,7 +1503,7 @@ export class Game {
         if (!e.pattern && e.atkT <= 0 && dist < 720) {
           e.pattern = e.atk === 'eclipseBoss'
             ? eclipsePattern(clamp(this.px - ux * 148, 94, this.worldW - 94), clamp(this.py - uy * 148, 94, this.worldH - 94))
-            : webPattern(this.px, this.py, this.math.atan2(uy, ux), e.enraged);
+            : webPattern(this.px, this.py, this.math.atan2(uy, ux), e.enraged, this.portableMain ? this.math : Math);
           e.state = 1;
           e.windup = e.pattern.duration;
         }
@@ -1524,7 +1528,7 @@ export class Game {
           sfx.shoot('beam');
         }
         this.fx.addShake(6);
-        if (patternHits(pattern, this.px, this.py, this.pr)) this.hurtPlayer(e.dmg, e.x, e.y);
+        if (patternHits(pattern, this.px, this.py, this.pr, this.portableMain ? this.math : Math)) this.hurtPlayer(e.dmg, e.x, e.y);
         break;
       }
       case 'gravityBoss': {

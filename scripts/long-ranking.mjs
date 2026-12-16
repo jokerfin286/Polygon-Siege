@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { headlessGame, replay } from '../server/replay.mjs';
-import { RunLog, command } from '../src/ranking/run.ts';
+import { RunLog, command, rules } from '../src/ranking/run.ts';
 import { buildStartConfig, newMeta, SHOP } from '../src/game/meta.ts';
 
 // Complete a real campaign by sending inputs only. No account or network is involved.
-const ticket = { runId: 'regression-endless', seed: 10 };
+const ticket = { runId: 'regression-endless', seed: 10, rules };
 const config = buildStartConfig({ ...newMeta(), upgrades: Object.fromEntries(SHOP.map(x => [x.id, x.max])) });
 const preferred = ['multi','dmg','hp','shieldmax','regen','pierce','rate','cd','orbit','salvage',
   'drone','armor','fire','shock','explode','companion','bastion','leech'];

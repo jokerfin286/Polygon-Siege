@@ -14,7 +14,7 @@ import { projectPublicProfile } from '../server/public-profile.mjs';
 import { buildStartConfig, newMeta } from '../src/game/meta.ts';
 import { blankProgress } from '../src/account/progress.ts';
 import { migrationRoute, importProgress, pages, transferUrl } from '../src/account/migration.ts';
-import { RunLog, command, radix, rules } from '../src/ranking/run.ts';
+import { RunLog, command, radix, legacyMainRules, rules } from '../src/ranking/run.ts';
 import { startRanked, Submissions } from '../src/ranking/client.ts';
 import { CloudSave } from '../src/account/sync.ts';
 
@@ -47,7 +47,7 @@ function play(ticket, offset = 0, loadout = config) {
 }
 
 test('Replay includes choices, dash, rerolls and touch-independent movement, rejects invalid endings', () => {
-  const ticket = { runId: randomUUID(), seed: 11 };
+  const ticket = { runId: randomUUID(), seed: 11, rules };
   const { proof } = play(ticket);
   assert.ok(proof.actions.some(n => n % radix === command.reroll));
   assert.deepEqual(replay(ticket, config, proof), proof.outcome);
@@ -147,7 +147,7 @@ test('Only a strictly higher verified result sets a world record; an earned rece
   const progress = blankProgress();
   progress.meta.rerollStock = 1;
   const samples = [11, 42, 99, 333, 809].map(seed => {
-    const { result } = play({ runId: randomUUID(), seed });
+    const { result } = play({ runId: randomUUID(), seed, rules });
     return { seed, score: result.score };
   }).sort((a, b) => a.score - b.score);
   const low = samples[0], mid = samples.find(n => n.score > low.score), high = samples.at(-1);
@@ -177,6 +177,29 @@ test('Only a strictly higher verified result sets a world record; an earned rece
   assert.deepEqual(await ranks.finish('a', first), { accepted: true, personalBest: false, worldRecord: true });
   assert.deepEqual(await ranks.finish('b', better), firstReceipt);
   assert.deepEqual(ranks.board().top.map(x => x.score), [high.score, mid.score]);
+});
+
+test('An already issued v1 ticket still finishes under its original rules', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('PRAGMA foreign_keys=ON; CREATE TABLE players(id TEXT PRIMARY KEY, login TEXT, login_key TEXT)');
+  db.prepare('INSERT INTO players VALUES (?,?,?)').run('legacy', 'LegacyPilot', 'legacypilot');
+  let now = Date.now();
+  const ranks = ranking(db, () => now);
+  const old = { runId: randomUUID(), seed: 11, rules: legacyMainRules };
+  const progress = blankProgress();
+  progress.meta.rerollStock = 1;
+  const account = { user: { id: 'legacy' }, revision: 1, progress };
+  db.prepare('INSERT INTO main_runs (id,player_id,started,rules,seed,config) VALUES (?,?,?,?,?,?)')
+    .run(old.runId, account.user.id, now, old.rules, old.seed, JSON.stringify(config));
+  const { proof } = play(old, 0, config);
+  assert.ok(proof.outcome.score > 0);
+  now += Math.ceil(proof.ticks * 1000 / 60) + 3000;
+  assert.deepEqual(await ranks.finish('legacy', { mode: 'main', ...proof }),
+    { accepted: true, personalBest: true, worldRecord: true });
+  assert.equal(ranks.board('legacy').mine.score, proof.outcome.score);
+  assert.deepEqual(ranks.start(account, { mode: 'main', rules: legacyMainRules, revision: 1 }), { error: 'badRun' });
+  assert.equal(ranks.start(account, { mode: 'main', rules, revision: 1 }).rules, rules);
 });
 
 test('Shared places, exactly 100 entries and pinned own place below the cut', () => {
@@ -289,7 +312,7 @@ test('Ranked start flushes queued progress and binds the immutable server loadou
   const user = { id: 'ranked-player', login: 'Racer' };
   const blank = blankProgress();
   const paid = { ...blank, meta: { ...blank.meta, upgrades: { s_hp: 2 }, rerollStock: 1 } };
-  const ticket = { runId: randomUUID(), seed: 11 };
+  const ticket = { runId: randomUUID(), seed: 11, rules };
   const account = { user, revision: 1, updatedAt: 0, progress: blank };
   let release;
   const wait = new Promise(resolve => { release = resolve; });

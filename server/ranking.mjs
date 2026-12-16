@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
 import { buildStartConfig } from '../src/game/meta.ts';
-import { hz, rules } from '../src/ranking/run.ts';
+import { hz, legacyMainRules, rules } from '../src/ranking/run.ts';
 import { validProof } from './replay.mjs';
 
 const week = 7 * 86400_000;
@@ -67,7 +67,7 @@ export function ranking(db, clock) {
       db.prepare(`DELETE FROM main_runs WHERE started<? AND id NOT IN (SELECT run_id FROM world_best)`).run(now - week);
       nextCleanup = now + 3600_000;
     }
-    const ticket = { runId: randomUUID(), seed: randomBytes(4).readUInt32LE() };
+    const ticket = { runId: randomUUID(), seed: randomBytes(4).readUInt32LE(), rules };
     const config = buildStartConfig(account.progress.meta);
     db.prepare(`INSERT INTO main_runs (id,player_id,started,rules,seed,config)
       VALUES (?,?,?,?,?,?)`).run(ticket.runId, account.user.id, now, rules, ticket.seed, JSON.stringify(config));
@@ -80,7 +80,7 @@ export function ranking(db, clock) {
     if (!run) return badRun;
     if (run.status !== 'open') return receipt(id, run);
     const age = clock() - run.started;
-    if (run.rules !== rules || age > week || !validProof(data) || data.ticks > (age + 2000) * hz / 1000) return badRun;
+    if ((run.rules !== rules && run.rules !== legacyMainRules) || age > week || !validProof(data) || data.ticks > (age + 2000) * hz / 1000) return badRun;
     const pending = active.get(id);
     if (pending?.runId === run.id) return pending.receipt;
     if (active.size >= 2 || pending) return { error: 'busy' };
@@ -93,7 +93,7 @@ export function ranking(db, clock) {
   async function publish(id, run, data) {
     const { runId, ticks, actions, outcome: { score, shape, level, kills, ms } } = data;
     const proof = { runId, ticks, actions, outcome: { score, shape, level, kills, ms } };
-    const ticket = { runId, seed: run.seed };
+    const ticket = { runId, seed: run.seed, rules: run.rules };
     const config = JSON.parse(run.config);
     const result = await verify({ ticket, proof, config });
     const journal = gzipSync(JSON.stringify(proof), { level: 1 });

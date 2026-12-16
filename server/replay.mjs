@@ -27,7 +27,7 @@ export function validProof({ ticks, actions, outcome }) {
 }
 
 function apply(game, code) {
-  if (code < 63 * 63 && game.phase === 'playing') game.rankedMove = move(code, game.winterMode);
+  if (code < 63 * 63 && game.phase === 'playing') game.rankedMove = move(code, game.usesPortableMath);
   else if (code === command.dash && game.phase === 'playing') game.tryDash();
   else if (code >= command.pick && code < command.reroll && game.phase === 'levelup') {
     const choice = game.choices[code - command.pick];

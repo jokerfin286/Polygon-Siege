@@ -18,10 +18,10 @@ export async function startRanked(cloud: CloudSave): Promise<RankedTicket> {
   const ticket = await request('runs/start', {
     userId: cloud.user.id, mode: 'main', rules, revision,
   });
-  if (typeof ticket?.runId !== 'string' || !ticket.runId || !Number.isInteger(ticket.seed)) {
+  if (ticket?.rules !== rules || typeof ticket?.runId !== 'string' || !ticket.runId || !Number.isInteger(ticket.seed)) {
     throw new Error('Invalid ticket');
   }
-  return { runId: ticket.runId, seed: ticket.seed, config: ticket.config ?? fallback };
+  return { runId: ticket.runId, seed: ticket.seed, rules: ticket.rules, config: ticket.config ?? fallback };
 }
 
 // Keep action logs outside the save and its payout queue. An unavailable leaderboard

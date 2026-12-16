@@ -3,14 +3,16 @@ import type { Game } from '../game/engine.ts';
 import type { RunResult } from '../game/storage.ts';
 
 // Bump when changing game rules, RNG, simulation or action encoding.
-export const rules = 1;
+export const legacyMainRules = 1;
+export const portableMainRules = 2;
+export const rules = portableMainRules;
 export const hz = 60;
 export const maxTicks = 12 * 3600 * hz;
 export const maxInputs = 300_000;
 export const radix = 4096;
 export const command = { dash: 4000, pick: 4001, reroll: 4004, endless: 4005 } as const;
 
-export interface Ticket { runId: string; seed: number }
+export interface Ticket { runId: string; seed: number; rules?: number }
 export interface Proof {
   runId: string;
   ticks: number;
@@ -23,9 +25,9 @@ export function summary(r: RunResult) {
 }
 
 // Apply exactly the input that the server will replay, including touch rounding.
-export function move(code: number, winter = false): [number, number] {
+export function move(code: number, portable = false): [number, number] {
   const x = Math.floor(code / 63) - 31, y = code % 63 - 31;
-  const scale = Math.max(31, (winter ? winterMath.hypot(x, y) : Math.hypot(x, y)));
+  const scale = Math.max(31, (portable ? winterMath.hypot(x, y) : Math.hypot(x, y)));
   return [x / scale, y / scale];
 }
 
@@ -56,7 +58,7 @@ export class RunLog {
       const code = (Math.round(x * 31) + 31) * 63 + Math.round(y * 31) + 31;
       if (code !== this.movement) {
         this.movement = code;
-        g.rankedMove = move(code, g.winterMode);
+        g.rankedMove = move(code, g.usesPortableMath);
         this.record(code);
       }
       if (g.wantDash) this.record(command.dash);
