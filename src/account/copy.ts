@@ -3,6 +3,10 @@ import type { Lang } from '../i18n';
 const en = {
   account: 'Account', guest: 'Guest', login: 'Sign in', register: 'Create account',
   title: 'Player profile', progress: 'Progress', username: 'Username', password: 'Password',
+  medals: 'Medals', noMedals: 'No medals earned yet.', winterMedal: 'Polar Star',
+  winterAchievement: 'Earned for completing New Year Siege.',
+  titleChoice: 'Title next to your name', noTitle: 'No title', winterTitle: 'Winter Guardian',
+  privateTitle: 'Only you can see your title. It does not appear on the world leaderboard.',
   again: 'Repeat password', remember: 'Remember me for 30 days',
   loginHint: '3–20 letters, digits, underscores or hyphens. Start with a letter or digit.',
   passwordHint: '12–128 characters. Keep your password safe. There is no email reset.',
@@ -34,6 +38,10 @@ const en = {
 const ru: typeof en = {
   account: 'Аккаунт', guest: 'Гость', login: 'Войти', register: 'Регистрация',
   title: 'Профиль игрока', progress: 'Прогресс', username: 'Логин', password: 'Пароль',
+  medals: 'Медали', noMedals: 'Пока нет полученных медалей.', winterMedal: 'Полярная звезда',
+  winterAchievement: 'За прохождение «Новогодней осады».',
+  titleChoice: 'Титул рядом с ником', noTitle: 'Без титула', winterTitle: 'Хранитель зимы',
+  privateTitle: 'Титул виден только тебе и не отображается в мировом рейтинге.',
   again: 'Повтори пароль', remember: 'Запомнить меня на 30 дней',
   loginHint: 'От 3 до 20 символов. Можно использовать буквы, цифры, дефис и подчёркивание. Начни с буквы или цифры.',
   passwordHint: 'От 12 до 128 символов. Сохрани пароль. Восстановления по почте нет.',

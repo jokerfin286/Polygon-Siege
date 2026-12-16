@@ -133,7 +133,11 @@ export interface Meta {
   shopSpent?: number;
   resetRewards?: Partial<Record<ResetReward, number>>;
   lastReset?: { id: string; reward: ResetReward };
-  winter2026?: true; // Private cosmetics only; no economic or ranked effects.
+  // Private cosmetics only. These never enter the ranked start config.
+  winter2026?: true; // Medal and permission to use the title.
+  winterTrail2026?: true;
+  winterTrailEquipped?: true;
+  winterTitle?: true;
 }
 
 const KEY = 'polygon-siege-meta-v1';
@@ -168,7 +172,7 @@ export function loadMeta(): Meta {
       rerollStock: Math.max(0, Math.min(REROLL_MAX, Math.floor(m.rerollStock ?? migrated))),
       ...(Number.isSafeInteger(m.shopSpent) && m.shopSpent >= 0 ? { shopSpent: m.shopSpent } : {}),
       ...readResetRecord(m),
-      ...(m.winter2026 === true ? { winter2026: true as const } : {}),
+      ...readWinterRecord(m, false),
       lastPayout: typeof m.lastPayout?.runId === 'string' && Number.isSafeInteger(m.lastPayout.coins) &&
         m.lastPayout.coins >= 0 ? m.lastPayout : undefined,
     };
@@ -179,14 +183,46 @@ export function saveMeta(m: Meta, expectedReset = m.lastReset?.id) {
   try {
     // An older tab must not resurrect inventory after another tab reset it.
     const raw = localStorage.getItem(KEY);
+    let previous: Meta | undefined;
     if (raw) {
-      let previous: Meta | undefined;
       try { previous = JSON.parse(raw); } catch { /* replace malformed legacy data */ }
       if (previous?.lastReset && previous.lastReset.id !== expectedReset) return false;
     }
-    localStorage.setItem(KEY, JSON.stringify(m));
+    localStorage.setItem(KEY, JSON.stringify(preserveWinterMeta(m, previous)));
     return true;
   } catch { return false; }
+}
+
+const winterFields = ['winter2026', 'winterTrail2026', 'winterTrailEquipped', 'winterTitle'] as const;
+type WinterCosmetics = Pick<Meta, typeof winterFields[number]>;
+
+export function readWinterRecord(m: WinterCosmetics, strict = true): WinterCosmetics | null {
+  if (strict && (winterFields.some(key => m[key] !== undefined && m[key] !== true) ||
+    (m.winterTitle && !m.winter2026) || (m.winterTrailEquipped && !m.winterTrail2026))) return null;
+  const result: WinterCosmetics = {};
+  if (m.winter2026 === true) {
+    result.winter2026 = true;
+    if (m.winterTitle === true) result.winterTitle = true;
+  }
+  if (m.winterTrail2026 === true) {
+    result.winterTrail2026 = true;
+    if (m.winterTrailEquipped === true) result.winterTrailEquipped = true;
+  }
+  return result;
+}
+
+// Both rights survive an older copy. Imports and legacy clients cannot choose
+// equipment on behalf of a profile that already owns it.
+export function preserveWinterMeta(meta: Meta, other: Meta | null | undefined, keepOtherChoices = false): Meta {
+  if (!other) return meta;
+  const winter2026: true | undefined = meta.winter2026 === true || other.winter2026 === true ? true : undefined;
+  const winterTrail2026: true | undefined = meta.winterTrail2026 === true || other.winterTrail2026 === true ? true : undefined;
+  const winterTitle = keepOtherChoices && other.winter2026 === true
+    ? other.winterTitle === true || undefined : meta.winterTitle;
+  const winterTrailEquipped = keepOtherChoices && other.winterTrail2026 === true
+    ? other.winterTrailEquipped === true || undefined : meta.winterTrailEquipped;
+  const cosmetics = { winter2026, winterTrail2026, winterTitle, winterTrailEquipped };
+  return winterFields.some(key => cosmetics[key] !== meta[key]) ? { ...meta, ...cosmetics } : meta;
 }
 
 export function shopCost(def: ShopDef, level: number): number {

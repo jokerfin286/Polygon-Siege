@@ -174,6 +174,7 @@ const EN: Dict = {
   tab_reroll: 'REROLLS',
   tab_color: 'COLOR',
   tab_location: 'LOCATION',
+  tab_style: 'STYLE',
   tab_reset: 'RESET',
   maxed: 'MAXED',
   buyLv: 'LV {n}',
@@ -351,6 +352,7 @@ const RU: Dict = {
   tab_reroll: 'ПЕРЕБРОСЫ',
   tab_color: 'ЦВЕТ',
   tab_location: 'АРЕНА',
+  tab_style: 'СТИЛЬ',
   tab_reset: 'СБРОС',
   maxed: 'МАКСИМУМ',
   buyLv: 'УР {n}',
@@ -418,6 +420,7 @@ export const RU_ENEMIES: Record<string, string> = {
   eharrier: 'Преследователь', emender: 'Восстановитель', emortar: 'Мортира',
   b_gravity: 'СТРАЖ ГРАВИТАЦИИ', b_tempest: 'ЯДРО БУРИ',
   b_eclipse: 'ЗАТМЕНИЕ', b_weaver: 'ТКАЧ',
+  b_frost: 'ЛЕДЯНОЙ СТРАЖ',
   b_prism: 'ПРИЗМЕННЫЙ АРХОНТ', b_maw: 'ЖЕЛЕЗНАЯ ПАСТЬ', b_brood: 'МАТКА РОЯ',
 };
 

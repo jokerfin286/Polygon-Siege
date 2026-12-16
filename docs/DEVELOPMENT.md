@@ -1,12 +1,13 @@
 # Polygon Siege · Player and developer guide
 
-[Play the published build](https://jokerfin286.github.io/Polygon-Siege/) · [Главная · RU](../README.md) · [Патчноут v2.2 · RU](../README.md#v22)
+[Play the published build](https://jokerfin286.github.io/Polygon-Siege/) · [Главная · RU](../README.md) · [Патчноут v2.3 · RU](../README.md#v23)
 
 **Polygon Siege** is a single-player survival game for the browser. You start as a Circle that throws spinning discs. Weapons fire automatically. Steer through gaps in enemy waves, collect experience shards and choose upgrades to change your build.
 
-## Playing v2.2
+## Playing v2.3
 
-- Select **Play** to choose a normal run or **New Year Siege**. From 16 December 2026 at 07:00 UTC until 11 January 2027 at 00:00 UTC, survive 180 seconds without Armory bonuses to earn the Polar Star medal and Winter Guardian title. The event awards no coins or competitive score.
+- Select **Play** to choose a normal run or **New Year Siege**. From 16 December 2026 at 07:00 UTC until 11 January 2027 at 00:00 UTC, defeat the Frost Sentinel and pick up 10 crystals dropped by the boss and regular enemies within 180 seconds. The victory unlocks the Polar Star medal, Winter Guardian title and the purely cosmetic Northern Lights trail. Previously earned rewards remain yours. The event awards no coins or competitive score.
+- Click your username to view earned medals and set a title on your own menu. The personal profile and title are not shown on the world leaderboard. Toggle the Northern Lights trail in the Armory.
 - Signed-in normal runs enter the world ranking automatically. Only the best verified run per player is published, alongside the login. Guest runs stay local.
 - The Armory allows an optional, irreversible exchange of paid unlocks, upgrades and remaining rerolls for a collectible. Check the odds before confirming. Unspent coins, records and earned collectibles are retained.
 

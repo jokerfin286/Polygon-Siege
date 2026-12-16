@@ -1,4 +1,7 @@
-import { WINTER_SECONDS } from './winterEvent.ts';
+import {
+  WINTER_SECONDS, WINTER_CRYSTAL_GOAL, WINTER_BOSS_TIME, WINTER_BOSS_CRYSTALS,
+  WINTER_KILLS_PER_CRYSTAL, WINTER_BOSS,
+} from './winterEvent.ts';
 import {
   SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CORE_LEVEL_INTERVAL, buildPool,
   type EnemyDef, type WeaponId, type UpgDef, type PoolEntry,
@@ -87,6 +90,9 @@ export interface PublicState {
   bonusCoins: number;
   victory: boolean;
   endless: boolean;
+  winterCrystals: number;
+  winterCrystalGoal: number;
+  winterBossDefeated: boolean;
 }
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -122,6 +128,7 @@ export class Game {
   victory = false;
   endless = false;
   playerColor: string | null = null;
+  cosmeticWinterTrail = false; // Render-only; not part of gameplay or replay configuration.
   theme: ThemeDef = THEMES[0];
   lang: Lang = 'en';
 
@@ -259,6 +266,10 @@ export class Game {
     for (let i = 0; i < n; i++) this.stars.push({ x: Math.random() * w, y: Math.random() * h, z: rnd(0.3, 1) });
     if (this.seed === null) {
       this.px = clamp(this.px, 30, this.worldW - 30); this.py = clamp(this.py, 30, this.worldH - 30);
+      for (const drop of this.winterDrops) {
+        drop.x = clamp(drop.x, 22, this.worldW - 22);
+        drop.y = clamp(drop.y, 22, this.worldH - 22);
+      }
     }
     this.centerCamera();
   }
@@ -298,10 +309,20 @@ export class Game {
 
   winterMode = false;
   winterWon = false;
+  winterCrystals = 0;
+  winterBossDefeated = false;
+  winterDrops: { x: number; y: number }[] = [];
+  private winterMobKills = 0;
+  private winterBossSpawned = false;
 
   reset(ticket?: { runId: string; seed: number }, winter = false) {
     this.winterMode = winter && !ticket;
     this.winterWon = false;
+    this.winterCrystals = 0;
+    this.winterBossDefeated = false;
+    this.winterDrops.length = 0;
+    this.winterMobKills = 0;
+    this.winterBossSpawned = false;
     this.seed = ticket?.seed ?? null;
     this.rankedMove = null;
     this.eid = 1; this.aimA = this.moveX = this.moveY = this.stateT = 0;
@@ -627,9 +648,9 @@ export class Game {
       if (this.fx.hitStop > 0) { this.fx.hitStop -= dt; }
       else this.update(this.winterMode ? Math.min(sdt, Math.max(0, WINTER_SECONDS - this.elapsed)) : sdt);
       if (this.winterMode) {
-        if (this.hp > 0 && this.elapsed >= WINTER_SECONDS) {
-          this.winterWon = true;
-          this.finishRun(false);
+        if (this.hp > 0) {
+          this.winterWon = this.winterBossDefeated && this.winterCrystals >= WINTER_CRYSTAL_GOAL;
+          if (this.winterWon || this.elapsed >= WINTER_SECONDS) this.finishRun(false);
         }
       } else if (!this.victory && this.defeatedBosses.size === BOSS_IDS.length) this.clearCampaign();
       if (this.endless) {
@@ -678,6 +699,7 @@ export class Game {
     if (this.phase !== 'playing') return;
     this.updateEBullets(dt);
     if (this.phase !== 'playing') return;
+    if (this.winterMode) this.updateWinterDrops();
     this.updatePickups(dt);
     if (this.phase !== 'playing') { this.updateCamera(dt); return; }
     this.updateOrbitals(dt);
@@ -1498,6 +1520,23 @@ export class Game {
         }
         break;
       }
+      case 'frostBoss': {
+        steer(190, 0.34);
+        if (e.atkT <= 0 && dist < 680) {
+          e.atkT = e.def.atkCd / bossRate;
+          // Frost erupts at the player's marked position. In phase two,
+          // additional eruptions close the sides but leave diagonal exits.
+          this.addHazard(this.px, this.py, 70, e.dmg, 1, e.def.color);
+          if (e.enraged) {
+            for (let i = 0; i < 4; i++) {
+              const a = i * Math.PI / 2;
+              this.addHazard(this.px + Math.cos(a) * 108, this.py + Math.sin(a) * 108,
+                43, e.dmg * 0.7, 1.35, e.def.color);
+            }
+          }
+        }
+        break;
+      }
       case 'tempestBoss': {
         steer(380, 0.52);
         if (e.atkT <= 0 && dist < 820) {
@@ -1893,7 +1932,17 @@ export class Game {
       }
     }
 
-    if (e.def.boss) this.defeatedBosses.add(e.def.id);
+    if (this.winterMode) {
+      if (e.def.id === WINTER_BOSS.id) {
+        this.winterBossDefeated = true;
+        for (let i = 0; i < WINTER_BOSS_CRYSTALS; i++) {
+          const a = i * Math.PI * 2 / WINTER_BOSS_CRYSTALS;
+          this.dropWinterCrystal(e.x + Math.cos(a) * 39, e.y + Math.sin(a) * 39);
+        }
+      } else if (!e.def.boss && ++this.winterMobKills % WINTER_KILLS_PER_CRYSTAL === 0) {
+        this.dropWinterCrystal(e.x, e.y);
+      }
+    } else if (e.def.boss) this.defeatedBosses.add(e.def.id);
   }
 
   private dropPickup(x: number, y: number, v: number, heal: boolean) {
@@ -1904,6 +1953,21 @@ export class Game {
       const a = this.random() * 6.28;
       p.vx = Math.cos(a) * this.range(30, 110); p.vy = Math.sin(a) * this.range(30, 110);
       return;
+    }
+  }
+
+  private dropWinterCrystal(x: number, y: number) {
+    this.winterDrops.push({ x: clamp(x, 22, this.worldW - 22), y: clamp(y, 22, this.worldH - 22) });
+  }
+
+  private updateWinterDrops() {
+    for (let i = this.winterDrops.length - 1; i >= 0; i--) {
+      const crystal = this.winterDrops[i];
+      // A physical pickup: no reward just for killing, and no long-range magnet.
+      if (Math.hypot(this.px - crystal.x, this.py - crystal.y) > this.pr + 12) continue;
+      this.winterDrops.splice(i, 1);
+      this.winterCrystals++;
+      this.fx.ring(crystal.x, crystal.y, 8, 32, 0.26, 3, '#b7f3ff');
     }
   }
 
@@ -2410,7 +2474,14 @@ export class Game {
         if (id) this.spawnAtEdge(id);
       }
     }
-    if (t >= this.bossT && !bossActive && this.spawnBoss()) {
+    if (this.winterMode) {
+      if (!this.winterBossSpawned && t >= WINTER_BOSS_TIME) {
+        const a = this.random() * Math.PI * 2;
+        const x = clamp(this.px + Math.cos(a) * 365, 65, this.worldW - 65);
+        const y = clamp(this.py + Math.sin(a) * 365, 65, this.worldH - 65);
+        this.winterBossSpawned = Boolean(this.spawnEnemy(WINTER_BOSS.id, x, y, 1));
+      }
+    } else if (t >= this.bossT && !bossActive && this.spawnBoss()) {
       this.bossT = t + (this.endless ? 60 : 90);
       this.bossCount++;
     }
@@ -2469,7 +2540,7 @@ export class Game {
   }
 
   spawnEnemy(id: string, x: number, y: number, hpMul: number) {
-    const d = ENEMIES[id];
+    const d = id === WINTER_BOSS.id ? (this.winterMode ? WINTER_BOSS : undefined) : ENEMIES[id];
     if (!d) return;
     if (!d.boss && this.enemies.filter((e) => e.active).length >= this.enemies.length - 4) return;
     const e = this.freeEnemy();
@@ -2482,6 +2553,8 @@ export class Game {
     e.hp = e.maxHp = (d.boss ? d.hp * (1 + this.elapsed / 900) : this.scaleHP(d.hp)) * hpMul;
     e.dmg = d.dmg * (1 + this.elapsed / 400);
     e.speed = d.speed * (1 + Math.min(0.4, this.elapsed / 600));
+    // Winter has no permanent account upgrades and a tight timer.
+    if (this.winterMode && !d.boss) { e.dmg *= 0.78; e.speed *= 0.84; }
     e.xp = d.xp; e.score = d.score;
     e.rot = d.atk === 'bulwark' ? Math.atan2(this.py - y, this.px - x) : this.random() * 6.28;
     e.spin = d.atk === 'bulwark' ? 0 : d.boss ? 0.5 : this.range(-1.4, 1.4);
@@ -2531,6 +2604,9 @@ export class Game {
       bonusCoins: this.bonusCoins,
       victory: this.victory,
       endless: this.endless,
+      winterCrystals: this.winterCrystals,
+      winterCrystalGoal: WINTER_CRYSTAL_GOAL,
+      winterBossDefeated: this.winterBossDefeated,
     });
   }
 

@@ -13,6 +13,7 @@ interface Queued {
   id: string;
   revision: number;
   progress: Progress;
+  winterChoices: 1;
 }
 
 // Queue complete snapshots rather than coin deltas. A retry of a lost response
@@ -39,10 +40,10 @@ export class CloudSave {
       const queued = JSON.parse(localStorage.getItem(this.key) || 'null');
       if (!queued) return;
       const parsed = readProgress(queued.progress);
-      const progress = parsed && preserveWinter(parsed, account.progress);
+      const progress = parsed && preserveWinter(parsed, account.progress, queued.winterChoices !== 1);
       if (!progress || typeof queued.id !== 'string' || !Number.isSafeInteger(queued.revision) || queued.revision < 0) return;
       this.progress = progress;
-      this.pending = { id: queued.id, progress, revision: queued.revision };
+      this.pending = { id: queued.id, progress, revision: queued.revision, winterChoices: 1 };
       this.revision = queued.revision;
       this.view.status = 'offline';
     } catch { /* a server profile remains usable with storage blocked */ }
@@ -80,7 +81,7 @@ export class CloudSave {
     progress = preserveWinter(progress, this.progress);
     this.progress = progress;
     const id = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
-    this.pending = { id, progress, revision: this.revision };
+    this.pending = { id, progress, revision: this.revision, winterChoices: 1 };
     const stored = this.persist();
     if (!this.view.conflict && this.view.status !== 'expired') void this.flush();
     return stored;

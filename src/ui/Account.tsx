@@ -6,7 +6,7 @@ import { blankProgress, hasProgress, loginPattern, maxSaveBytes, passwordMax, pa
 import { CloudSave } from '../account/sync';
 import { t, type Lang } from '../i18n';
 import { accountSite, importProgress, pages, transferUrl } from '../account/migration';
-import { sameReset } from '../game/meta';
+import { sameReset, type Meta } from '../game/meta';
 import { importGuest } from '../game/storage';
 
 interface Props {
@@ -15,6 +15,7 @@ interface Props {
   available: boolean;
   guest: Progress;
   onSwitch: (next: CloudSave | null) => void;
+  onProfileChange: (meta: Meta) => void;
   onClose: () => void;
 }
 
@@ -39,11 +40,39 @@ function ProfileIcon() {
 export function ProfileButton({ lang, cloud, open }: Pick<Props, 'lang' | 'cloud'> & { open: () => void }) {
   const view = useProfileStatus(cloud);
   const c = copy(lang);
-  return <button onClick={open} className="flex max-w-full items-center gap-2 rounded-xl border border-cyan-300/20 bg-cyan-300/5 px-4 py-2 text-sm text-cyan-100 transition hover:border-cyan-300/50 hover:bg-cyan-400/10">
+  const meta = cloud?.progress?.meta;
+  const title = meta?.winter2026 && meta.winterTitle ? c.winterTitle : null;
+  return <button type="button" onClick={open} className="flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl border border-cyan-300/20 bg-cyan-300/5 px-4 py-2 text-sm text-cyan-100 transition hover:border-cyan-300/50 hover:bg-cyan-400/10">
     <ProfileIcon />
-    <span className="max-w-40 truncate font-bold">{cloud?.user.login ?? c.account}</span>
+    <span className="min-w-0 max-w-40 truncate font-bold">{cloud?.user.login ?? c.account}</span>
+    {title && <span className="rounded-full border border-amber-300/30 bg-amber-300/10 px-2 py-0.5 text-xs font-semibold text-amber-100">{title}</span>}
     {view && <span className={'text-xs ' + (view.status === 'synced' ? 'text-emerald-300' : 'text-amber-200')}>{c[view.status]}</span>}
   </button>;
+}
+
+function ProfileRewards({ lang, meta, changeTitle }: { lang: Lang; meta: Meta; changeTitle: (enabled: boolean) => void }) {
+  const c = copy(lang);
+  const earnedWinter = meta.winter2026 === true;
+  return <section aria-labelledby="profile-medals" className="space-y-3 rounded-2xl border border-white/10 bg-black/25 p-3.5">
+    <h3 id="profile-medals" className="text-sm font-bold text-cyan-200">{c.medals}</h3>
+    {earnedWinter ? <ul>
+      <li className="flex items-center gap-3 rounded-xl border border-amber-300/20 bg-amber-300/5 p-2.5">
+        <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-amber-300/35 bg-amber-300/10 text-lg text-amber-200">✦</span>
+        <span className="min-w-0"><strong className="block text-sm text-amber-100">{c.winterMedal}</strong>
+          <span className="block text-xs text-slate-400">{c.winterAchievement}</span></span>
+      </li>
+    </ul> : <p className="text-sm text-slate-400">{c.noMedals}</p>}
+    {earnedWinter && <>
+      <label className="block text-sm font-semibold text-slate-100">{c.titleChoice}
+        <select className={field} value={meta.winterTitle ? 'winter' : ''} aria-describedby="profile-title-privacy"
+          onChange={event => changeTitle(event.currentTarget.value === 'winter')}>
+          <option value="">{c.noTitle}</option>
+          <option value="winter">{c.winterTitle}</option>
+        </select>
+      </label>
+      <p className="text-xs text-slate-400" id="profile-title-privacy">{c.privateTitle}</p>
+    </>}
+  </section>;
 }
 
 function Summary({ lang, data, label }: { lang: Lang; data: Progress; label: string }) {
@@ -68,7 +97,7 @@ function download(progress: Progress) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose }: Props) {
+export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfileChange, onClose }: Props) {
   const c = copy(lang);
   const dialog = useRef<HTMLDialogElement>(null);
   const view = useProfileStatus(cloud);
@@ -324,6 +353,14 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onClose
         }}>{c.keepCloud}</button>
         {exportButton(cloud.progress!)}
       </> : <>
+        <ProfileRewards lang={lang} meta={current.meta} changeTitle={enabled => {
+          const latest = cloud.progress?.meta;
+          if (!latest?.winter2026 || enabled === !!latest.winterTitle) return;
+          const next = { ...latest };
+          if (enabled) next.winterTitle = true;
+          else delete next.winterTitle;
+          onProfileChange(next);
+        }} />
         <Summary data={cloud.progress!} label={c.progress} lang={lang} />
         <div role="status" className="rounded-xl bg-white/5 p-3 text-sm text-slate-300">
           <div className={view?.status === 'synced' ? 'text-emerald-300' : 'text-amber-200'}>{view && c[view.status]}</div>

@@ -175,7 +175,9 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     if (previous.progress?.meta.lastReset && !sameReset(progress.meta, previous.progress.meta)) {
       return send(res, 409, { error: 'conflict', latest: previous });
     }
-    const canonical = readProgress(preserveWinter(progress, previous.progress));
+    // v2.2 clients can still save progress but cannot change newly introduced
+    // equipment choices simply by omitting those flags from their snapshots.
+    const canonical = readProgress(preserveWinter(progress, previous.progress, data.winterChoices !== 1));
     const json = JSON.stringify(canonical);
     const result = update.run(json, clock(), id, data.revision);
     const latest = account(id);

@@ -9,7 +9,7 @@ export type WeaponId =
 export type AtkKind = 'melee' | 'bullets' | 'laser' | 'homing' | 'radial' | 'slam' | 'spawn'
   | 'charge' | 'skirmish' | 'bulwark' | 'mend' | 'mortar'
   | 'prismBoss' | 'siegeBoss' | 'broodBoss' | 'gravityBoss' | 'tempestBoss'
-  | 'eclipseBoss' | 'weaverBoss';
+  | 'eclipseBoss' | 'weaverBoss' | 'frostBoss';
 
 export interface ShapeDef {
   id: string;
@@ -105,7 +105,7 @@ export interface EnemyDef {
   atkCd: number;
   color: string;
   boss?: boolean;
-  motif?: 'lance' | 'wings' | 'shield' | 'seeker' | 'medic' | 'mortar' | 'prism' | 'maw' | 'brood' | 'gravity' | 'tempest' | 'eclipse' | 'weaver';
+  motif?: 'lance' | 'wings' | 'shield' | 'seeker' | 'medic' | 'mortar' | 'prism' | 'maw' | 'brood' | 'gravity' | 'tempest' | 'eclipse' | 'weaver' | 'frost';
   spawnAfter: number; // seconds
   weight: number;
 }

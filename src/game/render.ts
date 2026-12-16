@@ -53,6 +53,7 @@ export function render(g: Game, tNow: number) {
   drawBackground(g, ctx, tNow, inGame);
 
   if (g.phase === 'menu') {
+    auroraByGame.delete(g);
     drawMenuDeco(g, ctx, tNow);
     screenTransform(g, ctx, false);
     drawVignette(g, ctx);
@@ -61,8 +62,10 @@ export function render(g: Game, tNow: number) {
 
   // ---- world (camera space) ----
   worldTransform(g, ctx);
+  drawAuroraTrail(g, ctx);
   ctx.globalCompositeOperation = 'lighter';
   drawPickups(g, ctx);
+  if (g.winterMode) drawWinterCrystals(g, ctx, tNow);
   drawMines(g, ctx);
   drawHazards(g, ctx);
   drawEnemyTelegraphs(g, ctx);
@@ -448,6 +451,26 @@ function drawArenaEdge(g: Game, ctx: CanvasRenderingContext2D) {
   ctx.globalAlpha = 1;
 }
 
+function drawWinterCrystals(g: Game, ctx: CanvasRenderingContext2D, t: number) {
+  ctx.save();
+  for (const { x, y } of g.winterDrops) {
+    const radius = 11 + 1.5 * Math.sin(t * 6 + x * 0.07);
+    ctx.fillStyle = '#87e8ff44';
+    ctx.beginPath();
+    ctx.arc(x, y, radius + 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#9ee8fb';
+    ctx.strokeStyle = '#f4fcff';
+    ctx.lineWidth = 1.8;
+    polyPath(ctx, x, y, radius, 4, 0);
+    ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x, y - radius); ctx.lineTo(x, y + radius);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawPickups(g: Game, ctx: CanvasRenderingContext2D) {
   const t = performance.now() / 1000;
   for (let i = 0; i < g.pickups.length; i++) {
@@ -564,7 +587,16 @@ function drawEnemies(g: Game, ctx: CanvasRenderingContext2D) {
       ctx.fillStyle = hexA(e.def.color, 0.24);
       ctx.lineWidth = 2;
       const motif = e.def.motif;
-      if (motif === 'shield') {
+      if (motif === 'frost') {
+        ctx.rotate(e.rot);
+        for (let i = 0; i < 6; i++) {
+          ctx.rotate(Math.PI / 3);
+          ctx.beginPath();
+          ctx.moveTo(e.r * 0.25, 0); ctx.lineTo(e.r * 1.18, 0);
+          ctx.moveTo(e.r * 0.81, -8); ctx.lineTo(e.r, 0); ctx.lineTo(e.r * 0.81, 8);
+          ctx.stroke();
+        }
+      } else if (motif === 'shield') {
         ctx.lineWidth = 4;
         ctx.beginPath(); ctx.arc(0, 0, e.r + 9, e.rot - 1.12, e.rot + 1.12); ctx.stroke();
       } else if (motif === 'lance') {
@@ -968,6 +1000,77 @@ function corePath(ctx: CanvasRenderingContext2D, shape: ShapeDef, x: number, y: 
   ctx.moveTo(vertices[0], vertices[1]);
   for (let i = 2; i < vertices.length; i += 2) ctx.lineTo(vertices[i], vertices[i + 1]);
   ctx.closePath();
+}
+
+const AURORA_POINTS = 10;
+const AURORA_SAMPLE_SECONDS = 1 / 28;
+const AURORA_LIFETIME = 0.34;
+const AURORA_COLORS = ['#a78bfa', '#7dd3fc', '#6ee7b7'];
+const auroraByGame = new WeakMap<Game, {
+  x: Float32Array; y: Float32Array; time: Float64Array; next: number; count: number;
+}>();
+let motionPreference: MediaQueryList | undefined;
+
+// Cosmetic-only history. Sample movement without driving the simulation or its RNG.
+function drawAuroraTrail(g: Game, ctx: CanvasRenderingContext2D) {
+  if (!g.cosmeticWinterTrail || g.phase !== 'playing') {
+    auroraByGame.delete(g);
+    return;
+  }
+  if (!motionPreference && typeof window !== 'undefined') motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  if (motionPreference?.matches) {
+    auroraByGame.delete(g);
+    return;
+  }
+  let trail = auroraByGame.get(g);
+  if (!trail) {
+    trail = { x: new Float32Array(AURORA_POINTS), y: new Float32Array(AURORA_POINTS),
+      time: new Float64Array(AURORA_POINTS), next: 0, count: 0 };
+    auroraByGame.set(g, trail);
+  }
+
+  const now = g.elapsed;
+  const last = (trail.next + AURORA_POINTS - 1) % AURORA_POINTS;
+  if (trail.count && now < trail.time[last]) trail.count = 0;
+  if (!trail.count || now - trail.time[last] >= AURORA_SAMPLE_SECONDS) {
+    const i = trail.next;
+    trail.x[i] = g.px;
+    trail.y[i] = g.py;
+    trail.time[i] = now;
+    trail.next = (i + 1) % AURORA_POINTS;
+    trail.count = Math.min(AURORA_POINTS, trail.count + 1);
+  }
+
+  const small = Math.min(g.W, g.H) < 420;
+  const step = small ? 2 : 1;
+  let x = g.px, y = g.py;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (let k = 0; k < trail.count; k += step) {
+    const i = (trail.next + AURORA_POINTS - 1 - k) % AURORA_POINTS;
+    const age = Math.max(0, now - trail.time[i]);
+    if (age >= AURORA_LIFETIME) break;
+    const nx = trail.x[i], ny = trail.y[i];
+    const d2 = (nx - x) ** 2 + (ny - y) ** 2;
+    if (d2 > 180 ** 2) break; // No streak from a viewport or position jump.
+    if (d2 < 4) continue;
+    const fade = 1 - age / AURORA_LIFETIME;
+    const color = AURORA_COLORS[Math.min(2, Math.floor(fade * 3))];
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(nx, ny);
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.17 * fade;
+    ctx.lineWidth = 2 + 13 * fade;
+    ctx.stroke();
+    if (!small) {
+      ctx.globalAlpha = 0.55 * fade;
+      ctx.lineWidth = 1 + 3 * fade;
+      ctx.stroke();
+    }
+    x = nx; y = ny;
+  }
+  ctx.restore();
 }
 
 function drawPlayer(g: Game, ctx: CanvasRenderingContext2D, t: number) {

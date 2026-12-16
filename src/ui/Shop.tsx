@@ -4,6 +4,7 @@ import { sfx } from '../game/sfx';
 import { t, type Lang, shopName, shopDesc, themeName, colorName, RU_THEMES } from '../i18n';
 import { LangToggle } from './Screens';
 import { ResetPanel } from './ResetPanel';
+import { StylePanel } from './StylePanel';
 
 function CoinPill({ coins }: { coins: number }) {
   return (
@@ -83,7 +84,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
   signedIn: boolean; onReset: () => Promise<ResetReward | null>;
   lang: Lang; meta: Meta; onChange: (m: Meta) => void; onClose: () => void; onLang: (l: Lang) => void;
 }) {
-  const [tab, setTab] = useState<'shop' | 'reroll' | 'color' | 'location' | 'reset'>('shop');
+  const [tab, setTab] = useState<'shop' | 'reroll' | 'color' | 'location' | 'style' | 'reset'>('shop');
   const [flash, setFlash] = useState('');
 
   const deny = (id: string) => { sfx.select(); setFlash(id); setTimeout(() => setFlash(''), 320); };
@@ -140,7 +141,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
         </div>
 
         <div className="flex shrink-0 flex-wrap justify-center gap-1 border-b border-white/10 px-2 pt-2">
-          {(['shop', 'reroll', 'color', 'location', 'reset'] as const).map((id) => (
+          {(['shop', 'reroll', 'color', 'location', 'style', 'reset'] as const).map((id) => (
             <button
               key={id}
               aria-pressed={tab === id}
@@ -156,6 +157,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
         </div>
 
         <div key={tab} className="scroll-thin overflow-y-auto p-3 sm:p-4">
+          {tab === 'style' && <StylePanel lang={lang} meta={meta} onChange={onChange} />}
           {tab === 'reset' && <ResetPanel lang={lang} meta={meta} signedIn={signedIn} onReset={onReset} />}
           {tab === 'shop' && (
             <div className="grid gap-2 sm:grid-cols-2">

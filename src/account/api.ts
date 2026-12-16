@@ -52,7 +52,7 @@ export const api = {
     return checkAccount(await request(mode, credentials));
   },
   async save(userId: string, revision: number, progress: Progress) {
-    return checkAccount(await request('progress', { userId, revision, progress }));
+    return checkAccount(await request('progress', { userId, revision, progress, winterChoices: 1 }));
   },
   async resetShop(userId: string, revision: number, requestId: string) {
     return checkAccount(await request('shop/reset', { userId, revision, requestId }));

@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createApi } from '../server/api.mjs';
 import { blankProgress, readProgress, hasProgress } from '../src/account/progress.ts';
-import { AccountError, api } from '../src/account/api.ts';
-import { canReset, shopSpent, resetOdds, resetPurchases, resetGuest, saveMeta, loadMeta, newMeta } from '../src/game/meta.ts';
+import { AccountError, api, request } from '../src/account/api.ts';
+import { canReset, shopSpent, resetOdds, resetPurchases, resetGuest, saveMeta, loadMeta, newMeta, buildStartConfig } from '../src/game/meta.ts';
 import { importProgress } from '../src/account/migration.ts';
 import { CloudSave } from '../src/account/sync.ts';
 
@@ -123,16 +123,31 @@ test('Two sessions, persistent SQLite, registration, login, conflicts, ownership
   deviceA.select();
   assert.deepEqual(await api.session(), changed);
   const won = example(400);
-  won.meta.winter2026 = true;
+  Object.assign(won.meta, { winter2026: true, winterTitle: true, winterTrail2026: true, winterTrailEquipped: true });
   const rewarded = await api.save(a.user.id, changed.revision, won);
   assert.deepEqual(await api.save(a.user.id, changed.revision, won), rewarded, 'lost response remains idempotent');
   deviceB.select();
   await api.authenticate('login', credentials);
-  assert.equal((await api.session()).progress.meta.winter2026, true, 'second device reads the unlock');
+  assert.deepEqual((await api.session()).progress.meta, rewarded.progress.meta, 'second device reads both rewards and choices');
   await assert.rejects(api.save(a.user.id, changed.revision, example(500)), { code: 'conflict' });
-  const retained = await api.save(a.user.id, rewarded.revision, example(37));
+  const retained = await request('progress', { userId: a.user.id, revision: rewarded.revision, progress: example(37) });
   assert.equal(retained.progress.meta.coins, 37, 'old clients still save ordinary changes');
-  assert.equal(retained.progress.meta.winter2026, true, 'old clients cannot erase the unlock');
+  for (const key of ['winter2026', 'winterTitle', 'winterTrail2026', 'winterTrailEquipped']) {
+    assert.equal(retained.progress.meta[key], true, 'legacy snapshots cannot clear ' + key);
+  }
+  const off = { ...retained.progress, meta: { ...retained.progress.meta } };
+  delete off.meta.winterTitle;
+  delete off.meta.winterTrailEquipped;
+  const toggled = await api.save(a.user.id, retained.revision, off);
+  assert.deepEqual(toggled.progress.meta, off.meta, 'a new client can intentionally turn both off');
+  deviceA.select();
+  assert.deepEqual((await api.session()).progress.meta, off.meta);
+  await assert.rejects(api.save(a.user.id, rewarded.revision, won), { code: 'conflict' });
+  const staleFile = importProgress(toggled.progress, won);
+  assert.equal(staleFile.meta.winterTitle, undefined, 'an earlier file cannot re-enable the title');
+  assert.equal(staleFile.meta.winterTrailEquipped, undefined, 'an earlier file cannot re-enable the trail');
+  assert.equal(staleFile.meta.winter2026, true);
+  assert.equal(staleFile.meta.winterTrail2026, true);
   assert.equal(readProgress({ ...won, meta: { ...won.meta, winter2026: 'yes' } }), null);
   const rewardOnly = blankProgress();
   rewardOnly.meta.winter2026 = true;
@@ -255,7 +270,7 @@ test('A seasonal reward survives offline and newer ordinary edits in the queue',
 test('Shop reset: inventory accounting, exact odds, durable guest exchange and stale imports', async () => {
   const values = mockStorage();
   const original = example(777);
-  original.meta.winter2026 = true;
+  Object.assign(original.meta, { winter2026: true, winterTitle: true, winterTrail2026: true, winterTrailEquipped: true });
   const m = original.meta;
   assert.equal(shopSpent(m), 2000 + 3000 + 240 + 389 + 300 + 420 + 540);
   const used = { ...m, shopSpent: shopSpent(m), rerollStock: 0 };
@@ -275,6 +290,9 @@ test('Shop reset: inventory accounting, exact odds, durable guest exchange and s
   assert.deepEqual(loadMeta(), next);
   assert.equal(next.coins, m.coins);
   assert.equal(next.winter2026, true);
+  assert.equal(next.winterTitle, true);
+  assert.equal(next.winterTrail2026, true);
+  assert.equal(next.winterTrailEquipped, true);
   assert.deepEqual(next.lastPayout, m.lastPayout);
   assert.equal(shopSpent(next), 0);
   assert.equal(canReset(next), false);
@@ -325,7 +343,7 @@ test('Atomic online reset: two devices, lost reply, old saves and simultaneous r
   const credentials = { login: 'ResetTest', password: randomUUID(), remember: false };
   const { user } = await api.authenticate('register', credentials);
   const before = example(835);
-  before.meta.winter2026 = true;
+  Object.assign(before.meta, { winter2026: true, winterTitle: true, winterTrail2026: true, winterTrailEquipped: true });
   const base = await api.save(user.id, 0, before);
   const first = new CloudSave(base);
   device = 1;
@@ -335,6 +353,9 @@ test('Atomic online reset: two devices, lost reply, old saves and simultaneous r
   assert.ok(lost);
   assert.equal(receipt.coins, 835);
   assert.equal(receipt.winter2026, true);
+  assert.equal(receipt.winterTitle, true);
+  assert.equal(receipt.winterTrail2026, true);
+  assert.equal(receipt.winterTrailEquipped, true);
   assert.equal(first.snapshotRevision, base.revision + 1);
   assert.equal(first.progress.best, before.best);
   assert.deepEqual(first.progress.scores, before.scores);
@@ -361,4 +382,58 @@ test('Atomic online reset: two devices, lost reply, old saves and simultaneous r
   assert.equal(final.revision, fresh.revision + 1);
   assert.equal(final.progress.meta.coins, 535);
   assert.equal(Object.values(final.progress.meta.resetRewards).reduce((a,b) => a+b, 0), 2);
+});
+
+
+test('Seasonal rights are independent of equipment, cash, ranks, and old save imports', () => {
+  mockStorage();
+  const legacy = blankProgress();
+  legacy.meta.winter2026 = true;
+  const trail = blankProgress();
+  trail.meta.winterTrail2026 = true;
+  assert.equal(hasProgress(trail), true);
+  assert.deepEqual(readProgress(legacy), legacy);
+  assert.deepEqual(readProgress(trail), trail);
+  assert.equal(readProgress({ ...trail, meta: { ...trail.meta, winterTitle: true } }), null);
+  assert.equal(readProgress({ ...legacy, meta: { ...legacy.meta, winterTrailEquipped: true } }), null);
+  assert.equal(readProgress({ ...legacy, meta: { ...legacy.meta, winterTrail2026: false } }), null);
+  assert.equal(readProgress({ ...trail, meta: { ...trail.meta, winterTrailEquipped: 'yes' } }), null);
+  const old = example(3100);
+  const equipped = importProgress({ ...legacy, meta: { ...legacy.meta, winterTitle: true } },
+    { ...trail, meta: { ...trail.meta, winterTrailEquipped: true } });
+  assert.deepEqual(buildStartConfig(equipped.meta), buildStartConfig(blankProgress().meta));
+  const kept = importProgress(equipped, old);
+  assert.equal(kept.meta.coins, 3100);
+  assert.equal(kept.meta.winter2026, true);
+  assert.equal(kept.meta.winterTitle, true);
+  assert.equal(kept.meta.winterTrail2026, true);
+  assert.equal(kept.meta.winterTrailEquipped, true);
+  assert.ok(saveMeta(kept.meta));
+  assert.deepEqual(loadMeta(), readProgress(kept).meta);
+  const off = { ...loadMeta() };
+  delete off.winterTitle;
+  delete off.winterTrailEquipped;
+  assert.ok(saveMeta(off));
+  assert.ok(saveMeta(old.meta));
+  assert.equal(loadMeta().winter2026, true, 'an old guest copy cannot erase rights');
+  assert.equal(loadMeta().winterTrail2026, true);
+  assert.equal(loadMeta().winterTrailEquipped, undefined);
+  assert.equal(loadMeta().winterTitle, undefined);
+});
+
+test('A legacy offline queue preserves newer account equipment choices', async () => {
+  const values = mockStorage();
+  const initialWithOutfit = { ...initial, progress: example(50) };
+  Object.assign(initialWithOutfit.progress.meta, { winter2026: true, winterTitle: true, winterTrail2026: true, winterTrailEquipped: true });
+  values.set('polygon-siege-queue-v1:alice', JSON.stringify({ id: 'legacy', revision: 1, progress: example(47) }));
+  const cloud = new CloudSave(initialWithOutfit, { save: async (id, revision, progress) => {
+    assert.equal(progress.meta.coins, 47);
+    assert.equal(progress.meta.winter2026, true);
+    assert.equal(progress.meta.winterTitle, true);
+    assert.equal(progress.meta.winterTrail2026, true);
+    assert.equal(progress.meta.winterTrailEquipped, true);
+    return { ...initialWithOutfit, revision: revision + 1, progress };
+  } });
+  await cloud.flush();
+  assert.equal(cloud.snapshot().status, 'synced');
 });

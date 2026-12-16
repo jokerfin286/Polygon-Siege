@@ -1,4 +1,4 @@
-import { COLORS, SHOP, THEMES, REROLL_MAX, newMeta, readResetRecord, type Meta } from '../game/meta.ts';
+import { COLORS, SHOP, THEMES, REROLL_MAX, newMeta, preserveWinterMeta, readResetRecord, readWinterRecord, type Meta } from '../game/meta.ts';
 import { SHAPES } from '../game/defs.ts';
 import type { ScoreRow } from '../game/storage.ts';
 
@@ -29,7 +29,7 @@ export function blankProgress(): Progress {
 export function hasProgress(p: Progress) {
   const m = p.meta;
   return !!(p.best || p.scores.length || m.coins || m.rerollStock || Object.values(m.upgrades).some(Boolean)
-    || m.lastReset || m.shopSpent || m.winter2026 === true || m.colorId !== 'teal' || m.themeId !== 'nebula'
+    || m.lastReset || m.shopSpent || m.winter2026 === true || m.winterTrail2026 === true || m.colorId !== 'teal' || m.themeId !== 'nebula'
     || COLORS.some(c => c.cost && m.unlockedColors.includes(c.id))
     || THEMES.some(t => t.cost && m.unlockedThemes.includes(t.id)));
 }
@@ -75,10 +75,9 @@ export function readProgress(input: unknown): Progress | null {
     if (!count(m.shopSpent)) return null;
     meta.shopSpent = m.shopSpent;
   }
-  if (m.winter2026 !== undefined) {
-    if (m.winter2026 !== true) return null;
-    meta.winter2026 = true;
-  }
+  const winter = readWinterRecord(m);
+  if (!winter) return null;
+  Object.assign(meta, winter);
   if (m.lastPayout != null) {
     if (!isId(m.lastPayout.runId) || !count(m.lastPayout.coins)) return null;
     meta.lastPayout = { runId: m.lastPayout.runId, coins: m.lastPayout.coins };
@@ -96,8 +95,9 @@ export function readProgress(input: unknown): Progress | null {
   return { version: 1, meta, scores, best: Math.max(p.best, scores[0]?.score ?? 0) };
 }
 
-// Keep earned private cosmetics without merging balances, scores, or choices.
-export function preserveWinter(progress: Progress, other: Progress | null): Progress {
-  if (progress.meta.winter2026 || !other?.meta.winter2026) return progress;
-  return { ...progress, meta: { ...progress.meta, winter2026: true } };
+// Merge rights without merging balances or scores. Keep current equipment
+// choices only when applying an imported copy or a legacy format/snapshot.
+export function preserveWinter(progress: Progress, other: Progress | null, keepOtherChoices = false): Progress {
+  const meta = preserveWinterMeta(progress.meta, other?.meta, keepOtherChoices);
+  return meta === progress.meta ? progress : { ...progress, meta };
 }

@@ -27,5 +27,5 @@ export function importProgress(current: Progress, chosen: Progress): Progress {
     seen.add(key);
     return true;
   }).slice(0, 10);
-  return preserveWinter({ ...chosen, scores, best: Math.max(chosen.best, current.best) }, current);
+  return preserveWinter({ ...chosen, scores, best: Math.max(chosen.best, current.best) }, current, true);
 }
