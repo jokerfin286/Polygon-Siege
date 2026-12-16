@@ -8,8 +8,8 @@ type Kind = 'winter' | 'trail' | 'owner-admin' | 'owner-creator' | 'owner-beta' 
 const MEDAL_KINDS = ['owner-admin', 'owner-creator', 'owner-beta', 'winter', 'trail', 'common', 'rare', 'epic', 'legendary'] as const satisfies readonly Kind[];
 export type PublicProfileMedal = { kind: (typeof MEDAL_KINDS)[number]; count?: number };
 type Props = { lang: Lang } & (
-  | { publicMedals: readonly PublicProfileMedal[]; meta?: never; cosmetics?: never }
-  | { publicMedals?: never; meta: Meta; cosmetics?: boolean }
+  | { publicMedals: readonly PublicProfileMedal[]; meta?: never; cosmetics?: never; betaMedal?: never }
+  | { publicMedals?: never; meta: Meta; cosmetics?: boolean; betaMedal?: boolean }
 );
 type Award = { kind: Kind; name: string; detail: string };
 const labels = {
@@ -92,8 +92,9 @@ export function ProfileAwards(props: Props) {
       if (award) awards.push(award);
     }
   } else {
-    const { meta, cosmetics } = props;
+    const { meta, cosmetics, betaMedal } = props;
     if (cosmetics === true) awards.push(...owners);
+    else if (betaMedal === true) awards.push(owners[2]);
     if (meta.winter2026) awards.push(winter);
     if (meta.winterTrail2026) awards.push(trail);
     for (const kind of RESET_REWARDS) {

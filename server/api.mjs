@@ -47,7 +47,8 @@ async function parseBody(req, limit = maxSaveBytes) {
 }
 
 export function createApi({ origin, database = process.env.POLYGON_DB || defaultDb, clock = Date.now, railway = false,
-  cosmeticOwnerLogin = process.env.POLYGON_COSMETIC_OWNER_LOGIN }) {
+  cosmeticOwnerLogin = process.env.POLYGON_COSMETIC_OWNER_LOGIN,
+  betaTesterLogins = process.env.POLYGON_BETA_TESTER_LOGINS }) {
   const host = new URL(origin);
   const secure = host.protocol === 'https:';
   if (origin !== host.origin || (!secure && (host.protocol !== 'http:' ||
@@ -70,7 +71,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   const optedIn = db.prepare('SELECT 1 FROM profile_visibility WHERE player_id=?');
   const publishProfile = db.prepare('INSERT INTO profile_visibility (player_id) VALUES (?) ON CONFLICT(player_id) DO NOTHING');
   const unpublishProfile = db.prepare('DELETE FROM profile_visibility WHERE player_id=?');
-  const selectPublished = db.prepare(`SELECT p.id,p.login_key,p.progress FROM players p
+  const selectPublished = db.prepare(`SELECT p.id,p.login,p.login_key,p.progress FROM players p
     JOIN profile_visibility v ON v.player_id=p.id WHERE p.login_key=? AND p.login=?`);
   const selectUser = db.prepare('SELECT id, login, login_key, revision, updated_at, progress FROM players WHERE id=?');
   // Resolve only an existing player at startup. A later registration of a
@@ -80,9 +81,18 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   const ownerId = ownerKey === null ? null :
     db.prepare('SELECT id FROM players WHERE login_key=?').get(ownerKey)?.id ?? null;
   const mayChooseTitle = row => ownerId !== null && row?.id === ownerId && row.login_key === ownerKey;
+  // Bind the allowlist to exact, currently existing identities at startup.
+  const betaNames = typeof betaTesterLogins === 'string' && betaTesterLogins.length <= 400
+    ? betaTesterLogins.split(',') : [];
+  const findBeta = db.prepare('SELECT id,login FROM players WHERE login_key=? AND login=?');
+  const betaPlayers = betaNames.length <= 16 && new Set(betaNames).size === betaNames.length &&
+      betaNames.every(name => loginPattern.test(name) && normalizeLogin(name) === name)
+    ? betaNames.map(name => findBeta.get(name.toLowerCase(), name)) : [];
+  const boundBeta = new Map(betaPlayers.filter(Boolean).map(row => [row.id, row.login]));
+  const isBeta = row => !!row && boundBeta.get(row.id) === row.login && boundBeta.has(row.id);
   // Deploying disabled code does not create even the private table.
-  let selectTitle, setTitle, unsetTitle, selectPublicTone;
-  if (ownerId !== null) {
+  let selectTitle, setTitle, unsetTitle;
+  if (ownerId !== null || boundBeta.size) {
     db.exec(`CREATE TABLE IF NOT EXISTS cosmetic_titles (
       player_id TEXT PRIMARY KEY NOT NULL REFERENCES players(id) ON DELETE CASCADE,
       title TEXT NOT NULL CHECK (title IN ('admin', 'creator', 'beta'))
@@ -91,9 +101,11 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     setTitle = db.prepare(`INSERT INTO cosmetic_titles (player_id,title) VALUES (?,?)
       ON CONFLICT(player_id) DO UPDATE SET title=excluded.title`);
     unsetTitle = db.prepare('DELETE FROM cosmetic_titles WHERE player_id=?');
-    selectPublicTone = db.prepare(`SELECT t.title, p.login FROM cosmetic_titles t
-      JOIN players p ON p.id=t.player_id JOIN profile_visibility v ON v.player_id=p.id
-      WHERE p.id=? AND p.login_key=?`);
+  }
+  const eligibleTitle = (row, title) => mayChooseTitle(row) ? cosmeticTitles.has(title) : isBeta(row) && title === 'beta';
+  function readTitle(row) {
+    const title = selectTitle?.get(row.id)?.title;
+    return eligibleTitle(row, title) ? title : null;
   }
   const currentUser = db.prepare('SELECT player_id FROM sessions WHERE token_hash=? AND expires>?');
   const insertPlayer = db.prepare(`INSERT INTO players (id,login,login_key,salt,password_hash)
@@ -107,7 +119,8 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     return { user: { id, login: row.login }, revision: row.revision, updatedAt: row.updated_at,
       progress: row.progress ? JSON.parse(row.progress) : null,
       profilePublic: !!optedIn.get(id),
-      ...(mayChooseTitle(row) ? { cosmetics: { title: selectTitle.get(id)?.title ?? null } } : {}) };
+      ...(mayChooseTitle(row) || isBeta(row) ? { cosmetics: { title: readTitle(row) } } : {}),
+      ...(!mayChooseTitle(row) && isBeta(row) ? { betaMedal: true } : {}) };
   }
 
   function registerPlayer(id, login, key, salt, secret, publicProfile) {
@@ -126,14 +139,21 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   }
 
   function publicLeaderboard(id) {
-    if (!selectPublicTone) return ranks.board(id);
+    if (!selectTitle) return ranks.board(id);
     // Keep the eligible, opted-in title and the visible rank window in sync.
     db.exec('BEGIN DEFERRED');
     try {
       const board = ranks.board(id);
-      const tone = selectPublicTone.get(ownerId, ownerKey);
-      if (!tone || !cosmeticTitles.has(tone.title) || !board.top.some(row => row.name === tone.login)) return board;
-      const paint = row => row?.name === tone.login ? { ...row, titleTone: tone.title } : row;
+      const tones = new Map();
+      for (const playerId of new Set([ownerId, ...boundBeta.keys()])) {
+        if (playerId === null || !optedIn.get(playerId)) continue;
+        const row = selectUser.get(playerId);
+        if (!row || !board.top.some(entry => entry.name === row.login)) continue;
+        const title = readTitle(row);
+        if (title) tones.set(row.login, title);
+      }
+      if (!tones.size) return board;
+      const paint = row => row && tones.has(row.name) ? { ...row, titleTone: tones.get(row.name) } : row;
       return { top: board.top.map(paint), mine: paint(board.mine) };
     } finally { db.exec('COMMIT'); }
   }
@@ -143,14 +163,18 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     // Membership is physical top-100, not rank <= 100 (ties can cross the cut).
     // Both membership and opt-in are read from the same SQLite snapshot.
     db.exec('BEGIN DEFERRED');
-    let row, owner, title;
+    let row, owner, title, beta;
     try {
       if (ranks.board(null).top.some(entry => entry.name === data.name)) {
         row = selectPublished.get(data.name.toLowerCase(), data.name);
-        if (row && (owner = mayChooseTitle(row))) title = selectTitle.get(row.id)?.title;
+        if (row) {
+          owner = mayChooseTitle(row);
+          beta = isBeta(row);
+          if (owner || beta) title = readTitle(row);
+        }
       }
     } finally { db.exec('COMMIT'); }
-    return row ? projectPublicProfile(row.progress, owner, title) : null;
+    return row ? projectPublicProfile(row.progress, owner, title, beta) : null;
   }
 
   // Bounded work per process, per address and per normalized login.
@@ -237,8 +261,10 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       return send(res, 200, account(id));
     }
     if (route === titlePath) {
-      if (!mayChooseTitle(selectUser.get(id))) return fail(403, 'forbidden');
+      const row = selectUser.get(id);
+      if (!mayChooseTitle(row) && !isBeta(row)) return fail(403, 'forbidden');
       if (data.title !== null && !cosmeticTitles.has(data.title)) return fail(400, 'badCosmeticTitle');
+      if (data.title !== null && !eligibleTitle(row, data.title)) return fail(403, 'forbidden');
       if (throttle(titlePath + ':' + id, 30)) return fail(429, 'rate');
       if (data.title === null) unsetTitle.run(id);
       else setTitle.run(id, data.title);

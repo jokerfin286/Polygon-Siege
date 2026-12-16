@@ -22,6 +22,7 @@ export interface Account {
   updatedAt: number;
   progress: Progress | null;
   cosmetics?: AccountCosmetics;
+  betaMedal?: true;
   profilePublic?: boolean;
 }
 

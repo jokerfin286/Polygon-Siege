@@ -268,7 +268,8 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
     const titleOptions = [
       { value: '', label: c.noTitle },
       ...(meta.winter2026 ? [{ value: 'winter', label: c.winterTitle }] : []),
-      ...(cosmetics ? cosmeticVariants.map(variant => ({ value: variant, variant, label: cosmeticNames[lang][variant] })) : []),
+      ...(cosmetics ? cosmeticVariants.filter(variant => !cloud.betaMedal || variant === 'beta')
+        .map(variant => ({ value: variant, variant, label: cosmeticNames[lang][variant] })) : []),
     ];
     const changeTitle = async (value: string) => {
       if (isCosmeticTitle(value)) {
@@ -331,7 +332,7 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
           {exportButton(current)}
         </fieldset>
         <ProfileStats lang={lang} data={current} />
-        <ProfileAwards lang={lang} meta={meta} cosmetics={!!cosmetics} />
+        <ProfileAwards lang={lang} meta={meta} cosmetics={!!cosmetics && !cloud.betaMedal} betaMedal={cloud.betaMedal} />
         <ProfileRuns lang={lang} data={current} />
         {error && <p role="alert" className="mt-3 text-sm text-rose-300">{problem(lang, error)}</p>}
         {error === 'different' && <button className={secondary + ' mt-3'} onClick={() => onSwitch(null)}>{c.returnGuest}</button>}

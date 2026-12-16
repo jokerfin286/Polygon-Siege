@@ -27,12 +27,13 @@ export function checkAccount(data: Account): Account {
     throw new AccountError('unavailable');
   }
   const title = data.cosmetics?.title;
-  const cosmetics = title === null || isCosmeticTitle(title) ? { title } : undefined;
+  const betaMedal: true | undefined = data.betaMedal === true ? true : undefined;
+  const cosmetics = title === null || (isCosmeticTitle(title) && (!betaMedal || title === 'beta')) ? { title } : undefined;
   const profilePublic = data.profilePublic === true;
-  if (!data.revision && data.progress === null) return { ...data, cosmetics, profilePublic };
+  if (!data.revision && data.progress === null) return { ...data, cosmetics, betaMedal, profilePublic };
   const progress = readProgress(data.progress);
   if (!progress) throw new AccountError('badSave');
-  return { ...data, progress, cosmetics, profilePublic };
+  return { ...data, progress, cosmetics, betaMedal, profilePublic };
 }
 
 export async function request(path: string, body: object, signal?: AbortSignal) {

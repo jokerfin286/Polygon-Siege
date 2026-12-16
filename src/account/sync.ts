@@ -29,6 +29,7 @@ export class CloudSave {
   private transport: Pick<typeof api, 'save'>;
   progress: Progress | null;
   private accountCosmetics: AccountCosmetics | undefined;
+  private hasBetaMedal: boolean;
   private isProfilePublic: boolean;
   private cosmeticRequest = 0;
   private cosmeticSaving = false;
@@ -40,6 +41,7 @@ export class CloudSave {
     this.transport = transport;
     this.progress = account.progress;
     this.accountCosmetics = account.cosmetics;
+    this.hasBetaMedal = account.betaMedal === true;
     this.isProfilePublic = account.profilePublic === true;
     this.view = { status: 'synced', updatedAt: account.updatedAt };
     try {
@@ -65,15 +67,19 @@ export class CloudSave {
   expire() { this.notify('expired'); }
   get cosmetics() { return this.view.status === 'expired' ? undefined : this.accountCosmetics; }
 
+  get betaMedal() { return this.view.status !== 'expired' && this.hasBetaMedal; }
+
   get profilePublic() { return this.view.status !== 'expired' && this.isProfilePublic; }
 
   private applyProfileOptions(account: Account, requestId: number) {
     if (account.user.id !== this.user.id) throw new AccountError('expired');
     if (requestId !== this.cosmeticRequest || this.view.status === 'expired') return;
     if (this.isProfilePublic === (account.profilePublic === true) &&
+        this.hasBetaMedal === (account.betaMedal === true) &&
         !!this.accountCosmetics === !!account.cosmetics &&
         this.accountCosmetics?.title === account.cosmetics?.title) return;
     this.accountCosmetics = account.cosmetics;
+    this.hasBetaMedal = account.betaMedal === true;
     this.isProfilePublic = account.profilePublic === true;
     this.notify(this.view.status, this.view.conflict);
   }
@@ -85,7 +91,7 @@ export class CloudSave {
   }
 
   async selectCosmeticTitle(title: CosmeticTitle | null) {
-    if (!this.cosmetics) throw new AccountError('forbidden');
+    if (!this.cosmetics || (this.betaMedal && title !== null && title !== 'beta')) throw new AccountError('forbidden');
     if (this.cosmeticSaving) throw new AccountError('unavailable');
     const requestId = ++this.cosmeticRequest;
     this.cosmeticSaving = true;
