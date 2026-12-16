@@ -1,11 +1,15 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { codeOf } from '../account/api';
+import type { CloudSave } from '../account/sync';
 import { t, type Lang } from '../i18n';
 import { LangToggle } from './Screens';
+import { ProfileVisibilitySetting } from './ProfileVisibilitySetting';
 
 interface SettingsProps {
   lang: Lang;
   muted: boolean;
   shakeEnabled: boolean;
+  cloud?: CloudSave | null;
   onLang: (lang: Lang) => void;
   onMute: () => void;
   onShake: (enabled: boolean) => void;
@@ -24,8 +28,42 @@ function Switch({ label, enabled, onToggle }: { label: string; enabled: boolean;
   );
 }
 
-export function Settings({ lang, muted, shakeEnabled, onLang, onMute, onShake, onClose }: SettingsProps) {
+const idle = () => () => {};
+const noStatus = () => null;
+
+export function Settings({ lang, muted, shakeEnabled, cloud, onLang, onMute, onShake, onClose }: SettingsProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const snapshot = cloud?.snapshot ?? noStatus;
+  const view = useSyncExternalStore(cloud?.subscribe ?? idle, snapshot, snapshot);
+  const [updating, setUpdating] = useState(false);
+  const [visibilityFailed, setVisibilityFailed] = useState(false);
+  const changing = useRef(false);
+  const ru = lang === 'ru';
+
+  useEffect(() => {
+    if (!cloud) return;
+    let active = true;
+    const syncVisibility = () => {
+      void cloud.refreshProfileOptions().catch(error => {
+        if (active && codeOf(error) === 'expired') cloud.expire();
+      });
+    };
+    syncVisibility();
+    window.addEventListener('focus', syncVisibility);
+    return () => { active = false; window.removeEventListener('focus', syncVisibility); };
+  }, [cloud]);
+
+  async function changeVisibility(enabled: boolean) {
+    if (!cloud || changing.current) return;
+    changing.current = true;
+    setUpdating(true);
+    setVisibilityFailed(false);
+    try { await cloud.setProfileVisibility(enabled); }
+    catch (error) {
+      if (codeOf(error) === 'expired') cloud.expire();
+      else setVisibilityFailed(true);
+    } finally { changing.current = false; setUpdating(false); }
+  }
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
@@ -38,6 +76,14 @@ export function Settings({ lang, muted, shakeEnabled, onLang, onMute, onShake, o
       <h2 id="settings-title" className="font-display mb-2 text-xl font-black tracking-wider text-cyan-100">{t(lang, 'settings')}</h2>
       <Switch label={t(lang, 'screenShake')} enabled={shakeEnabled} onToggle={() => onShake(!shakeEnabled)} />
       <Switch label={t(lang, 'sound')} enabled={!muted} onToggle={onMute} />
+      {cloud && view?.status !== 'expired' && <ProfileVisibilitySetting lang={lang} mode="settings"
+        enabled={cloud.profilePublic} onChange={changeVisibility} disabled={updating} />}
+      {cloud && view?.status === 'expired' && <p className="py-2 text-xs text-amber-200" role="status">
+        {ru ? 'Войди снова, чтобы изменить видимость профиля.' : 'Sign in again to change profile visibility.'}
+      </p>}
+      {visibilityFailed && <p className="py-2 text-xs text-rose-200" role="alert">
+        {ru ? 'Не удалось сохранить видимость профиля.' : 'Could not save profile visibility.'}
+      </p>}
       <div className="flex items-center justify-between gap-2 py-4">
         <span className="text-sm font-semibold">{t(lang, 'language')}</span>
         <LangToggle lang={lang} onChange={onLang} />

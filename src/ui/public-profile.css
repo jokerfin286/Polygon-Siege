@@ -62,6 +62,13 @@
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+.ps-public-profile-name > .ps-title-text {
+  display: inline-block;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+}
+.ps-public-profile-name .ps-title-text-bolt-start { inset-inline-start: -.08em; }
+.ps-public-profile-name .ps-title-text-bolt-end { inset-inline-end: -.08em; }
 .ps-public-profile-metrics, .ps-public-profile-run {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1,24 +1,27 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { request } from '../account/api';
+import { isCosmeticTitle, type CosmeticTitle } from '../account/progress';
 import { usePublicProfileDetails } from '../account/public-profile';
 import { SHAPES } from '../game/defs';
 import type { ScoreRow } from '../game/storage';
 import { shapeName, t, type Lang } from '../i18n';
 import type { RankStatus } from '../ranking/client';
 import { PublicProfile, type PublicProfileEntry } from './PublicProfile';
+import { TitleText } from '../TitleText';
 
-type Entry = PublicProfileEntry;
+type Entry = PublicProfileEntry & { titleTone?: CosmeticTitle };
 type Board = { top: Entry[]; mine: Entry | null };
 
-// Project only fields already displayed in the verified public leaderboard.
+// Project only public board fields and an optional server-approved style.
 function readEntry(value: unknown): Entry {
   if (!value || typeof value !== 'object') throw new Error('Invalid leaderboard row');
-  const { rank, name, score, shape, level, ms } = value as Partial<Entry>;
+  const { rank, name, score, shape, level, ms, titleTone } = value as Partial<Entry>;
   if (typeof name !== 'string' || name.length < 1 || name.length > 40 ||
       typeof shape !== 'string' || !Object.prototype.hasOwnProperty.call(SHAPES, shape) ||
       ![rank, score, level, ms].every(n => Number.isSafeInteger(n) && Number(n) >= 0) ||
       !rank || !level) throw new Error('Invalid leaderboard row');
-  return { rank, name, score: score!, shape, level, ms: ms! };
+  return { rank, name, score: score!, shape, level, ms: ms!,
+    ...(isCosmeticTitle(titleTone) ? { titleTone } : {}) };
 }
 
 function readBoard(value: unknown): Board {
@@ -85,7 +88,7 @@ function Row({ row, lang, mine = false, onOpen }: {
       (row.rank === 1 ? 'text-amber-300' : row.rank <= 3 ? 'text-cyan-200' : 'text-slate-400')}>{row.rank}</span>
     <span className="min-w-0">
       {mine && <span className="block text-[10px] font-bold uppercase tracking-wider text-cyan-300">{lang === 'ru' ? 'Моё место' : 'My rank'}</span>}
-      <span className={'block truncate font-semibold ' + (onOpen ? 'text-cyan-100 group-hover:underline group-focus-visible:underline' : 'text-slate-100')} title={row.name}>{row.name}</span>
+      <span className={'block truncate font-semibold ' + (onOpen ? 'text-cyan-100 group-hover:underline group-focus-visible:underline' : 'text-slate-100')} title={row.name}><TitleText variant={onOpen ? row.titleTone : undefined}>{row.name}</TitleText></span>
     </span>
     <span className="text-right font-bold text-amber-200">{row.score.toLocaleString(lang)}</span>
     <span className="col-span-2 flex items-center justify-between gap-1 text-[11px] text-slate-400 sm:contents">
@@ -111,10 +114,11 @@ interface Props {
   scores: ScoreRow[];
   online: boolean;
   signedIn: boolean;
+  publicAppearance: string;
   status: RankStatus | null;
 }
 
-export function Leaderboard({ lang, scores, online, signedIn, status }: Props) {
+export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, status }: Props) {
   const ru = lang === 'ru';
   const [world, setWorld] = useState(false);
   const [board, setBoard] = useState<Board | null>(null);
@@ -136,15 +140,75 @@ export function Leaderboard({ lang, scores, online, signedIn, status }: Props) {
   useEffect(() => {
     if (!world || !online) return;
     let active = true;
-    setFailed(false);
-    setRefreshing(true);
-    request('leaderboard', {}).then(readBoard).then(data => {
-      if (active) setBoard(data);
-    }).catch(() => { if (active) setFailed(true); }).finally(() => {
-      if (active) setRefreshing(false);
-    });
-    return () => { active = false; };
-  }, [world, online, reload, status]);
+    let current = 0;
+    let tones = false;
+    let signal: AbortController | undefined;
+    let expiry: number | undefined;
+
+    function clearTones() {
+      const strip = (row: Entry): Entry => {
+        const { titleTone, ...rest } = row;
+        return titleTone ? rest : row;
+      };
+      setBoard(board => board && (board.mine?.titleTone || board.top.some(row => row.titleTone))
+        ? { top: board.top.map(strip), mine: board.mine ? strip(board.mine) : null } : board);
+    }
+    function cancel() {
+      ++current;
+      signal?.abort();
+      signal = undefined;
+      window.clearTimeout(expiry);
+    }
+    async function check(visibleFeedback = false) {
+      if (document.hidden || signal || !active) return;
+      const sequence = ++current;
+      const controller = new AbortController();
+      signal = controller;
+      if (visibleFeedback) {
+        setRefreshing(true);
+        setFailed(false);
+      }
+      try {
+        const value = await request('leaderboard', {}, controller.signal);
+        const snapshot = readBoard(value);
+        if (!active || sequence !== current || document.hidden) return;
+        window.clearTimeout(expiry);
+        setBoard(snapshot);
+        setFailed(false);
+        tones = snapshot.top.some(row => !!row.titleTone);
+        if (tones) expiry = window.setTimeout(clearTones, 8000);
+      } catch {
+        if (active && sequence === current) {
+          window.clearTimeout(expiry);
+          clearTones();
+          setFailed(true);
+        }
+      } finally {
+        if (sequence === current) {
+          signal = undefined;
+          setRefreshing(false);
+        }
+      }
+    }
+    function revalidate() { cancel(); clearTones(); if (!document.hidden) void check(true); }
+    function disconnected() { cancel(); clearTones(); setFailed(true); setRefreshing(false); }
+
+    revalidate();
+    const timer = window.setInterval(() => { if (tones) void check(); }, 5000);
+    document.addEventListener('visibilitychange', revalidate);
+    window.addEventListener('focus', revalidate);
+    window.addEventListener('offline', disconnected);
+    window.addEventListener('online', revalidate);
+    return () => {
+      active = false;
+      cancel();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', revalidate);
+      window.removeEventListener('focus', revalidate);
+      window.removeEventListener('offline', disconnected);
+      window.removeEventListener('online', revalidate);
+    };
+  }, [world, online, reload, status, publicAppearance]);
 
   const entries = world ? board?.top : scores.map((s, i) => ({
     ...s, name: new Date(s.date).toLocaleDateString(lang), rank: i + 1, ms: Math.round(s.time * 1000),

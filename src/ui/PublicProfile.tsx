@@ -135,6 +135,7 @@ export function PublicProfile({
   const form = entry ? sharedShape(entry.shape) : null;
   const shared = entry && !detailsError ? details : null;
   const title = shared?.title;
+  const nameVariant = !loadingDetails && (title === 'admin' || title === 'creator' || title === 'beta') ? title : undefined;
   const detailsStatus = entry ? detailsError ? c.detailsError : loadingDetails && !shared ? c.detailsLoading : null : null;
 
   return <dialog ref={dialogRef} className="ps-public-profile" data-expanded={!!shared} data-has-title={!!title} aria-labelledby={titleId} aria-modal="true"
@@ -162,7 +163,7 @@ export function PublicProfile({
     </div>
 
     {entry ? <>
-      <h3 className="ps-public-profile-name"><bdi>{entry.name}</bdi></h3>
+      <h3 className="ps-public-profile-name"><TitleText variant={nameVariant}><bdi>{entry.name}</bdi></TitleText></h3>
       {title && <p className="ps-public-profile-title">
         {title === 'winter' ? <>
           <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round">

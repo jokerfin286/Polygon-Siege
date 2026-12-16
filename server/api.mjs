@@ -81,7 +81,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     db.prepare('SELECT id FROM players WHERE login_key=?').get(ownerKey)?.id ?? null;
   const mayChooseTitle = row => ownerId !== null && row?.id === ownerId && row.login_key === ownerKey;
   // Deploying disabled code does not create even the private table.
-  let selectTitle, setTitle, unsetTitle;
+  let selectTitle, setTitle, unsetTitle, selectPublicTone;
   if (ownerId !== null) {
     db.exec(`CREATE TABLE IF NOT EXISTS cosmetic_titles (
       player_id TEXT PRIMARY KEY NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -91,8 +91,13 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     setTitle = db.prepare(`INSERT INTO cosmetic_titles (player_id,title) VALUES (?,?)
       ON CONFLICT(player_id) DO UPDATE SET title=excluded.title`);
     unsetTitle = db.prepare('DELETE FROM cosmetic_titles WHERE player_id=?');
+    selectPublicTone = db.prepare(`SELECT t.title, p.login FROM cosmetic_titles t
+      JOIN players p ON p.id=t.player_id JOIN profile_visibility v ON v.player_id=p.id
+      WHERE p.id=? AND p.login_key=?`);
   }
   const currentUser = db.prepare('SELECT player_id FROM sessions WHERE token_hash=? AND expires>?');
+  const insertPlayer = db.prepare(`INSERT INTO players (id,login,login_key,salt,password_hash)
+    VALUES (?,?,?,?,?) ON CONFLICT(login_key) DO NOTHING`);
   const update = db.prepare('UPDATE players SET progress=?, revision=revision+1, updated_at=? WHERE id=? AND revision=?');
   const dropSession = db.prepare('DELETE FROM sessions WHERE token_hash=?');
   const sessions = (token, maxAge) => cookie + '=' + token + '; HttpOnly; SameSite=Lax; Path=/' +
@@ -103,6 +108,34 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       progress: row.progress ? JSON.parse(row.progress) : null,
       profilePublic: !!optedIn.get(id),
       ...(mayChooseTitle(row) ? { cosmetics: { title: selectTitle.get(id)?.title ?? null } } : {}) };
+  }
+
+  function registerPlayer(id, login, key, salt, secret, publicProfile) {
+    // Opt-in belongs only to a successful new registration, atomically.
+    if (!publicProfile) return insertPlayer.run(id, login, key, salt, secret).changes > 0;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const created = insertPlayer.run(id, login, key, salt, secret).changes > 0;
+      if (created) publishProfile.run(id);
+      db.exec('COMMIT');
+      return created;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  function publicLeaderboard(id) {
+    if (!selectPublicTone) return ranks.board(id);
+    // Keep the eligible, opted-in title and the visible rank window in sync.
+    db.exec('BEGIN DEFERRED');
+    try {
+      const board = ranks.board(id);
+      const tone = selectPublicTone.get(ownerId, ownerKey);
+      if (!tone || !cosmeticTitles.has(tone.title) || !board.top.some(row => row.name === tone.login)) return board;
+      const paint = row => row?.name === tone.login ? { ...row, titleTone: tone.title } : row;
+      return { top: board.top.map(paint), mine: paint(board.mine) };
+    } finally { db.exec('COMMIT'); }
   }
 
   function publicProfile(data) {
@@ -148,6 +181,10 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     const token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(cookie + '='))?.slice(cookie.length + 1);
     const tokenHash = digest(token ?? '');
     if (authPaths.has(route)) {
+      const register = route === '/api/register';
+      if (register && Object.hasOwn(data, 'profilePublic') && typeof data.profilePublic !== 'boolean') {
+        return fail(400, 'badVisibility');
+      }
       if (typeof data.login !== 'string' || typeof data.password !== 'string') return fail(400, 'invalid');
       const login = normalizeLogin(data.login);
       if (!loginPattern.test(login)) return fail(400, 'badLogin');
@@ -159,7 +196,6 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       if (running >= 4 || throttle('ip:' + ip, 40) || throttle('login:' + key, 10)) {
         return fail(429, 'rate');
       }
-      const register = route === '/api/register';
       const row = db.prepare('SELECT id,salt,password_hash FROM players WHERE login_key=?').get(key);
       const salt = register ? randomBytes(16) : row?.salt ?? dummySalt;
       let secret;
@@ -168,9 +204,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       finally { running--; }
       const id = register ? randomUUID() : row?.id;
       if (register) {
-        const created = db.prepare('INSERT INTO players (id,login,login_key,salt,password_hash) VALUES (?,?,?,?,?) ON CONFLICT(login_key) DO NOTHING')
-          .run(id, login, key, salt, secret);
-        if (!created.changes) return fail(409, 'taken');
+        if (!registerPlayer(id, login, key, salt, secret, data.profilePublic === true)) return fail(409, 'taken');
       } else if (!row || !timingSafeEqual(secret, row.password_hash)) {
         return fail(401, 'credentials');
       }
@@ -184,7 +218,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     }
     if (route === publicProfilePath) return send(res, 200, { profile: publicProfile(data) });
     const id = currentUser.get(tokenHash, clock())?.player_id;
-    if (route === '/api/leaderboard') return send(res, 200, ranks.board(id));
+    if (route === '/api/leaderboard') return send(res, 200, publicLeaderboard(id));
     if (route === '/api/logout') {
       if (id && data.userId !== id) return fail(401, 'expired');
       dropSession.run(tokenHash);

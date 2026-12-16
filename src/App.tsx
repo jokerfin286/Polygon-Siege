@@ -86,6 +86,9 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [winterWon, setWinterWon] = useState(false);
   const [newWinterRewards, setNewWinterRewards] = useState({ legacy: false, trail: false });
   const accountMeta = useSyncExternalStore(cloud?.subscribe ?? idle, () => cloud?.progress?.meta ?? null, noAccountMeta);
+  const publicAppearance = useSyncExternalStore(cloud?.subscribe ?? idle,
+    () => cloud?.profilePublic ? cloud.cosmetics?.title ?? 'public' : 'private',
+    () => 'private');
   const [winterAvailable, setWinterAvailable] = useState(() => winterOpen());
   useEffect(() => {
     const refresh = () => setWinterAvailable(winterOpen());
@@ -502,7 +505,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (
         <StartScreen lang={lang} best={best} scores={scores} coins={meta.coins} recovered={recovered}
-          online={available} signedIn={!!cloud} status={menuWorldRecord ? 'worldRecord' : rankStatus}
+          online={available} signedIn={!!cloud} publicAppearance={publicAppearance} status={menuWorldRecord ? 'worldRecord' : rankStatus}
           eventCard={<WinterMenu lang={lang} owned={winterOwned} trailOwned={trailOwned} goal={WINTER_CRYSTAL_GOAL} signedIn={!!cloud} choosing={choosingMode}
             onBack={() => setChoosingMode(false)}
             onStart={winter => { setChoosingMode(false); void launch(winter); }} />}
@@ -529,7 +532,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {st.phase === 'clear' && <CampaignClearScreen lang={lang} st={st} onContinue={continueEndless} onQuit={quit} />}
       {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onReroll={reroll} onQuit={quit} />}
       {st.phase === 'paused' && !guideOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
-      {settingsOpen && <Settings lang={lang} muted={muted} shakeEnabled={shakeEnabled} onMute={toggleMute}
+      {settingsOpen && <Settings lang={lang} muted={muted} shakeEnabled={shakeEnabled} cloud={available ? cloud : null} onMute={toggleMute}
         onShake={changeShake} onLang={changeLang} onClose={() => setSettingsOpen(false)} />}
       {guideOpen && <FieldGuide lang={lang} onClose={closeGuide} />}
       {st.phase === 'dead' && (winterRun

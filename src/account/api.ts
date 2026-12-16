@@ -18,6 +18,7 @@ export interface Credentials {
   login: string;
   password: string;
   remember: boolean;
+  profilePublic?: boolean;
 }
 
 export function checkAccount(data: Account): Account {

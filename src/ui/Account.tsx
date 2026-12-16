@@ -11,6 +11,7 @@ import { importGuest } from '../game/storage';
 import { ProfileStats, ProfileRuns } from '../ProfileStats';
 import { ProfileAwards } from '../ProfileAwards';
 import { ProfileTitlePicker } from '../ProfileTitlePicker';
+import { ProfileVisibilitySetting } from './ProfileVisibilitySetting';
 import { TitleText } from '../TitleText';
 import '../profile-shell.css';
 
@@ -90,6 +91,7 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
   const dialog = useRef<HTMLDialogElement>(null);
   const view = useProfileStatus(cloud);
   const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [registrationPublic, setRegistrationPublic] = useState(true);
   const [username, setUsername] = useState(cloud?.user.login ?? '');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -166,7 +168,10 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
     if (Array.from(password).length < passwordMin || Array.from(password).length > passwordMax) return setError('badPassword');
     if (registration && password !== form.get('again')) return setError('mismatch');
     void act(async () => {
-      const account = await api.authenticate(mode, { login, password, remember: form.has('remember') });
+      const account = await api.authenticate(mode, {
+        login, password, remember: form.has('remember'),
+        ...(registration ? { profilePublic: registrationPublic } : {}),
+      });
       try {
         const session = await api.session();
         if (session.user.id !== account.user.id) throw new AccountError('different');
@@ -328,25 +333,6 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
         <ProfileStats lang={lang} data={current} />
         <ProfileAwards lang={lang} meta={meta} cosmetics={!!cosmetics} />
         <ProfileRuns lang={lang} data={current} />
-        <section className="mb-4 rounded-xl border border-cyan-300/20 bg-cyan-900/10 px-4 py-3" aria-labelledby="profile-visibility-label">
-          <div className="flex items-center justify-between gap-3">
-            <h3 id="profile-visibility-label" className="text-sm font-bold text-cyan-100">{ru ? 'Публичный профиль' : 'Public profile'}</h3>
-            <button type="button" role="switch" aria-checked={cloud.profilePublic}
-              aria-labelledby="profile-visibility-label" aria-describedby="profile-visibility-details"
-              aria-disabled={busy || undefined}
-              onClick={() => { if (!busy) void act(() => cloud.setProfileVisibility(!cloud.profilePublic)); }}
-              className={'min-h-11 shrink-0 rounded-lg border px-3 text-xs font-semibold ' +
-                (cloud.profilePublic ? 'border-cyan-300/55 bg-cyan-300/15 text-cyan-100' :
-                  'border-slate-400/40 bg-slate-950/60 text-slate-200')}>
-              {cloud.profilePublic ? (ru ? 'Включён' : 'On') : (ru ? 'Выключен' : 'Off')}
-            </button>
-          </div>
-          <p id="profile-visibility-details" className="!mt-1 text-xs leading-relaxed text-slate-300">
-            {ru
-              ? 'Если включить, любой сможет увидеть выбранный титул, значки наград и до трёх лучших забегов из личной истории, пока ты в топ-100. Монеты, остальные титулы и настройки скрыты. Показ можно выключить в любой момент.'
-              : 'When enabled, anyone can see your selected title, award badges and up to three best runs from your personal history while you’re in the top 100. Coins, other titles and settings are hidden. Turn it off at any time.'}
-          </p>
-        </section>
         {error && <p role="alert" className="mt-3 text-sm text-rose-300">{problem(lang, error)}</p>}
         {error === 'different' && <button className={secondary + ' mt-3'} onClick={() => onSwitch(null)}>{c.returnGuest}</button>}
         <footer className="ps-profile-foot">
@@ -389,7 +375,7 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
             'Coins, tokens and purchases will be replaced. The ten best personal scores from both saves will remain. Download a backup first.'}</p>
           {exportButton(current)}
         </>}
-        <p className="text-xs text-slate-300">{ru ? 'Старые рекорды останутся личными.' : 'Old scores stay private.'}</p>
+        <p className="text-xs text-slate-300">{ru ? 'Импорт не добавляет старые рекорды в мировой рейтинг.' : 'Importing does not add old scores to the world leaderboard.'}</p>
         {oldShop && <p role="alert" className="text-sm text-amber-200">{ru
           ? 'У этой копии другая история сбросов. Чтобы не восстановить отданные покупки, выбери файл после последнего сброса.'
           : 'This save has a different reset history. Choose a file from after your latest reset to avoid restoring surrendered purchases.'}</p>}
@@ -427,6 +413,8 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
           <label className="flex items-center gap-2 py-1 text-sm text-slate-200">
             <input type="checkbox" name="remember" defaultChecked className="h-4 w-4 accent-cyan-300" />{c.remember}
           </label>
+          {registration && <ProfileVisibilitySetting lang={lang} mode="registration"
+            enabled={registrationPublic} onChange={setRegistrationPublic} disabled={busy} />}
           <button type="submit" className={primary}>{busy ? c.waiting : c[mode]}</button>
         </form>
         {expired && <button className={secondary} onClick={() => onSwitch(null)}>{c.returnGuest}</button>}
