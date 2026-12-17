@@ -9,7 +9,7 @@ import { createApi } from '../server/api.mjs';
 import { seedLegacyProgress } from './legacy-progress-fixture.mjs';
 import { blankProgress, readProgress, hasProgress } from '../src/account/progress.ts';
 import { AccountError, api, request } from '../src/account/api.ts';
-import { canReset, shopSpent, resetOdds, resetPurchases, resetGuest, saveMeta, loadMeta, newMeta, buildStartConfig } from '../src/game/meta.ts';
+import { canReset, shopSpent, resetOdds, resetPurchases, resetGuest, saveMeta, loadMeta, newMeta, buildStartConfig, applyAppearance, changeGuestAppearance, WINTER_COLOR, WINTER_ARENA } from '../src/game/meta.ts';
 import { importProgress } from '../src/account/migration.ts';
 import { CloudSave } from '../src/account/sync.ts';
 
@@ -449,4 +449,116 @@ test('A legacy offline queue preserves newer account equipment choices', async (
   } });
   await cloud.flush();
   assert.equal(cloud.snapshot().status, 'synced');
+});
+
+function appearanceFixture(coins = 4200) {
+  const progress = example(coins);
+  const items = ['pr-jade', 'pr-tide', 'pr-ion'];
+  Object.assign(progress.meta, {
+    resetUnlocks: items,
+    resetOwned: items,
+    resetEquipped: { skin: items[0], arena: items[1], trail: items[2] },
+    winterColor2026: true, winterArena2026: true, winterTrail2026: true,
+  });
+  return progress;
+}
+
+test('Guest appearance switches buy/select atomically, rejects unavailable choices and preserves other types', async () => {
+  mockStorage();
+  const prior = appearanceFixture().meta;
+  const starterSpent = shopSpent(prior);
+  assert.equal(saveMeta(prior), true);
+  const skin = await changeGuestAppearance('skin', 'rose');
+  assert.equal(skin.colorId, 'rose');
+  assert.equal(skin.coins, prior.coins - 400);
+  assert.equal(skin.shopSpent, starterSpent + 400);
+  assert.deepEqual(skin.resetEquipped, { arena: 'pr-tide', trail: 'pr-ion' });
+  assert.deepEqual(skin.resetOwned, prior.resetOwned);
+  const again = await changeGuestAppearance('skin', 'rose');
+  assert.deepEqual(JSON.parse(JSON.stringify(again)), JSON.parse(JSON.stringify(skin)));
+  const arena = await changeGuestAppearance('arena', WINTER_ARENA.id);
+  assert.equal(arena.winterArenaEquipped, true);
+  assert.deepEqual(arena.resetEquipped, { trail: 'pr-ion' });
+  const trail = await changeGuestAppearance('trail', 'winter');
+  assert.equal(trail.winterTrailEquipped, true);
+  assert.equal(trail.resetEquipped, undefined);
+  assert.equal((await changeGuestAppearance('trail', 'none')).winterTrailEquipped, undefined);
+  const poor = { ...newMeta(), coins: 399 };
+  assert.equal(applyAppearance(poor, 'skin', 'rose'), null);
+  assert.equal(poor.coins, 399);
+  for (const [kind, id] of [['arena', WINTER_ARENA.id], ['skin', WINTER_COLOR.id], ['trail', 'winter'],
+    ['trail', 'pr-ion'], ['upgrade', 'pr-coil'], ['skin', { id: 'rose' }]]) {
+    assert.equal(applyAppearance(poor, kind, id), null);
+  }
+});
+
+test('Authenticated appearance revisions make a lost reply and other devices safe, without changing progress', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ps-appearance-'));
+  const database = join(dir, 'test.sqlite');
+  let backend;
+  const server = createServer((req, res) => backend.handle(req, res));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  backend = createApi({ origin, database });
+  const network = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = network;
+    await new Promise(resolve => server.close(resolve));
+    backend.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  let active = 0, drop = true, dropped = false;
+  const cookies = ['', ''];
+  globalThis.fetch = async (path, opts) => {
+    const response = await network(origin + path, { ...opts, headers: { ...opts.headers, origin, cookie: cookies[active] } });
+    if (response.headers.has('set-cookie')) cookies[active] = response.headers.get('set-cookie').split(';')[0];
+    if (drop && path === '/api/shop/appearance' && response.ok) {
+      drop = false; dropped = true; await response.text(); throw new Error('dropped successful reply');
+    }
+    return response;
+  };
+  const credentials = { login: 'AppearanceTest', password: randomUUID(), remember: false };
+  const { user } = await api.authenticate('register', credentials);
+  seedLegacyProgress(database, user.id, appearanceFixture(), 1);
+  const first = new CloudSave(await api.session());
+  const base = first.progress;
+  const revision = first.snapshotRevision;
+  active = 1;
+  await api.authenticate('login', credentials);
+  active = 0;
+  const bought = await first.updateAppearance('skin', 'rose');
+  assert.equal(dropped, true);
+  assert.equal(first.snapshotRevision, revision + 1);
+  assert.equal(bought.coins, base.meta.coins - 400);
+  assert.equal(bought.colorId, 'rose');
+  assert.deepEqual(bought.resetEquipped, { arena: 'pr-tide', trail: 'pr-ion' });
+  assert.deepEqual(bought.resetOwned, base.meta.resetOwned);
+  assert.deepEqual(first.progress.scores, base.scores);
+  assert.equal(first.progress.best, base.best);
+  active = 1;
+  await assert.rejects(api.updateAppearance(user.id, revision, 'arena', 'sunset'), { code: 'conflict' });
+  await assert.rejects(api.updateAppearance(user.id, revision + 1, 'skin', 'pr-jade'), { code: 'badSave' });
+  await assert.rejects(api.updateAppearance(randomUUID(), revision + 1, 'arena', 'void'), { code: 'expired' });
+  const snap = await api.session();
+  assert.equal(snap.revision, revision + 1);
+  assert.deepEqual(snap.progress.meta, bought);
+  const boughtArena = await api.updateAppearance(user.id, snap.revision, 'arena', 'sunset');
+  assert.equal(boughtArena.progress.meta.coins, bought.coins - 1500);
+  assert.equal(boughtArena.progress.meta.themeId, 'sunset');
+  assert.deepEqual(boughtArena.progress.meta.resetEquipped, { trail: 'pr-ion' });
+  const winterSkin = await api.updateAppearance(user.id, boughtArena.revision, 'skin', WINTER_COLOR.id);
+  assert.equal(winterSkin.progress.meta.winterColorEquipped, true);
+  const winterArena = await api.updateAppearance(user.id, winterSkin.revision, 'arena', WINTER_ARENA.id);
+  assert.equal(winterArena.progress.meta.winterArenaEquipped, true);
+  const winterTrail = await api.updateAppearance(user.id, winterArena.revision, 'trail', 'winter');
+  assert.equal(winterTrail.progress.meta.winterTrailEquipped, true);
+  assert.equal(winterTrail.progress.meta.resetEquipped, undefined);
+  const jade = await api.updatePrestige(user.id, winterTrail.revision, 'pr-jade', 'equip');
+  assert.equal(jade.progress.meta.resetEquipped.skin, 'pr-jade');
+  const normal = await api.updateAppearance(user.id, jade.revision, 'skin', 'rose');
+  assert.equal(normal.progress.meta.winterColorEquipped, undefined);
+  assert.equal(normal.progress.meta.resetEquipped, undefined);
+  assert.equal(normal.progress.meta.coins, bought.coins - 1500);
+  await assert.rejects(api.save(user.id, revision, base), { code: 'conflict' });
+  assert.deepEqual(await api.session(), normal);
 });

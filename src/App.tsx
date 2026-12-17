@@ -12,7 +12,7 @@ import {
   loadScores, loadMuted, saveMuted, loadBest, loadShakeEnabled, saveShakeEnabled,
   addResult, clearPendingResult, loadPendingResult, savePendingResult, settleResult, type RunResult, type ScoreRow,
 } from './game/storage';
-import { loadMeta, saveMeta, buildStartConfig, withWinterAppearance, shopSpent, resetGuest, changeGuestPrestige, type Meta } from './game/meta';
+import { loadMeta, saveMeta, buildStartConfig, withWinterAppearance, shopSpent, resetGuest, changeGuestPrestige, changeGuestAppearance, type AppearanceKind, type Meta } from './game/meta';
 import { StartScreen, LevelUpScreen, PauseScreen, GameOverScreen, CampaignClearScreen, DashButton } from './ui/Screens';
 import {
   WINTER_CRYSTAL_GOAL, WINTER_REWARDS, buildWinterStartConfig, winterDay, winterModifier, winterOpen,
@@ -600,17 +600,28 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     return next.lastReset.reward;
   }, [cloud, showConfirmedReset]);
 
-  const updatePrestige = useCallback(async (id: string, action: PrestigeAction) => {
-    const next = cloud ? await cloud.updatePrestige(id, action) : await changeGuestPrestige(id, action);
+  const applyShopAppearance = useCallback((next: Meta | null) => {
     if (!next) return false;
     const latest = cloud?.progress?.meta ?? next;
     setCanSave(true);
     metaRef.current = latest;
     setMeta(latest);
     const g = gameRef.current;
-    if (g) { g.applyMeta(withWinterAppearance(buildStartConfig(latest), latest)); g.push(); }
+    if (g) {
+      equipRenderMotifs(g, latest);
+      g.applyMeta(withWinterAppearance(buildStartConfig(latest), latest));
+      g.push();
+    }
     return true;
   }, [cloud]);
+
+  const updateAppearance = useCallback(async (kind: AppearanceKind, id: string) =>
+    applyShopAppearance(cloud ? await cloud.updateAppearance(kind, id) : await changeGuestAppearance(kind, id)),
+  [cloud, applyShopAppearance]);
+
+  const updatePrestige = useCallback(async (id: string, action: PrestigeAction) =>
+    applyShopAppearance(cloud ? await cloud.updatePrestige(id, action) : await changeGuestPrestige(id, action)),
+  [cloud, applyShopAppearance]);
 
   const changeLang = useCallback((l: Lang) => {
     saveLang(l);
@@ -900,7 +911,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {accountOpen && <AccountDialog lang={lang} cloud={cloud} available={available}
         guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onProfileChange={updateMeta} onClose={() => setAccountOpen(false)} />}
       {st.phase === 'menu' && shopOpen && (
-        <ShopModal lang={lang} meta={meta} signedIn={!!cloud} onReset={resetShop} onPrestige={updatePrestige} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
+        <ShopModal lang={lang} meta={meta} signedIn={!!cloud} onReset={resetShop} onPrestige={updatePrestige} onAppearance={updateAppearance} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
       )}
       {st.phase === 'clear' && <CampaignClearScreen lang={lang} st={st} onContinue={continueEndless} onQuit={quit} />}
       {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onReroll={reroll} onQuit={quit} />}

@@ -1,6 +1,6 @@
 import { codeOf, request } from '../account/api.ts';
 import type { CloudSave } from '../account/sync.ts';
-import { buildStartConfig, type StartConfig } from '../game/meta.ts';
+import { buildStartConfig, PRESTIGE_LOADOUT, type StartConfig } from '../game/meta.ts';
 import type { RunResult } from '../game/storage.ts';
 import { adminTestRules, rules, summary, type Proof, type Ticket } from './run.ts';
 
@@ -15,9 +15,9 @@ export async function startRanked(cloud: CloudSave): Promise<RankedTicket> {
   // Older backends reply with only the seed and ID. Capture the synced profile
   // revision and its config together rather than reading mutable UI state later.
   const revision = cloud.snapshotRevision;
-  const fallback = buildStartConfig(cloud.progress.meta);
+  const fallback = buildStartConfig(cloud.progress.meta, false);
   const ticket = await request('runs/start', {
-    userId: cloud.user.id, mode: 'main', rules, revision,
+    userId: cloud.user.id, mode: 'main', rules, revision, loadout: PRESTIGE_LOADOUT,
   });
   if (ticket?.rules !== rules || typeof ticket?.runId !== 'string' || !ticket.runId || !Number.isInteger(ticket.seed)) {
     throw new Error('Invalid ticket');

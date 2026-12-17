@@ -16,9 +16,9 @@ export const PRESTIGE: readonly Item[] = [
   { id: 'pr-ion', kind: 'trail', cost: 900, ru: 'Ионный поток', en: 'Ion Stream', tint: '#47daff' },
   { id: 'pr-ember', kind: 'trail', cost: 1100, ru: 'Шлейф кометы', en: 'Comet Tail', tint: '#ff8b67' },
   { id: 'pr-echo', kind: 'trail', cost: 1300, ru: 'Лиловое эхо', en: 'Violet Echo', tint: '#d587ff' },
-  { id: 'pr-coil', kind: 'upgrade', cost: 1250, ru: 'Резонансная катушка', en: 'Resonant Coil', tint: '#8de8ff', stat: 'rate', amount: .04 },
-  { id: 'pr-shell', kind: 'upgrade', cost: 1400, ru: 'Керамический панцирь', en: 'Ceramic Shell', tint: '#a6e2bb', stat: 'hp', amount: 12 },
-  { id: 'pr-core', kind: 'upgrade', cost: 1550, ru: 'Кинетическое ядро', en: 'Kinetic Core', tint: '#ffbf78', stat: 'dmg', amount: .04 },
+  { id: 'pr-coil', kind: 'upgrade', cost: 1250, ru: 'Резонансная катушка', en: 'Resonant Coil', tint: '#8de8ff', stat: 'prestigeCoil', amount: .25 },
+  { id: 'pr-shell', kind: 'upgrade', cost: 1400, ru: 'Керамический панцирь', en: 'Ceramic Shell', tint: '#a6e2bb', stat: 'prestigeShell', amount: 18 },
+  { id: 'pr-core', kind: 'upgrade', cost: 1550, ru: 'Кинетическое ядро', en: 'Kinetic Core', tint: '#ffbf78', stat: 'prestigeCore', amount: .12 },
 ];
 const find = (id: unknown) => PRESTIGE.find(item => item.id === id);
 export type PrestigeFields = {

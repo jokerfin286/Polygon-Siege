@@ -1,3 +1,4 @@
+import type { AppearanceKind } from '../game/meta.ts';
 import { legacySafePrestige, type PrestigeAction } from '../game/prestige.ts';
 import { canReset, sameReset } from '../game/meta.ts';
 import { AccountError, api, codeOf } from './api.ts';
@@ -387,6 +388,10 @@ export class CloudSave {
   async resetShop(requestId: string) {
     const meta = await this.writeArsenal(revision => api.resetShop(this.user.id, revision, requestId), true);
     return meta?.lastReset?.id === requestId ? meta : null;
+  }
+
+  updateAppearance(kind: AppearanceKind, itemId: string) {
+    return this.writeArsenal(revision => api.updateAppearance(this.user.id, revision, kind, itemId));
   }
 
   updatePrestige(itemId: string, action: PrestigeAction) {

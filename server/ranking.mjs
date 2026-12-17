@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
-import { buildStartConfig } from '../src/game/meta.ts';
+import { buildStartConfig, PRESTIGE_LOADOUT } from '../src/game/meta.ts';
 import { adminTestRules, hz, legacyMainRules, rules } from '../src/ranking/run.ts';
 import { validProof } from './replay.mjs';
 
@@ -135,7 +135,9 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
         db.prepare(`DELETE FROM main_runs WHERE started<? AND id NOT IN (SELECT run_id FROM world_best) AND id NOT IN (SELECT run_id FROM admin_test_best)`).run(now - week);
       }
       const ticket = { runId: randomUUID(), seed: randomBytes(4).readUInt32LE(), rules };
-      const config = buildStartConfig(account.progress.meta);
+      // A stale tab knows only the previous upgrade effects. Freeze the
+      // confirmed loadout in the ticket; older proofs keep their saved config.
+      const config = buildStartConfig(account.progress.meta, data.loadout === PRESTIGE_LOADOUT);
       const adminAllowed = canAdmin(id) && canStartAdmin(id);
       issueRun.run(ticket.runId, id, now, rules, ticket.seed, JSON.stringify(config));
       if (adminAllowed) allowAdmin.run(ticket.runId, adminTestRules);

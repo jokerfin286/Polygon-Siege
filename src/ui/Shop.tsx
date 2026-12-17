@@ -1,5 +1,5 @@
 import type { PrestigeAction } from '../game/prestige';
-import { PrestigeCards, PrestigeOverride, SkinPreview } from './PrestigePanel';
+import { PrestigeCards, SkinPreview } from './PrestigePanel';
 import { useEffect, useRef, useState } from 'react';
 import { SHOP, COLORS, THEMES, WINTER_COLOR, WINTER_ARENA, shopCost, rerollCost, REROLL_MAX, shopSpent, type Meta, type ResetReward } from '../game/meta';
 import { sfx } from '../game/sfx';
@@ -11,8 +11,8 @@ import './shop.css';
 
 const tabs = ['shop', 'reroll', 'color', 'location', 'style', 'reset'] as const;
 const copy = {
-  ru: { title: 'Арсенал', tabs: ['Улучшения', 'Перебросы', 'Скин', 'Арена', 'След', 'Сброс'], close: 'Закрыть арсенал', done: 'Готово', balance: 'Монеты', upgrades: 'Постоянные бонусы с начала забега', color: 'Оформление твоей фигуры', trails: 'Косметические эффекты движения. При уменьшении движения следы скрыты.', arena: 'Выбери поле боя', active: 'Активно', select: 'Выбрать', reroll: 'Жетоны переброса', info: 'При повышении уровня жетон заменяет все три карты.', stock: 'В запасе', buy: 'Купить жетон', note: 'Жетон расходуется при использовании.' },
-  en: { title: 'Armory', tabs: ['Upgrades', 'Rerolls', 'Skin', 'Arena', 'Trails', 'Reset'], close: 'Close armory', done: 'Done', balance: 'Coins', upgrades: 'Permanent bonuses from the start of each run', color: 'Choose a look for your shape', trails: 'Cosmetic movement effects. Trails are hidden when reduced motion is enabled.', arena: 'Choose your battleground', active: 'Active', select: 'Select', reroll: 'Reroll tokens', info: 'At level-up, a token redraws all three cards.', stock: 'In stock', buy: 'Buy token', note: 'A token is consumed when used.' },
+  ru: { title: 'Арсенал', tabs: ['Улучшения', 'Перебросы', 'Скин', 'Арена', 'След', 'Сброс'], close: 'Закрыть арсенал', done: 'Готово', balance: 'Монеты', upgrades: 'Постоянные бонусы с начала забега', color: 'Оформление твоей фигуры', trails: 'Косметические эффекты движения. При уменьшении движения следы скрыты.', arena: 'Выбери поле боя', active: 'Активно', select: 'Выбрать', reroll: 'Жетоны переброса', info: 'При повышении уровня жетон заменяет все три карты.', stock: 'В запасе', appearanceError: 'Не удалось выбрать оформление. Проверьте синхронизацию профиля и попробуйте ещё раз.', buy: 'Купить жетон', note: 'Жетон расходуется при использовании.' },
+  en: { title: 'Armory', tabs: ['Upgrades', 'Rerolls', 'Skin', 'Arena', 'Trails', 'Reset'], close: 'Close armory', done: 'Done', balance: 'Coins', upgrades: 'Permanent bonuses from the start of each run', color: 'Choose a look for your shape', trails: 'Cosmetic movement effects. Trails are hidden when reduced motion is enabled.', arena: 'Choose your battleground', active: 'Active', select: 'Select', reroll: 'Reroll tokens', info: 'At level-up, a token redraws all three cards.', stock: 'In stock', appearanceError: 'Could not change your look. Check your profile sync and try again.', buy: 'Buy token', note: 'A token is consumed when used.' },
 } as const;
 
 const winterCopy = {
@@ -126,18 +126,41 @@ function hexPts(cx: number, cy: number, r: number) {
   return p.join(' ');
 }
 
-export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onReset, onPrestige }: {
+type AppearanceKind = 'skin' | 'arena' | 'trail';
+
+export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onReset, onPrestige, onAppearance }: {
   onPrestige: (id: string, action: PrestigeAction) => Promise<boolean>;
+  onAppearance: (kind: AppearanceKind, id: string) => Promise<boolean>;
   signedIn: boolean; onReset: () => Promise<ResetReward | null>;
   lang: Lang; meta: Meta; onChange: (m: Meta) => void; onClose: () => void; onLang: (l: Lang) => void;
 }) {
   const [tab, setTab] = useState<typeof tabs[number]>('shop');
   const [flash, setFlash] = useState('');
   const [footerActions, setFooterActions] = useState<HTMLDivElement | null>(null);
+  const pending = useRef(false);
+  const [savingAppearance, setSavingAppearance] = useState(false);
+  const [appearanceError, setAppearanceError] = useState(false);
+  async function saveItem(action: () => Promise<boolean>) {
+    if (pending.current) return false;
+    pending.current = true;
+    setSavingAppearance(true);
+    setAppearanceError(false);
+    try { return await action(); }
+    catch { return false; }
+    finally { pending.current = false; setSavingAppearance(false); }
+  }
+  async function changeAppearance(kind: AppearanceKind, id: string, purchased = false) {
+    if (pending.current) return;
+    if (!await saveItem(() => onAppearance(kind, id))) setAppearanceError(true);
+    else if (purchased) sfx.buy();
+    else sfx.select();
+  }
+  const prestige = (id: string, action: PrestigeAction) => saveItem(() => onPrestige(id, action));
 
   const deny = (id: string) => { sfx.select(); setFlash(id); setTimeout(() => setFlash(''), 320); };
 
   const buyUpgrade = (id: string) => {
+    if (pending.current) return;
     const def = SHOP.find((s) => s.id === id)!;
     const lv = meta.upgrades[id] || 0;
     if (lv >= def.max) return;
@@ -148,6 +171,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
   };
 
   const buyReroll = () => {
+    if (pending.current) return;
     const stock = meta.rerollStock || 0;
     if (stock >= REROLL_MAX) return;
     const cost = rerollCost(stock);
@@ -156,20 +180,14 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
     onChange({ ...meta, coins: meta.coins - cost, shopSpent: shopSpent(meta) + cost, rerollStock: stock + 1 });
   };
 
-  const selectColor = (id: string) => {
-    const def = COLORS.find((c) => c.id === id)!;
-    if (meta.unlockedColors.includes(id)) { sfx.select(); onChange({ ...meta, colorId: id, winterColorEquipped: undefined }); return; }
-    if (meta.coins < def.cost) return deny(id);
-    sfx.buy();
-    onChange({ ...meta, coins: meta.coins - def.cost, shopSpent: shopSpent(meta) + def.cost, unlockedColors: [...meta.unlockedColors, id], colorId: id, winterColorEquipped: undefined });
+  const selectColor = (id: string, cost: number, owned: boolean) => {
+    if (!owned && meta.coins < cost) return deny(id);
+    return changeAppearance('skin', id, !owned);
   };
 
-  const selectTheme = (id: string) => {
-    const def = THEMES.find((th) => th.id === id)!;
-    if (meta.unlockedThemes.includes(id)) { sfx.select(); onChange({ ...meta, themeId: id, winterArenaEquipped: undefined }); return; }
-    if (meta.coins < def.cost) return deny(id);
-    sfx.buy();
-    onChange({ ...meta, coins: meta.coins - def.cost, shopSpent: shopSpent(meta) + def.cost, unlockedThemes: [...meta.unlockedThemes, id], themeId: id, winterArenaEquipped: undefined });
+  const selectTheme = (id: string, cost: number, owned: boolean) => {
+    if (!owned && meta.coins < cost) return deny(id);
+    return changeAppearance('arena', id, !owned);
   };
 
   const stock = meta.rerollStock || 0;
@@ -216,16 +234,16 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
             onClick={() => { sfx.select(); setTab(id); }}>{x.tabs[i]}</button>)}
         </nav>
 
-        <div key={tab} className="shop-content">
+        <div key={tab} className="shop-content" aria-busy={savingAppearance}>
+          {appearanceError && <p className="shop-hint shop-action-error" role="alert">{x.appearanceError}</p>}
           {tab === 'style' && <>
             <p className="shop-hint">{x.trails}</p>
-            <PrestigeOverride lang={lang} enabled={!!meta.resetEquipped?.trail} />
             <div className="shop-colors">
-              <StylePanel lang={lang} meta={meta} onChange={onChange} />
-              <PrestigeCards kind="trail" lang={lang} meta={meta} onAction={onPrestige} price={price} />
+              <StylePanel lang={lang} meta={meta} disabled={savingAppearance} onSelect={id => void changeAppearance('trail', id)} />
+              <PrestigeCards kind="trail" lang={lang} meta={meta} onAction={prestige} disabled={savingAppearance} price={price} />
             </div>
           </>}
-          {tab === 'reset' && <ResetPanel lang={lang} meta={meta} signedIn={signedIn} onReset={onReset} actionTarget={footerActions} />}
+          {tab === 'reset' && <ResetPanel lang={lang} meta={meta} signedIn={signedIn} onReset={onReset} actionTarget={footerActions} blocked={savingAppearance} />}
           {tab === 'shop' && <>
             <p className="shop-hint">{x.upgrades}</p>
             <div className="shop-upgrades">
@@ -240,13 +258,13 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                   </div>
                   <div className="shop-upgrade-actions">
                     <span className="tnum">{lv} / {s.max}</span>
-                    <button type="button" disabled={maxed} className="shop-price" data-unaffordable={meta.coins < cost && !maxed}
+                    <button type="button" disabled={maxed || savingAppearance} className="shop-price" data-unaffordable={meta.coins < cost && !maxed}
                       aria-label={maxed ? t(lang, 'maxed') : shopName(lang, s.id, s.name) + ': ' + formatted(cost)}
                       onClick={() => buyUpgrade(s.id)}>{maxed ? t(lang, 'maxed') : price(cost)}</button>
                   </div>
                 </article>;
               })}
-              <PrestigeCards kind="upgrade" lang={lang} meta={meta} onAction={onPrestige} price={price} />
+              <PrestigeCards kind="upgrade" lang={lang} meta={meta} onAction={prestige} disabled={savingAppearance} price={price} />
             </div>
           </>}
 
@@ -261,7 +279,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
               </span>)}
             </div>
             <p className="tnum">{x.stock} {stock} / {REROLL_MAX}</p>
-            <button type="button" onClick={buyReroll} disabled={full} className="shop-price" data-unaffordable={meta.coins < nextCost && !full}>
+            <button type="button" onClick={buyReroll} disabled={full || savingAppearance} className="shop-price" data-unaffordable={meta.coins < nextCost && !full}>
               {full ? t(lang, 'rerollFull') : <>{price(nextCost)} <span>· {x.buy}</span></>}
             </button>
             <p>{x.note}</p>
@@ -269,12 +287,11 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
 
           {tab === 'color' && <>
             <p className="shop-hint">{x.color}</p>
-            <PrestigeOverride lang={lang} enabled={skinOverride} />
             <div className="shop-colors">
               {COLORS.map((c) => {
                 const unlocked = meta.unlockedColors.includes(c.id);
                 const selected = !skinOverride && !winterColorActive && meta.colorId === c.id;
-                return <button type="button" key={c.id} disabled={skinOverride} onClick={() => selectColor(c.id)} aria-pressed={selected}
+                return <button type="button" key={c.id} disabled={savingAppearance} onClick={() => void selectColor(c.id, c.cost, unlocked)} aria-pressed={selected}
                   className="shop-card shop-color" data-denied={flash === c.id}>
                   <SkinPreview id={c.id} tint={c.hex} />
                   <strong>{colorName(lang, c.id, c.name)}</strong>
@@ -283,8 +300,8 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                   </span>
                 </button>;
               })}
-              <button type="button" disabled={!hasWinterColor || skinOverride} aria-pressed={winterColorActive} className="shop-card shop-color"
-                onClick={() => { if (hasWinterColor) { sfx.select(); onChange({ ...meta, winterColorEquipped: true }); } }}>
+              <button type="button" disabled={!hasWinterColor || savingAppearance} aria-pressed={winterColorActive} className="shop-card shop-color"
+                onClick={() => void changeAppearance('skin', WINTER_COLOR.id)}>
                 <svg className="shop-swatch" aria-hidden="true" viewBox="0 0 48 48" style={{ color: WINTER_COLOR.hex }}>
                   <polygon points={octagon} fill="currentColor" fillOpacity=".08" stroke="currentColor" strokeWidth="1.2" />
                   <path d="M24 10v28M12 17l24 14M12 31l24-14M20 12l4 4 4-4m-8 24 4-4 4 4"
@@ -295,18 +312,17 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                   {winterColorActive ? '✓ ' + x.active : hasWinterColor ? x.select : winter.locked}
                 </span>
               </button>
-              <PrestigeCards kind="skin" lang={lang} meta={meta} onAction={onPrestige} price={price} />
+              <PrestigeCards kind="skin" lang={lang} meta={meta} onAction={prestige} disabled={savingAppearance} price={price} />
             </div>
           </>}
 
           {tab === 'location' && <>
             <p className="shop-hint">{x.arena}</p>
-            <PrestigeOverride lang={lang} enabled={arenaOverride} />
             <div className="shop-arenas">
               {THEMES.map((th) => {
                 const unlocked = meta.unlockedThemes.includes(th.id);
                 const selected = !arenaOverride && !winterArenaActive && meta.themeId === th.id;
-                return <button type="button" key={th.id} disabled={arenaOverride} onClick={() => selectTheme(th.id)} aria-pressed={selected}
+                return <button type="button" key={th.id} disabled={savingAppearance} onClick={() => void selectTheme(th.id, th.cost, unlocked)} aria-pressed={selected}
                   className="shop-card shop-arena" data-denied={flash === th.id}>
                   <ArenaPreview id={th.id} accent={th.accent} bg={th.bg} />
                   <strong>{themeName(lang, th.id, th.name)}</strong>
@@ -315,15 +331,15 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                   </span>
                 </button>;
               })}
-              <button type="button" disabled={!hasWinterArena || arenaOverride} aria-pressed={winterArenaActive} className="shop-card shop-arena"
-                onClick={() => { if (hasWinterArena) { sfx.select(); onChange({ ...meta, winterArenaEquipped: true }); } }}>
+              <button type="button" disabled={!hasWinterArena || savingAppearance} aria-pressed={winterArenaActive} className="shop-card shop-arena"
+                onClick={() => void changeAppearance('arena', WINTER_ARENA.id)}>
                 <ArenaPreview id={WINTER_ARENA.id} accent={WINTER_ARENA.accent} bg={WINTER_ARENA.bg} />
                 <strong>{winter.arena}</strong>
                 <span className="shop-price" data-state={winterArenaActive ? 'active' : hasWinterArena ? 'select' : undefined}>
                   {winterArenaActive ? '✓ ' + x.active : hasWinterArena ? x.select : winter.locked}
                 </span>
               </button>
-              <PrestigeCards kind="arena" lang={lang} meta={meta} onAction={onPrestige} price={price} />
+              <PrestigeCards kind="arena" lang={lang} meta={meta} onAction={prestige} disabled={savingAppearance} price={price} />
             </div>
           </>}
         </div>

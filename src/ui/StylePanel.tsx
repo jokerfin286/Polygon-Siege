@@ -1,4 +1,3 @@
-import { sfx } from '../game/sfx';
 import { WINTER_CRYSTAL_GOAL } from '../game/winterEvent';
 import type { Meta } from '../game/meta';
 import type { Lang } from '../i18n';
@@ -15,7 +14,7 @@ const copy = {
   },
 } as const;
 
-export function StylePanel({ lang, meta, onChange }: { lang: Lang; meta: Meta; onChange: (meta: Meta) => void }) {
+export function StylePanel({ lang, meta, disabled, onSelect }: { lang: Lang; meta: Meta; disabled: boolean; onSelect: (id: 'winter' | 'none') => void }) {
   const x = copy[lang];
   const owned = meta.winterTrail2026 === true;
   const overridden = !!meta.resetEquipped?.trail;
@@ -25,9 +24,9 @@ export function StylePanel({ lang, meta, onChange }: { lang: Lang; meta: Meta; o
   return <article className="shop-card shop-color" data-active={equipped}>
     <TrailPreview id="winter-trail" tint="#54dff4" />
     <div className="shop-item-name"><strong>{x.title}</strong><span className="shop-source" data-event>{x.source}</span></div>
-    {owned ? <button type="button" className="shop-price" disabled={overridden} aria-label={name}
+    {owned ? <button type="button" className="shop-price" disabled={disabled} aria-label={name}
       aria-pressed={equipped} data-state={equipped ? 'active' : 'select'}
-      onClick={() => { sfx.select(); onChange({ ...meta, winterTrailEquipped: equipped ? undefined : true }); }}>
+      onClick={() => onSelect(equipped ? 'none' : 'winter')}>
       {equipped ? '✓ ' + x.remove : x.choose}
     </button> : <span className="shop-price" data-state="locked" title={x.unlock.replace('{n}', String(WINTER_CRYSTAL_GOAL))}>{x.locked}</span>}
   </article>;

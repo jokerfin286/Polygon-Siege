@@ -1,3 +1,4 @@
+import type { AppearanceKind } from '../game/meta.ts';
 import { RESET_UNLOCK_TERMS, type PrestigeAction } from '../game/prestige.ts';
 import { MAX_ADMIN_CREDIT, isCosmeticTitle, readProgress, type Account, type AccountAdmin, type AdminJournalEntry, type CosmeticTitle, type Progress } from './progress.ts';
 
@@ -84,6 +85,9 @@ export const api = {
   },
   async save(userId: string, revision: number, progress: Progress) {
     return checkAccount(await request('progress', { userId, revision, progress, winterChoices: 2, resetEpoch: progress.meta.lastReset?.id ?? null }));
+  },
+  async updateAppearance(userId: string, revision: number, kind: AppearanceKind, itemId: string) {
+    return checkAccount(await request('shop/appearance', { userId, revision, kind, itemId }));
   },
   async updatePrestige(userId: string, revision: number, itemId: string, action: PrestigeAction) {
     return checkAccount(await request('shop/prestige', { userId, revision, itemId, action }));

@@ -310,7 +310,13 @@ export function withWinterAppearance(config: StartConfig, meta: Meta): StartConf
   return color === config.color && theme === config.theme ? config : { ...config, color, theme };
 }
 
-export function buildStartConfig(m: Meta): StartConfig {
+export const PRESTIGE_LOADOUT = 'prestige-upgrades-v1';
+
+const legacyResetMods: Partial<Record<string, readonly [string, number]>> = {
+  'pr-coil': ['rate', .04], 'pr-shell': ['hp', 12], 'pr-core': ['dmg', .04],
+};
+
+export function buildStartConfig(m: Meta, prestigeUpgrades = true): StartConfig {
   const mods: Record<string, number> = {};
   let coinMul = 1;
   for (const def of SHOP) {
@@ -321,8 +327,9 @@ export function buildStartConfig(m: Meta): StartConfig {
     else mods[def.stat] = (mods[def.stat] || 0) + amt;
   }
   for (const item of PRESTIGE) {
-    if (item.stat && item.amount && m.resetOwned?.includes(item.id))
-      mods[item.stat] = (mods[item.stat] || 0) + item.amount;
+    if (!m.resetOwned?.includes(item.id)) continue;
+    const [stat, amount] = prestigeUpgrades ? [item.stat, item.amount] : legacyResetMods[item.id] ?? [];
+    if (stat && amount) mods[stat] = (mods[stat] || 0) + amount;
   }
   return {
     mods,
@@ -447,6 +454,58 @@ export async function changeGuestPrestige(id: string, action: PrestigeAction) {
     const m = loadMeta();
     const next = applyPrestige(m, id, action, shopSpent(m));
     return next && (next === m || saveMeta(next)) ? next : null;
+  }
+  return globalThis.navigator?.locks ? navigator.locks.request(KEY, commit) : commit();
+}
+
+export type AppearanceKind = 'skin' | 'arena' | 'trail';
+
+// Apply an ordinary/seasonal purchase or equip and clear the reset override
+// together. Each kind is independent. A retry of the same choice costs zero.
+export function applyAppearance(m: Meta, kind: unknown, id: unknown): Meta | null {
+  if (kind !== 'skin' && kind !== 'arena' && kind !== 'trail') return null;
+  const equipment = { ...m.resetEquipped };
+  const replaced = !!equipment[kind];
+  delete equipment[kind];
+  const next = { ...m };
+  if (replaced) next.resetEquipped = Object.keys(equipment).length ? equipment : undefined;
+  if (kind === 'trail') {
+    if (id !== 'winter' && id !== 'none' || id === 'winter' && !m.winterTrail2026) return null;
+    const equipped = id === 'winter' ? true : undefined;
+    if (!replaced && m.winterTrailEquipped === equipped) return m;
+    return { ...next, winterTrailEquipped: equipped };
+  }
+
+  const skin = kind === 'skin';
+  const winter = skin ? WINTER_COLOR.id : WINTER_ARENA.id;
+  const equipped = skin ? m.winterColorEquipped : m.winterArenaEquipped;
+  if (id === winter) {
+    if (!(skin ? m.winterColor2026 : m.winterArena2026)) return null;
+    if (!replaced && equipped) return m;
+    return skin ? { ...next, winterColorEquipped: true } : { ...next, winterArenaEquipped: true };
+  }
+
+  const item = (skin ? COLORS : THEMES).find(entry => entry.id === id);
+  if (!item) return null;
+  const unlocked = skin ? m.unlockedColors : m.unlockedThemes;
+  const existing = unlocked.includes(item.id);
+  if (!replaced && existing && !equipped && (skin ? m.colorId : m.themeId) === item.id) return m;
+  if (!existing) {
+    const spent = shopSpent(m) + item.cost;
+    if (m.coins < item.cost || !Number.isSafeInteger(spent)) return null;
+    next.coins = m.coins - item.cost;
+    next.shopSpent = spent;
+  }
+  return skin
+    ? { ...next, colorId: item.id, unlockedColors: existing ? unlocked : [...unlocked, item.id], winterColorEquipped: undefined }
+    : { ...next, themeId: item.id, unlockedThemes: existing ? unlocked : [...unlocked, item.id], winterArenaEquipped: undefined };
+}
+
+export async function changeGuestAppearance(kind: AppearanceKind, id: string) {
+  function commit() {
+    const current = loadMeta();
+    const next = applyAppearance(current, kind, id);
+    return next && (next === current || saveMeta(next)) ? next : null;
   }
   return globalThis.navigator?.locks ? navigator.locks.request(KEY, commit) : commit();
 }

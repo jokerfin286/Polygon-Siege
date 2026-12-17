@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { isIP } from 'node:net';
 import { applyPrestige, legacySafePrestige, RESET_UNLOCK_TERMS } from '../src/game/prestige.ts';
-import { resetPurchases, sameReset, shopSpent } from '../src/game/meta.ts';
+import { applyAppearance, resetPurchases, sameReset, shopSpent } from '../src/game/meta.ts';
 import { ranking } from './ranking.mjs';
 import { adminTools } from './admin.mjs';
 import { protectWinterProgress, winter } from './winter.mjs';
@@ -28,6 +28,7 @@ const adminEnablePath = adminPath + '/enable';
 const adminCoinsPath = adminPath + '/coins';
 const adminRemovePath = adminPath + '/remove-test';
 const adminPaths = new Set([adminPath, adminEnablePath, adminCoinsPath, adminRemovePath]);
+const appearancePath = '/api/shop/appearance';
 const visibilityPath = '/api/profile/visibility';
 const publicProfilePath = '/api/profile/public';
 const winterDailyPath = '/api/winter/daily';
@@ -35,7 +36,7 @@ const winterStartPath = '/api/winter/start';
 const winterFinishPath = '/api/winter/finish';
 const cosmeticTitles = new Set(['admin', 'creator', 'beta']);
 const normalizeLogin = value => value.trim().normalize('NFKC');
-const paths = new Set([...authPaths, ...adminPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset', '/api/shop/prestige',
+const paths = new Set([...authPaths, ...adminPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset', '/api/shop/prestige', appearancePath,
   '/api/leaderboard', '/api/runs/start', '/api/runs/finish', titlePath, visibilityPath, publicProfilePath,
   winterDailyPath, winterStartPath, winterFinishPath]);
 
@@ -391,6 +392,20 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
         db.exec('ROLLBACK');
         throw error;
       }
+    }
+    if (route === appearancePath) {
+      if (!Number.isSafeInteger(data.revision) || data.revision < 0 || !previous.progress) return fail(400, 'badSave');
+      const current = previous.progress.meta;
+      const meta = applyAppearance(current, data.kind, data.itemId);
+      if (!meta) return fail(400, 'badSave');
+      if (meta === current) return send(res, 200, previous);
+      if (previous.revision !== data.revision) return send(res, 409, { error: 'conflict', latest: previous });
+      const next = readProgress({ ...previous.progress, meta });
+      if (!next) return fail(400, 'badSave');
+      const result = update.run(JSON.stringify(next), clock(), id, data.revision);
+      const latest = account(id);
+      if (!result.changes) return send(res, 409, { error: 'conflict', latest });
+      return send(res, 200, latest);
     }
     if (route === '/api/shop/prestige') {
       if (!Number.isSafeInteger(data.revision) || !previous.progress) return fail(400, 'badSave');

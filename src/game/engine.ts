@@ -181,6 +181,8 @@ export class Game {
   private aimTarget: Enemy | null = null;
   private firingTime = 0;
   private panicCd = 0;
+  private prestigeShellReadyAt = 0;
+  private prestigeVolleyCounts: Partial<Record<WeaponId, number>> = {};
   private interceptCd = 0;
 
   // progression
@@ -467,6 +469,7 @@ export class Game {
     this.pvx = this.pvy = 0;
     this.keys.clear(); this.touchActive = false; this.wantDash = false;
     this.aimTarget = null; this.firingTime = 0; this.panicCd = 0; this.interceptCd = 0;
+    this.prestigeShellReadyAt = 0; this.prestigeVolleyCounts = {};
     this._dmgDepth = 0; this.effectBudget = 192;
     this.score = 0; this.level = 1; this.xp = 0; this.xpNeed = 8;
     this.kills = 0; this.elapsed = 0; this.combo = 0; this.comboT = 0; this.bestCombo = 0;
@@ -978,6 +981,18 @@ export class Game {
       this.push();
       return;
     }
+    const shell = !this.winterMode && this.mods.prestigeShell;
+    if (shell && this.elapsed >= this.prestigeShellReadyAt) {
+      this.prestigeShellReadyAt = this.elapsed + 20;
+      d = Math.max(0, d - shell);
+      this.fx.ring(this.px, this.py, 22, 65, 0.35, 4, '#a6e2bb');
+      if (d === 0) {
+        this.invuln = 0.62 + st.invulnBonus;
+        sfx.hit();
+        this.push();
+        return;
+      }
+    }
     this.hp -= d;
     this.invuln = 0.62 + st.invulnBonus;
     this.combo = 0; this.comboT = 0;
@@ -1191,6 +1206,19 @@ export class Game {
     if (w.id === 'arc') damageMul += st.heptagonCharge * 0.15;
     if (w.id === 'shell') damageMul += st.octagonSiege * 0.2;
     if (w.id === 'rail') damageMul += st.diamondLens * 0.2;
+    if (!this.winterMode) {
+      const coil = this.mods.prestigeCoil;
+      if (coil) {
+        const count = ((this.prestigeVolleyCounts[w.id] ?? 0) + 1) % 5;
+        this.prestigeVolleyCounts[w.id] = count;
+        if (count === 0) {
+          damageMul *= 1 + coil;
+          this.fx.ring(this.px, this.py, this.pr + 4, this.pr + 26, 0.24, 2, '#8de8ff');
+        }
+      }
+      const core = this.mods.prestigeCore;
+      if (core && this.pvx ** 2 + this.pvy ** 2 >= (st.speed * 0.7) ** 2) damageMul *= 1 + core;
+    }
     const dmgBase = w.dmg * st.dmg * damageMul;
     const extra = w.id === 'missile' ? st.starSwarm : w.kind === 'ring' ? st.hexagonBurst * 2 : 0;
     const count = Math.min(18, w.count + st.multi + extra);

@@ -64,8 +64,8 @@ function Badge({ id }: { id: ResetReward }) {
 const button = 'min-h-11 rounded-xl border px-3 py-2 text-sm font-bold disabled:opacity-50';
 const primary = button + ' w-full border-cyan-300/50 bg-cyan-400/15 text-cyan-100 enabled:hover:bg-cyan-400/25';
 
-export function ResetPanel({ lang, meta, signedIn, onReset, actionTarget }: {
-  lang: Lang; meta: Meta; signedIn: boolean; actionTarget: HTMLElement | null; onReset: () => Promise<ResetReward | null>;
+export function ResetPanel({ lang, meta, signedIn, onReset, actionTarget, blocked }: {
+  lang: Lang; meta: Meta; signedIn: boolean; actionTarget: HTMLElement | null; blocked: boolean; onReset: () => Promise<ResetReward | null>;
 }) {
   const x = copy[lang];
   const spent = shopSpent(meta);
@@ -77,7 +77,7 @@ export function ResetPanel({ lang, meta, signedIn, onReset, actionTarget }: {
   const [stage, setStage] = useState<'confirm' | 'saving' | 'error' | ResetReward>('confirm');
 
   async function submit() {
-    if (busy.current || !eligible || !agreed || stage !== 'confirm') return;
+    if (busy.current || blocked || !eligible || !agreed || stage !== 'confirm') return;
     busy.current = true;
     setStage('saving');
     try {
@@ -88,7 +88,7 @@ export function ResetPanel({ lang, meta, signedIn, onReset, actionTarget }: {
     finally { busy.current = false; }
   }
 
-  const resetAction = <button type="button" className="shop-reset-start" disabled={!eligible} onClick={() => {
+  const resetAction = <button type="button" className="shop-reset-start" disabled={blocked || !eligible} onClick={() => {
     sfx.select(); setAgreed(false); setStage('confirm'); dialog.current?.showModal();
   }}>{eligible ? x.start : x.empty}</button>;
 
@@ -140,7 +140,7 @@ export function ResetPanel({ lang, meta, signedIn, onReset, actionTarget }: {
         </label>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={button + ' grow border-white/30 bg-white/10'} onClick={() => dialog.current?.close()}>{x.cancel}</button>
-          <button type="button" className={button + ' grow border-rose-400/50 bg-rose-400/15 text-rose-100'} disabled={!agreed || !eligible} onClick={submit}>{x.reset}</button>
+          <button type="button" className={button + ' grow border-rose-400/50 bg-rose-400/15 text-rose-100'} disabled={blocked || !agreed || !eligible} onClick={submit}>{x.reset}</button>
         </div>
       </div> : <div className="space-y-4 text-center">
         {stage === 'saving' ? <p role="status">{x.saving}</p> : stage === 'error'

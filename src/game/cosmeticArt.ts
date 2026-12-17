@@ -1,6 +1,5 @@
 /** Visual-only motifs. Cosmetics never feed the simulation or replay rules. */
 const skins = {
-  white:        { motif: 'pearl', ink: '#f1f5f9', light: '#bdf8eb', aura: '#56c8bd' },
   'pr-jade':    { motif: 'jade', ink: '#69ffc0', light: '#ddff97', aura: '#18b783' },
   'pr-fuchsia': { motif: 'quartz', ink: '#ff77ad', light: '#ffebfa', aura: '#e949a5' },
   'pr-chrome':  { motif: 'chrome', ink: '#d3e2ed', light: '#64caff', aura: '#4865d9' },
@@ -32,10 +31,7 @@ export function paintSkinHalo(ctx: CanvasRenderingContext2D, art: SkinArt, x: nu
   ctx.globalAlpha = dim ? .28 : .7;
   const { motif } = art;
   ctx.beginPath();
-  if (motif === 'pearl') {
-    ctx.ellipse(0, 0, r * 1.68, r * 1.33, -.35, 0, TAU);
-    ctx.stroke();
-  } else if (motif === 'jade') {
+  if (motif === 'jade') {
     polygon(ctx, 0, 0, r * 1.62, 3, time * .24);
     ctx.stroke();
   } else if (motif === 'quartz') {
@@ -57,13 +53,9 @@ export function paintSkinHalo(ctx: CanvasRenderingContext2D, art: SkinArt, x: nu
   for (let i = 0; i < count; i++) {
     const a = i * TAU / count + .35 + time * (motif === 'quartz' ? -.32 : .28);
     const sx = Math.cos(a) * r * 1.9;
-    const sy = Math.sin(a) * r * (motif === 'pearl' ? 1.52 : 1.9);
+    const sy = Math.sin(a) * r * 1.9;
     const sr = r * (motif === 'jade' ? .26 : .16);
-    if (motif === 'pearl') {
-      ctx.beginPath();
-      ctx.arc(sx, sy, sr, 0, TAU);
-      ctx.fill();
-    } else if (motif === 'quartz') {
+    if (motif === 'quartz') {
       ctx.fillRect(sx - sr * 1.55, sy - sr * .45, sr * 3.1, sr * .9);
       ctx.fillRect(sx - sr * .45, sy - sr * 1.55, sr * .9, sr * 3.1);
     } else {
@@ -85,7 +77,7 @@ export function skinBody(ctx: CanvasRenderingContext2D, art: SkinArt, x: number,
   } else {
     gradient.addColorStop(0, art.light);
     gradient.addColorStop(.62, art.aura);
-    gradient.addColorStop(1, art.motif === 'pearl' ? '#dff6ea' : '#10142e');
+    gradient.addColorStop(1, '#10142e');
   }
   return gradient;
 }

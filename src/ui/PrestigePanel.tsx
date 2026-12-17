@@ -6,8 +6,8 @@ import type { Lang } from '../i18n';
 import { sfx } from '../game/sfx';
 
 const copy = {
-  ru: { source: 'За сброс', override: 'Чтобы выбрать обычное или сезонное оформление, сначала сними активный предмет за сброс.', buy: 'Купить', equip: 'Выбрать', remove: 'Снять', owned: 'Куплено', active: 'Активно', funds: 'Не хватает монет', fail: 'Не удалось сохранить. Проверьте синхронизацию.', stats: {rate:'+4% к скорострельности', hp:'+12 к здоровью', dmg:'+4% к урону'} },
-  en: { source: 'Reset reward', override: 'Unequip the active reset item before selecting a regular or seasonal look.', buy: 'Buy', equip: 'Select', remove: 'Unequip', owned: 'Purchased', active: 'Active', funds: 'Not enough coins', fail: 'Could not save. Check account sync.', stats: {rate:'+4% fire rate', hp:'+12 max health', dmg:'+4% damage'} },
+  ru: { source: 'За сброс', buy: 'Купить', equip: 'Выбрать', remove: 'Снять', owned: 'Куплено', active: 'Активно', funds: 'Не хватает монет', fail: 'Не удалось сохранить. Проверьте синхронизацию.', stats: {prestigeCoil:'Каждый 5-й залп каждого стреляющего оружия наносит на 25% больше урона.', prestigeShell:'Поглощает до 18 урона от одного удара; перезарядка 20 секунд.', prestigeCore:'Залпы наносят на 12% больше урона при быстром движении.'} },
+  en: { source: 'Reset reward', buy: 'Buy', equip: 'Select', remove: 'Unequip', owned: 'Purchased', active: 'Active', funds: 'Not enough coins', fail: 'Could not save. Check account sync.', stats: {prestigeCoil:'Every 5th volley from each firing weapon deals 25% more damage.', prestigeShell:'Absorbs up to 18 damage from one hit; recharges in 20 seconds.', prestigeCore:'Volleys deal 12% more damage while moving quickly.'} },
 } as const;
 
 const octagon = '16,4 32,4 44,16 44,32 32,44 16,44 4,32 4,16';
@@ -29,11 +29,6 @@ export function SkinPreview({ id, tint }: { id: string; tint: string }) {
         </linearGradient>
       </defs>
       <polygon points={octagon} transform="translate(9 9) scale(.625)" fill={'url(#' + gradient + ')'} stroke={art.ink} strokeWidth="2" />
-      {art.motif === 'pearl' && <>
-        <circle cx="24" cy="24" r="20" stroke={art.light} fill="none" strokeOpacity=".64" />
-        {[['24', '4'], ['44', '24'], ['24', '44'], ['4', '24']].map(([cx, cy]) => <circle key={cx + cy} cx={cx} cy={cy} r="2" fill={art.light} />)}
-        <path d="M17 25q0-9 9-9" fill="none" stroke={art.light} strokeWidth="3" strokeLinecap="round" />
-      </>}
       {art.motif === 'jade' && <>
         <path d="M5 19 18 5m13 38 12-14M10 28l5 8 10-13 12 4" fill="none" stroke={art.light} strokeWidth="1.6" />
         <path d="M8 3l4 4-4 4-4-4Zm31 1 4 4-4 4-4-4Zm1 32 4 4-4 4-4-4Z" fill={art.ink} />
@@ -94,12 +89,8 @@ function RewardUpgradeIcon({ id, tint }: { id: string; tint: string }) {
   </svg>;
 }
 
-export function PrestigeOverride({ lang, enabled }: { lang: Lang; enabled: boolean }) {
-  return enabled ? <p className="shop-hint">{copy[lang].override}</p> : null;
-}
-
-export function PrestigeCards({ lang, meta, kind, onAction, price }: {
-  lang: Lang; meta: Meta; kind: PrestigeKind;
+export function PrestigeCards({ lang, meta, kind, onAction, disabled, price }: {
+  lang: Lang; meta: Meta; kind: PrestigeKind; disabled: boolean;
   onAction: (id: string, action: PrestigeAction) => Promise<boolean>;
   price: (n: number) => React.ReactNode;
 }) {
@@ -130,7 +121,7 @@ export function PrestigeCards({ lang, meta, kind, onAction, price }: {
       : (action === 'equip' ? x.equip : x.remove) + ' ' + item[lang];
     const controls = owned && kind === 'upgrade' ? <span className="shop-price" data-state="active">{x.owned}</span> :
       <button type="button" className="shop-price" data-state={active ? 'active' : owned ? 'select' : undefined}
-        disabled={!!busy || (!owned && meta.coins < item.cost)} aria-pressed={owned ? active : undefined}
+        disabled={disabled || !!busy || (!owned && meta.coins < item.cost)} aria-pressed={owned ? active : undefined}
         title={!owned && meta.coins < item.cost ? x.funds : active ? x.active : undefined} aria-label={actionLabel} onClick={() => void act(item.id, action)}>
         {active ? '✓ ' + x.remove : owned ? x.equip : price(item.cost)}
       </button>;

@@ -11,7 +11,7 @@ import { createApi } from '../server/api.mjs';
 import { isRankingImprovement, ranking } from '../server/ranking.mjs';
 import { headlessGame, replay } from '../server/replay.mjs';
 import { projectPublicProfile } from '../server/public-profile.mjs';
-import { buildStartConfig, newMeta } from '../src/game/meta.ts';
+import { buildStartConfig, newMeta, PRESTIGE_LOADOUT } from '../src/game/meta.ts';
 import { blankProgress } from '../src/account/progress.ts';
 import { migrationRoute, importProgress, pages, transferUrl } from '../src/account/migration.ts';
 import { RunLog, command, radix, legacyMainRules, rules } from '../src/ranking/run.ts';
@@ -330,7 +330,7 @@ test('Ranked start flushes queued progress and binds the immutable server loadou
   globalThis.fetch = async (url, init) => {
     requests++;
     assert.equal(url, '/api/runs/start');
-    assert.deepEqual(JSON.parse(init.body), { userId: user.id, mode: 'main', rules, revision: 2 });
+    assert.deepEqual(JSON.parse(init.body), { userId: user.id, mode: 'main', rules, revision: 2, loadout: PRESTIGE_LOADOUT });
     // The local view may change by the time the start response arrives.
     cloud.progress = blank;
     return Response.json(authoritative ? { ...ticket, config } : ticket);

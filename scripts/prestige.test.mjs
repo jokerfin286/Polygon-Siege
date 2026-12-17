@@ -4,9 +4,10 @@ import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { blankProgress, readProgress } from '../src/account/progress.ts';
 import { createApi } from '../server/api.mjs';
-import { headlessGame } from '../server/replay.mjs';
+import { headlessGame, replay } from '../server/replay.mjs';
+import { WEAPONS } from '../src/game/defs.ts';
 import { RunLog, command, rules } from '../src/ranking/run.ts';
-import { resetPurchases, buildStartConfig, resetGuest, newMeta, saveMeta, loadMeta } from '../src/game/meta.ts';
+import { resetPurchases, buildStartConfig, PRESTIGE_LOADOUT, resetGuest, newMeta, saveMeta, loadMeta } from '../src/game/meta.ts';
 import { PRESTIGE, prestigeKinds, applyPrestige, drawPrestige, RESET_UNLOCK_TERMS } from '../src/game/prestige.ts';
 import { CloudSave } from '../src/account/sync.ts';
 
@@ -72,7 +73,7 @@ test('A v2.4.8 reset receipt with four categories still loads and its unlocks su
   assert.deepEqual(next.resetUnlocks, [...legacyUnlocks, ...next.lastReset.unlocks]);
 });
 
-function play(ticket) {
+function play(ticket, moving = false) {
   const g = headlessGame();
   const log = new RunLog(ticket);
   let result;
@@ -82,6 +83,10 @@ function play(ticket) {
   for (let i=0; i<25000 && !result; i++) {
     if (g.phase === 'levelup') {
       log.record(command.pick); g.pick(g.choices[0].key);
+    }
+    if (moving && i % 150 === 0) {
+      g.keys.clear();
+      g.keys.add(['d', 's', 'a', 'w'][(i / 150) % 4]);
     }
     log.frame(g, 1/60);
   }
@@ -124,7 +129,7 @@ test('Two sessions: reset wipes only the authenticated account records, restored
   progress.meta.coins = 18000;
   progress.meta.upgrades.s_hp = 1;
   let previous = await a('progress', { userId: id, revision: 0, progress });
-  const start = () => ({ userId: id, revision: previous.revision, mode: 'main', rules });
+  const start = () => ({ userId: id, revision: previous.revision, mode: 'main', rules, loadout: PRESTIGE_LOADOUT });
   let ticket = await a('runs/start', start());
   const proof = play(ticket);
   now += 900000;
@@ -241,4 +246,66 @@ test('An unlocked upgrade only enters start config after purchase', () => {
   assert.notEqual(buildStartConfig(unlocked).mods[item.stat], item.amount);
   const bought = applyPrestige(unlocked, item.id, 'buy', 0);
   assert.equal(buildStartConfig(bought).mods[item.stat], item.amount);
+});
+
+
+const upgradeIds = ['pr-coil', 'pr-shell', 'pr-core'];
+
+test('Legacy and current Prestige upgrades freeze different, deterministic replay loadouts', () => {
+  const meta = { ...newMeta(), resetUnlocks: upgradeIds, resetOwned: upgradeIds };
+  const old = buildStartConfig(meta, false);
+  const next = buildStartConfig(meta);
+  assert.deepEqual(old.mods, { rate: .04, hp: 12, dmg: .04 });
+  assert.deepEqual(next.mods, { prestigeCoil: .25, prestigeShell: 18, prestigeCore: .12 });
+  const ticket = { runId: 'compat-play', rules, seed: 1361 };
+  for (const config of [old, next]) {
+    const proof = play({ ...ticket, config }, true);
+    assert.deepEqual(replay(ticket, config, proof), proof.outcome);
+  }
+  assert.notDeepEqual(play({ ...ticket, config: old }, true).outcome, play({ ...ticket, config: next }, true).outcome);
+});
+
+test('Prestige effects apply at weapon volley and hit time, rather than as base start stats', () => {
+  const ticket = { runId: 'effects-play', rules, seed: 1361 };
+  const g = headlessGame();
+  g.applyMeta(buildStartConfig({ ...newMeta(), resetUnlocks: upgradeIds, resetOwned: upgradeIds }));
+  g.reset(ticket);
+  const target = g.enemies[0];
+  Object.assign(target, { active: true, x: g.px + 80, y: g.py, vx: 0, vy: 0 });
+  g.random = () => .5; // No critical strikes in this isolated effect calculation.
+  const volley = (id = 'disc', slot = 0) => {
+    g.aimTarget = target;
+    for (const p of g.projs) p.active = false;
+    g.fireWeapon(WEAPONS[id], slot);
+    return g.projs.find(p => p.active).dmg;
+  };
+  const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, [actual, expected]);
+  const normal = volley();
+  close(volley(), normal);
+  close(volley(), normal);
+  close(volley(), normal);
+  // A different weapon does not advance this weapon's charge.
+  close(volley('bullet', 0), WEAPONS.bullet.dmg * g.stats.dmg);
+  close(volley('disc', 1), normal * 1.25);
+  g.pvx = g.stats.speed * .69;
+  close(volley(), normal);
+  g.pvx = g.stats.speed * .71;
+  close(volley(), normal * 1.12);
+
+  const full = g.hp;
+  g.invuln = 0;
+  g.hurtPlayer(24, g.px + 2, g.py);
+  assert.equal(g.hp, full - 6);
+  g.invuln = 0;
+  g.elapsed = 19.9;
+  g.hurtPlayer(24, g.px + 2, g.py);
+  assert.equal(g.hp, full - 30);
+  g.invuln = 0;
+  g.elapsed = 20;
+  g.hurtPlayer(17, g.px + 2, g.py);
+  assert.equal(g.hp, full - 30);
+  g.reset(ticket);
+  g.invuln = 0;
+  g.hurtPlayer(17, g.px + 2, g.py);
+  assert.equal(g.hp, g.maxHp);
 });
