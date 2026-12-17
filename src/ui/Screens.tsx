@@ -2,7 +2,7 @@ import { BuildSummary, buildUpgradeDescription } from './BuildMode';
 import { useEffect, type ReactNode } from 'react';
 import { Leaderboard, RankNotice } from './Leaderboard';
 import type { RankStatus } from '../ranking/client';
-import { BOSS_IDS, CORE_LEVEL_INTERVAL, SHAPES, WEAPONS, SHAPE_ORDER, ENEMIES, TOTAL_TIERS, UPGRADES, shapeVertices, type UpgDef, type ShapeDef } from '../game/defs';
+import { BOSS_IDS, CORE_LEVEL_INTERVAL, SHAPES, WEAPONS, SHAPE_ORDER, ENEMIES, TOTAL_TIERS, UPGRADES, shapeVertices, canKeepCore, type UpgDef, type ShapeDef } from '../game/defs';
 import type { PublicState } from '../game/engine';
 import type { RunResult, ScoreRow } from '../game/storage';
 import {
@@ -291,7 +291,7 @@ export function LevelUpScreen({ lang, st, onPick, onKeepCore, onReroll, onQuit }
           );
         })}
       </div>
-      {st.choices.some(c => c.def.kind === 'shape') && (
+      {canKeepCore(st.choices) && (
         <button
           type="button"
           onClick={onKeepCore}

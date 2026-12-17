@@ -148,6 +148,11 @@ export const BOSS_IDS = Object.values(ENEMIES).filter((enemy) => enemy.boss).map
 
 export type UpgKind = 'stat' | 'weapon' | 'shape' | 'helper' | 'special';
 
+/** Skipping is only a way to decline a full choice of three new cores. */
+export function canKeepCore(choices: readonly { def: Pick<UpgDef, 'kind'> }[]): boolean {
+  return choices.length === 3 && choices.every(({ def }) => def.kind === 'shape');
+}
+
 export interface UpgDef {
   id: string;
   name: string;

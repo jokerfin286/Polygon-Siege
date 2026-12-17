@@ -219,9 +219,22 @@ test('Keeping a core preserves the equipped build and consumes only the current 
     const regular = g.choices;
     assert.equal(g.keepCore(), false);
     assert.equal(g.choices, regular);
-    const core = g.availableChoices().find(c => c.def.kind === 'shape');
-    assert.ok(core);
-    g.choices = [core, ...regular.slice(0, 2)];
+    const cores = g.availableChoices().filter(c => c.def.kind === 'shape').slice(0, 3);
+    assert.equal(cores.length, 3);
+    const rejected = [
+      [], cores.slice(0, 1), cores.slice(0, 2),
+      [cores[0], ...regular.slice(0, 2)], [regular[0], ...cores.slice(0, 2)],
+    ];
+    for (const offer of rejected) {
+      g.choices = offer;
+      g.pendingLevels = 1;
+      assert.equal(g.keepCore(), false);
+      assert.equal(g.phase, 'levelup');
+      assert.equal(g.choices, offer);
+      assert.equal(g.pendingLevels, 1);
+      assert.deepEqual(before(), original);
+    }
+    g.choices = cores;
     g.pendingLevels = 1;
     g.level = 8;
     assert.equal(g.keepCore(), true);
@@ -229,7 +242,7 @@ test('Keeping a core preserves the equipped build and consumes only the current 
     assert.equal(g.pendingLevels, 0);
     assert.ok(g.choices.length > 0);
     assert.deepEqual(before(), original);
-    g.choices = [core];
+    g.choices = cores;
     assert.equal(g.keepCore(), true);
     assert.equal(g.phase, 'playing');
     assert.deepEqual(g.choices, []);

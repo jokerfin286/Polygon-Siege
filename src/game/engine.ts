@@ -4,7 +4,7 @@ import {
 } from './winterEvent.ts';
 import { POLAR_FORGER, EVIL_SANTA, WINTER_BOSS_MINIONS, winterBossPattern } from './winterBosses.ts';
 import {
-  SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CORE_LEVEL_INTERVAL, UPGRADES, buildPool,
+  SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CORE_LEVEL_INTERVAL, UPGRADES, buildPool, canKeepCore,
   type EnemyDef, type WeaponId, type UpgDef, type PoolEntry,
 } from './defs.ts';
 import { FX } from './fx.ts';
@@ -802,7 +802,7 @@ export class Game {
   }
 
   keepCore(): boolean {
-    if (this.phase !== 'levelup' || !this.choices.some(c => c.def.kind === 'shape')) return false;
+    if (this.phase !== 'levelup' || !canKeepCore(this.choices)) return false;
     sfx.select();
     this.finishLevelChoice();
     return true;

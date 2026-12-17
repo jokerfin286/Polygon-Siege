@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { createApi } from '../server/api.mjs';
 import { headlessGame, replay } from '../server/replay.mjs';
+import { canKeepCore } from '../src/game/defs.ts';
 import { buildStartConfig } from '../src/game/meta.ts';
 import { blankProgress } from '../src/account/progress.ts';
 import { buildMainRules, rules, RunLog, command, radix } from '../src/ranking/run.ts';
@@ -22,15 +23,18 @@ function play(ticket, keepCore = false) {
   for (let frame = 0; frame < 36000 && !result; frame++) {
     if (game.phase === 'levelup') {
       assert.ok(game.choices.length > 0);
-      if (keepCore && !skipped && game.choices.some(c => c.def.kind === 'shape')) {
+      if (keepCore && !skipped && canKeepCore(game.choices)) {
         const previous = game.shapeId;
         assert.equal(game.keepCore(), true);
         log.record(command.keepCore);
         assert.equal(game.shapeId, previous);
         skipped = true;
       } else {
-        log.record(command.pick);
-        game.pick(game.choices[0].key);
+        // Preserve the starting form until the first all-core offer in this scenario.
+        const ordinary = keepCore ? game.choices.findIndex(c => c.def.kind !== 'shape') : 0;
+        const index = Math.max(0, ordinary);
+        log.record(command.pick + index);
+        game.pick(game.choices[index].key);
       }
     }
     if (game.phase === 'clear') game.leaveRun();
