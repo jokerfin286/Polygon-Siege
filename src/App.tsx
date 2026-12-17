@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Game, type PublicState, setBestCache } from './game/engine';
 import { render } from './game/render';
+import { BOSS_IDS, ENEMIES } from './game/defs';
+import { AdminPausePanel, type AdminPauseState } from './ui/AdminPausePanel';
 import { sfx } from './game/sfx';
 import {
   loadScores, loadMuted, saveMuted, loadBest, loadShakeEnabled, saveShakeEnabled,
@@ -18,13 +20,13 @@ import { readWinterDaily, startWinter, WinterClaims, type WinterDaily, type Wint
 import { ShopModal } from './ui/Shop';
 import { FieldGuide } from './ui/FieldGuide';
 import { Settings } from './ui/Settings';
-import { loadLang, saveLang, t, type Lang } from './i18n';
+import { enemyName, loadLang, saveLang, t, type Lang } from './i18n';
 import { api, codeOf } from './account/api';
 import { transferUrl } from './account/migration';
 import { CloudSave } from './account/sync';
 import { copy } from './account/copy';
 import { AccountDialog, ProfileButton } from './ui/Account';
-import { RunLog, command } from './ranking/run';
+import { RunLog, command, type AdminTestAction } from './ranking/run';
 import { startRanked, Submissions, type RankedTicket, type RankStatus } from './ranking/client';
 
 const INITIAL: PublicState = {
@@ -75,13 +77,14 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const log = useRef<RunLog | null>(null);
   const currentRankedRun = useRef<string | null>(null);
   const [rankStatus, setRankStatus] = useState<RankStatus | null>(null);
+  const [adminActionFailed, setAdminActionFailed] = useState(false);
   const [menuWorldRecord, setMenuWorldRecord] = useState(false);
   const [boardRevision, setBoardRevision] = useState(0);
   const [submissions] = useState(() => cloud ? new Submissions(cloud.user.id, (status, runId) => {
     // Background retries may confirm a record after a different run has started.
     // Keep that news on the menu without attributing it to the current result.
     if (status === 'worldRecord') setMenuWorldRecord(true);
-    if (status === 'best' || status === 'worldRecord') setBoardRevision(value => value + 1);
+    if (status === 'best' || status === 'worldRecord' || status === 'adminPublished') setBoardRevision(value => value + 1);
     if (!currentRankedRun.current || currentRankedRun.current === runId) setRankStatus(status);
   }) : null);
   const [starting, setStarting] = useState<'waiting' | 'failed' | null>(null);
@@ -197,6 +200,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     g.cosmeticWinterTrail = metaRef.current.winterTrail2026 === true && metaRef.current.winterTrailEquipped === true;
     const owner = cloud?.user.id;
     g.onCheckpoint = result => {
+      if (g.usedAdminTest) return true;
       const saved = savePendingResult(result, owner);
       const proof = log.current?.proof(result);
       if (saved && proof) submissions?.checkpoint(proof);
@@ -230,6 +234,16 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         }
         return;
       }
+      if (g.usedAdminTest) {
+        setHighlight(-1);
+        setRecovered(null);
+        if (owner) clearPendingResult(result.runId, owner);
+        submissions?.forgetCheckpoint(result.runId);
+        const proof = log.current?.proof(result);
+        if (!proof || !submissions) setRankStatus('limit');
+        else submissions.finish(result, proof);
+        return;
+      }
       const current = cloud?.progress;
       const saved = current
         ? addResult(result, current.meta, current.scores, current.best)
@@ -254,6 +268,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       setRecovered(pending);
     }
     g.onSpendReroll = () => {
+      if (g.usedAdminTest) return;
       const next = { ...metaRef.current, shopSpent: shopSpent(metaRef.current), rerollStock: Math.max(0, metaRef.current.rerollStock - 1) };
       persistMeta(next);
     };
@@ -303,7 +318,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
     /* ---- keyboard ---- */
     const kd = (e: KeyboardEvent) => {
-      if (overlayRef.current) return;
+      if (overlayRef.current || (g.phase === 'paused' && e.target instanceof Element &&
+          e.target.closest('.ps-admin-pause'))) return;
       const physical: Record<string, string> = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd', KeyP: 'p', KeyM: 'm' };
       const k = physical[e.code] || e.key.toLowerCase();
       if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
@@ -439,6 +455,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     }
     setHighlight(-1);
     setRecovered(null);
+    setAdminActionFailed(false);
     setWinterRun(winter);
     setWinterWon(false);
     setWinterClaim(null);
@@ -532,6 +549,28 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   }, []);
   const dash = useCallback(() => { gameRef.current?.tryDash(); }, []);
 
+  const runAdminAction = useCallback((action: AdminTestAction) => {
+    const g = gameRef.current;
+    const run = log.current;
+    if (!g?.adminAllowed || !run || g.phase !== 'paused' || g.winterMode || !cloud) return;
+    const wasTest = g.usedAdminTest;
+    const ok = run.adminAction(g, action);
+    if (ok && !wasTest && g.usedAdminTest) {
+      // A campaign checkpoint may predate the first admin action. A test run
+      // must no longer recover or pay out that checkpoint under this run ID.
+      clearPendingResult(run.runId, cloud.user.id);
+      submissions?.forgetCheckpoint(run.runId);
+    }
+    setAdminActionFailed(!ok);
+  }, [cloud, submissions]);
+
+  const changeAdminState = (patch: Partial<Omit<AdminPauseState, 'usedAdmin'>>) => {
+    if (patch.immortal !== undefined) runAdminAction({ kind: 'immortality', enabled: patch.immortal });
+    else if (patch.oneHit !== undefined) runAdminAction({ kind: 'oneHit', enabled: patch.oneHit });
+    else if (patch.multiplier !== undefined) runAdminAction({ kind: 'multiplier', value: patch.multiplier });
+    else if (patch.publishTest !== undefined) runAdminAction({ kind: 'publish', enabled: patch.publishTest });
+  };
+
   const toggleMute = useCallback(() => setMuted((m) => !m), []);
   useEffect(() => {
     sfx.setMuted(muted);
@@ -539,6 +578,22 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   }, [muted]);
 
   const inGame = st.phase !== 'menu';
+  const adminGame = gameRef.current;
+  const adminTestResult = adminGame?.usedAdminTest === true;
+  const adminPanel = st.phase === 'paused' && !winterRun && !!cloud && adminGame?.adminAllowed && log.current
+    ? <AdminPausePanel lang={lang} eligible state={{
+        immortal: adminGame.adminImmortality, oneHit: adminGame.adminOneHit, multiplier: adminGame.adminScoreMultiplier,
+        publishTest: adminGame.publicAdminTest, usedAdmin: adminGame.usedAdminTest,
+      }} bosses={adminGame.adminBossAvailable ? BOSS_IDS.map(id => ({ id, label: enemyName(lang, id, ENEMIES[id].name) })) : []}
+      onChange={changeAdminState}
+      onSpawnBoss={id => runAdminAction({ kind: 'boss', index: id === null ? 'random' : BOSS_IDS.indexOf(id) })}
+      onRollUpgrade={() => runAdminAction({ kind: 'upgrade' })}
+      onFinishTest={() => runAdminAction({ kind: 'finish' })}
+      finishDisabled={!log.current.canFinishAdminTest(adminGame)}
+      message={adminActionFailed ? (lang === 'ru'
+        ? 'Сейчас действие недоступно. Босс уже может быть на арене или может быть побеждён.'
+        : 'This action is unavailable now. The boss may already be active or defeated.') : undefined} />
+    : undefined;
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#05070f]">
@@ -610,7 +665,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       )}
       {st.phase === 'clear' && <CampaignClearScreen lang={lang} st={st} onContinue={continueEndless} onQuit={quit} />}
       {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onReroll={reroll} onQuit={quit} />}
-      {st.phase === 'paused' && !guideOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
+      {st.phase === 'paused' && !guideOpen && <PauseScreen lang={lang} st={st} adminPanel={adminPanel} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
       {settingsOpen && <Settings lang={lang} muted={muted} shakeEnabled={shakeEnabled} cloud={available ? cloud : null} onMute={toggleMute}
         onShake={changeShake} onLang={changeLang} onClose={() => setSettingsOpen(false)} />}
       {guideOpen && <FieldGuide lang={lang} onClose={closeGuide} />}
@@ -620,7 +675,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
             crystals={st.winterCrystals} goal={st.winterCrystalGoal}
             bossesDefeated={st.winterBossesDefeated} bossIndex={st.winterBossIndex} phase={st.winterBossPhase}
             open={winterAvailable} onRetry={playWinter} onQuit={quit} />
-        : <GameOverScreen lang={lang} st={st} scores={scores} onRestart={play} onQuit={quit} highlight={highlight} status={rankStatus} />
+        : <GameOverScreen lang={lang} st={st} adminTest={adminTestResult} scores={scores} onRestart={play} onQuit={quit} highlight={highlight} status={rankStatus} />
       )}
       {starting && <div className="absolute inset-0 z-50 grid place-items-center bg-slate-950/85 p-4">
         <div role="status" className="glass max-w-sm space-y-4 rounded-2xl border border-cyan-400/25 p-6 text-center text-sm text-cyan-100">

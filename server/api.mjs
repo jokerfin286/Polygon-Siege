@@ -9,7 +9,7 @@ import { resetPurchases, sameReset } from '../src/game/meta.ts';
 import { ranking } from './ranking.mjs';
 import { protectWinterProgress, winter } from './winter.mjs';
 import { winterDay, winterModifier, winterOpen } from '../src/game/winterEvent.ts';
-import { projectPublicProfile } from './public-profile.mjs';
+import { awardedCosmeticMedalKinds, projectPublicProfile } from './public-profile.mjs';
 import { loginPattern, passwordMin, passwordMax, readProgress, maxSaveBytes } from '../src/account/progress.ts';
 
 const derive = promisify(scrypt);
@@ -73,7 +73,6 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     'CREATE TABLE IF NOT EXISTS profile_visibility (player_id TEXT PRIMARY KEY NOT NULL',
     'REFERENCES players(id) ON DELETE CASCADE) STRICT;',
   ].join(' '));
-  const ranks = ranking(db, clock);
   const event = winter(db, clock);
   const optedIn = db.prepare('SELECT 1 FROM profile_visibility WHERE player_id=?');
   const publishProfile = db.prepare('INSERT INTO profile_visibility (player_id) VALUES (?) ON CONFLICT(player_id) DO NOTHING');
@@ -97,6 +96,14 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     ? betaNames.map(name => findBeta.get(name.toLowerCase(), name)) : [];
   const boundBeta = new Map(betaPlayers.filter(Boolean).map(row => [row.id, row.login]));
   const isBeta = row => !!row && boundBeta.get(row.id) === row.login && boundBeta.has(row.id);
+  const ranks = ranking(db, clock, {
+    canAdmin: id => {
+      const row = selectUser.get(id);
+      return awardedCosmeticMedalKinds(mayChooseTitle(row), isBeta(row))
+        .some(kind => kind === 'owner-admin' || kind === 'owner-creator');
+    },
+    publicTestOwner: () => ownerId,
+  });
   // Deploying disabled code does not create even the private table.
   let selectTitle, setTitle, unsetTitle;
   if (ownerId !== null || boundBeta.size) {
@@ -146,11 +153,11 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   }
 
   function publicLeaderboard(id) {
-    if (!selectTitle) return ranks.board(id);
+    if (!selectTitle) return ranks.board(id, true);
     // Keep the eligible, opted-in title and the visible rank window in sync.
     db.exec('BEGIN DEFERRED');
     try {
-      const board = ranks.board(id);
+      const board = ranks.board(id, true);
       const tones = new Map();
       for (const playerId of new Set([ownerId, ...boundBeta.keys()])) {
         if (playerId === null || !optedIn.get(playerId)) continue;

@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
 import { buildStartConfig } from '../src/game/meta.ts';
-import { hz, legacyMainRules, rules } from '../src/ranking/run.ts';
+import { adminTestRules, hz, legacyMainRules, rules } from '../src/ranking/run.ts';
 import { validProof } from './replay.mjs';
 
 const week = 7 * 86400_000;
@@ -26,7 +26,7 @@ function verify(input) {
   });
 }
 
-export function ranking(db, clock) {
+export function ranking(db, clock, { canAdmin = () => false, publicTestOwner = () => null } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS main_runs (
       id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -41,6 +41,17 @@ export function ranking(db, clock) {
       score INTEGER NOT NULL, level INTEGER NOT NULL, shape TEXT NOT NULL, ms INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS best_by_score ON world_best(score DESC);
+    CREATE TABLE IF NOT EXISTS admin_test_runs (
+      run_id TEXT PRIMARY KEY NOT NULL REFERENCES main_runs(id) ON DELETE CASCADE,
+      admin_rules INTEGER NOT NULL,
+      used_admin INTEGER NOT NULL DEFAULT 0 CHECK(used_admin IN (0,1)),
+      public_test INTEGER NOT NULL DEFAULT 0 CHECK(public_test IN (0,1))
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS admin_test_best (
+      player_id TEXT PRIMARY KEY NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      run_id TEXT UNIQUE NOT NULL,
+      score INTEGER NOT NULL, level INTEGER NOT NULL, shape TEXT NOT NULL, ms INTEGER NOT NULL
+    ) STRICT;
   `);
   const fields = 'p.login AS name, b.score, b.shape, b.level, b.ms';
   const from = 'FROM world_best b JOIN players p ON p.id=b.player_id';
@@ -50,11 +61,54 @@ export function ranking(db, clock) {
     ${fields} ${from} WHERE b.player_id=?`);
   const best = db.prepare('SELECT run_id,score FROM world_best WHERE player_id=?');
   const highest = db.prepare('SELECT score FROM world_best ORDER BY score DESC LIMIT 1');
-  const getRun = db.prepare('SELECT id,started,status,rules,seed,config FROM main_runs WHERE id=? AND player_id=?');
-  const receipt = (id, run) => ({
-    accepted: run.status === 'accepted', personalBest: best.get(id)?.run_id === run.id,
-    worldRecord: run.status === 'accepted' && JSON.parse(run.config ?? '{}').worldRecord === true,
-  });
+  const getRun = db.prepare(`SELECT m.id,m.started,m.status,m.rules,m.seed,m.config,
+    a.run_id IS NOT NULL AS admin_allowed,a.admin_rules,a.used_admin,a.public_test
+    FROM main_runs m LEFT JOIN admin_test_runs a ON a.run_id=m.id WHERE m.id=? AND m.player_id=?`);
+  const issueRun = db.prepare(`INSERT INTO main_runs (id,player_id,started,rules,seed,config)
+    VALUES (?,?,?,?,?,?)`);
+  const allowAdmin = db.prepare('INSERT INTO admin_test_runs (run_id,admin_rules) VALUES (?,?)');
+  const markUsed = db.prepare('UPDATE admin_test_runs SET used_admin=1,public_test=? WHERE run_id=?');
+  const testBest = db.prepare('SELECT run_id,score FROM admin_test_best WHERE player_id=?');
+  const upsertTest = db.prepare(`INSERT INTO admin_test_best (player_id,run_id,score,level,shape,ms) VALUES (?,?,?,?,?,?)
+    ON CONFLICT(player_id) DO UPDATE SET run_id=excluded.run_id,score=excluded.score,
+    level=excluded.level,shape=excluded.shape,ms=excluded.ms WHERE excluded.score>admin_test_best.score`);
+  const overlay = `WITH visible_scores AS (
+    SELECT player_id, score, level, shape, ms, 0 AS is_test
+    FROM world_best b WHERE NOT EXISTS (
+      SELECT 1 FROM admin_test_best a WHERE a.player_id=:owner AND a.player_id=b.player_id AND a.score>b.score
+    )
+    UNION ALL
+    SELECT player_id, score, level, shape, ms, 1
+    FROM admin_test_best a WHERE a.player_id=:owner AND NOT EXISTS (
+      SELECT 1 FROM world_best b WHERE b.player_id=a.player_id AND b.score>=a.score
+    )
+  ), ranked AS (
+    SELECT RANK() OVER (ORDER BY s.score DESC) AS rank, p.login AS name, s.score, s.shape, s.level, s.ms,
+      s.is_test, s.player_id, p.login_key
+    FROM visible_scores s JOIN players p ON p.id=s.player_id
+  )`;
+  const projectedFields = 'rank,name,score,shape,level,ms,is_test';
+  const projectedTop = db.prepare(overlay + ` SELECT ${projectedFields} FROM ranked ORDER BY score DESC,login_key LIMIT 100`);
+  const projectedMine = db.prepare(overlay + ` SELECT ${projectedFields} FROM ranked WHERE player_id=:player`);
+  const project = row => {
+    if (!row) return null;
+    const { is_test, ...entry } = row;
+    return is_test ? { ...entry, test: true } : entry;
+  };
+  function receipt(id, run) {
+    if (run.used_admin) {
+      if (!canAdmin(id)) return badRun;
+      const testPersonalBest = testBest.get(id)?.run_id === run.id;
+      const visibleTest = testPersonalBest && publicTestOwner() === id &&
+        projectedTop.all({ ':owner': id }).some(row => row.is_test === 1);
+      return { accepted: true, personalBest: false, worldRecord: false,
+        adminTest: true, publicTest: run.public_test === 1, testPersonalBest, visibleTest };
+    }
+    return {
+      accepted: run.status === 'accepted', personalBest: best.get(id)?.run_id === run.id,
+      worldRecord: run.status === 'accepted' && JSON.parse(run.config ?? '{}').worldRecord === true,
+    };
+  }
   const active = new Map();
   let nextCleanup = 0;
 
@@ -64,14 +118,26 @@ export function ranking(db, clock) {
     const now = clock();
     if (now >= nextCleanup) {
       // Keep permanent records and their logs. Expire unused tickets and superseded receipts.
-      db.prepare(`DELETE FROM main_runs WHERE started<? AND id NOT IN (SELECT run_id FROM world_best)`).run(now - week);
+      db.prepare(`DELETE FROM main_runs WHERE started<? AND id NOT IN (SELECT run_id FROM world_best) AND id NOT IN (SELECT run_id FROM admin_test_best)`).run(now - week);
       nextCleanup = now + 3600_000;
     }
     const ticket = { runId: randomUUID(), seed: randomBytes(4).readUInt32LE(), rules };
     const config = buildStartConfig(account.progress.meta);
-    db.prepare(`INSERT INTO main_runs (id,player_id,started,rules,seed,config)
-      VALUES (?,?,?,?,?,?)`).run(ticket.runId, account.user.id, now, rules, ticket.seed, JSON.stringify(config));
-    return { ...ticket, config };
+    const adminAllowed = canAdmin(account.user.id);
+    const args = [ticket.runId, account.user.id, now, rules, ticket.seed, JSON.stringify(config)];
+    if (!adminAllowed) issueRun.run(...args);
+    else {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        issueRun.run(...args);
+        allowAdmin.run(ticket.runId, adminTestRules);
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    }
+    return { ...ticket, config, ...(adminAllowed ? { adminAllowed: true, adminRules: adminTestRules } : {}) };
   }
 
   async function finish(id, data) {
@@ -95,48 +161,78 @@ export function ranking(db, clock) {
     const proof = { runId, ticks, actions, outcome: { score, shape, level, kills, ms } };
     const ticket = { runId, seed: run.seed, rules: run.rules };
     const config = JSON.parse(run.config);
-    const result = await verify({ ticket, proof, config });
+    const adminAllowed = run.admin_allowed === 1 && run.admin_rules === adminTestRules && canAdmin(id);
+    const verified = await verify({ ticket, proof, config, adminAllowed, adminRules: run.admin_rules });
     const journal = gzipSync(JSON.stringify(proof), { level: 1 });
     db.exec('BEGIN IMMEDIATE');
+    let publishedTest = false;
     try {
       const saved = getRun.get(runId, id);
       if (!saved || saved.status !== 'open') {
         db.exec('ROLLBACK');
         return saved ? receipt(id, saved) : badRun;
       }
-      const previous = best.get(id);
-      const improved = result !== null && isRankingImprovement(result.score, previous?.score);
-      const globalBest = improved ? highest.get() : null;
-      const worldRecord = improved && isRankingImprovement(result.score, globalBest?.score);
-      if (improved) {
-        db.prepare(`INSERT INTO world_best (player_id,run_id,score,level,shape,ms) VALUES (?,?,?,?,?,?)
-          ON CONFLICT(player_id) DO UPDATE SET run_id=excluded.run_id,score=excluded.score,
-          level=excluded.level,shape=excluded.shape,ms=excluded.ms WHERE excluded.score>world_best.score`)
-          .run(id, runId, result.score, result.level, result.shape, result.ms);
-        // A superseded best no longer needs its replay, but may be retried
-        // within the ticket window. Preserve only its world-record flag.
-        if (previous) db.prepare(`UPDATE main_runs SET journal=NULL, config=
-          CASE WHEN json_extract(config, '$.worldRecord')=1 THEN '{"worldRecord":true}' ELSE NULL END WHERE id=?`)
-          .run(previous.run_id);
+      const eligibleTest = adminAllowed && run.admin_rules === adminTestRules && canAdmin(id);
+      const usedAdmin = verified?.usedAdminTest === true;
+      const result = usedAdmin && !eligibleTest ? null : verified?.outcome ?? null;
+      if (result && usedAdmin) {
+        const publicTest = verified.publicAdminTest === true;
+        const previous = publicTest ? testBest.get(id) : null;
+        const improved = publicTest && isRankingImprovement(result.score, previous?.score);
+        if (improved) {
+          upsertTest.run(id, runId, result.score, result.level, result.shape, result.ms);
+          if (previous) db.prepare('UPDATE main_runs SET config=NULL,journal=NULL WHERE id=?').run(previous.run_id);
+        }
+        markUsed.run(publicTest ? 1 : 0, runId);
+        db.prepare("UPDATE main_runs SET status='accepted',config=?,journal=? WHERE id=?")
+          .run(improved ? run.config : null, improved ? journal : null, runId);
+        publishedTest = improved;
+      } else {
+        const previous = best.get(id);
+        const improved = result !== null && isRankingImprovement(result.score, previous?.score);
+        const globalBest = improved ? highest.get() : null;
+        const worldRecord = improved && isRankingImprovement(result.score, globalBest?.score);
+        if (improved) {
+          db.prepare(`INSERT INTO world_best (player_id,run_id,score,level,shape,ms) VALUES (?,?,?,?,?,?)
+            ON CONFLICT(player_id) DO UPDATE SET run_id=excluded.run_id,score=excluded.score,
+            level=excluded.level,shape=excluded.shape,ms=excluded.ms WHERE excluded.score>world_best.score`)
+            .run(id, runId, result.score, result.level, result.shape, result.ms);
+          // A superseded best no longer needs its replay, but may be retried
+          // within the ticket window. Preserve only its world-record flag.
+          if (previous) db.prepare(`UPDATE main_runs SET journal=NULL, config=
+            CASE WHEN json_extract(config, '$.worldRecord')=1 THEN '{"worldRecord":true}' ELSE NULL END WHERE id=?`)
+            .run(previous.run_id);
+        }
+        if (!result) {
+          // Limit disk used by disputed submissions on the shared persistent volume.
+          db.prepare(`UPDATE main_runs SET config=NULL,journal=NULL WHERE status='rejected'
+            AND (player_id=? OR id IN (SELECT id FROM main_runs WHERE status='rejected' AND journal IS NOT NULL
+            ORDER BY started DESC LIMIT -1 OFFSET 39))`).run(id);
+        }
+        const keep = improved || !result;
+        db.prepare('UPDATE main_runs SET status=?,config=?,journal=? WHERE id=?')
+          .run(result ? 'accepted' : 'rejected',
+            worldRecord ? JSON.stringify({ ...config, worldRecord: true }) : keep ? run.config : null,
+            keep ? journal : null, runId);
       }
-      if (!result) {
-        // Limit disk used by disputed submissions on the shared persistent volume.
-        db.prepare(`UPDATE main_runs SET config=NULL,journal=NULL WHERE status='rejected'
-          AND (player_id=? OR id IN (SELECT id FROM main_runs WHERE status='rejected' AND journal IS NOT NULL
-          ORDER BY started DESC LIMIT -1 OFFSET 39))`).run(id);
-      }
-      const keep = improved || !result;
-      db.prepare('UPDATE main_runs SET status=?,config=?,journal=? WHERE id=?')
-        .run(result ? 'accepted' : 'rejected',
-          worldRecord ? JSON.stringify({ ...config, worldRecord: true }) : keep ? run.config : null,
-          keep ? journal : null, runId);
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
       throw error;
     }
-    return receipt(id, getRun.get(runId, id));
+    const settled = receipt(id, getRun.get(runId, id));
+    if (publishedTest && settled.visibleTest) {
+      console.info(JSON.stringify({ event: 'admin-test-leaderboard-published', time: clock(), rules: run.rules }));
+    }
+    return settled;
   }
 
-  return { start, finish, board: id => ({ top: top.all(), mine: id ? mine.get(id) ?? null : null }) };
+  function board(id, includeAdminTest = false) {
+    const owner = includeAdminTest ? publicTestOwner() : null;
+    if (!owner || !canAdmin(owner) || !testBest.get(owner)) return { top: top.all(), mine: id ? mine.get(id) ?? null : null };
+    return { top: projectedTop.all({ ':owner': owner }).map(project),
+      mine: id ? project(projectedMine.get({ ':owner': owner, ':player': id })) : null };
+  }
+
+  return { start, finish, board };
 }

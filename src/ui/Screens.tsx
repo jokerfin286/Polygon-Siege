@@ -380,8 +380,8 @@ function Row({ label, value, color }: { label: string; value: string | number; c
   );
 }
 
-export function PauseScreen({ lang, st, onResume, onRestart, restartDisabled, onQuit, onGuide, onSettings }: {
-  lang: Lang; st: PublicState; onResume: () => void; onRestart: () => void; restartDisabled?: boolean; onQuit: () => void; onGuide: () => void; onSettings: () => void;
+export function PauseScreen({ lang, st, adminPanel, onResume, onRestart, restartDisabled, onQuit, onGuide, onSettings }: {
+  lang: Lang; st: PublicState; adminPanel?: ReactNode; onResume: () => void; onRestart: () => void; restartDisabled?: boolean; onQuit: () => void; onGuide: () => void; onSettings: () => void;
 }) {
   const totalTiers = Object.values(st.owned).reduce((a, b) => a + b, 0);
   return (
@@ -425,6 +425,7 @@ export function PauseScreen({ lang, st, onResume, onRestart, restartDisabled, on
           </div>
         </div>
 
+        {adminPanel}
         <div className="mt-5 space-y-2">
           <button onClick={onResume} className="w-full rounded-xl border border-cyan-300/50 bg-cyan-400/20 py-3 font-display font-bold tracking-widest text-cyan-100 active:scale-[0.98]">{t(lang, 'resume')}</button>
           <div className="grid grid-cols-2 gap-2">
@@ -464,7 +465,8 @@ export function CampaignClearScreen({ lang, st, onContinue, onQuit }: {
   );
 }
 
-export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight, status }: {
+export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight, status, adminTest = false }: {
+  adminTest?: boolean;
   status: RankStatus | null;
   lang: Lang; st: PublicState; scores: ScoreRow[]; onRestart: () => void; onQuit: () => void; highlight: number;
 }) {
@@ -485,7 +487,7 @@ export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight,
       <div className={`glass scroll-thin anim-in max-h-full w-full max-w-md overflow-y-auto rounded-3xl border p-6 ${victory ? 'border-amber-400/40 shadow-[0_0_90px_rgba(250,204,21,0.14)]' : 'border-rose-500/30 shadow-[0_0_80px_rgba(255,45,85,0.15)]'}`}> 
         <div className="text-center">
           <div className={`font-display text-[10px] tracking-[0.45em] ${victory ? 'text-amber-300/80' : 'text-rose-300/70'}`}>{t(lang, finalTitle)}</div>
-          <h2 className={`font-display anim-slam mt-1 text-3xl font-black sm:text-4xl ${victory ? 'text-amber-300' : 'text-rose-400'}`}>{t(lang, victory && !st.endless ? 'victorySubtitle' : 'shattered')}</h2>
+          <h2 className={`font-display anim-slam mt-1 text-3xl font-black sm:text-4xl ${victory ? 'text-amber-300' : 'text-rose-400'}`}>{adminTest ? (lang === 'ru' ? 'Тестовый забег окончен' : 'Test run finished') : t(lang, victory && !st.endless ? 'victorySubtitle' : 'shattered')}</h2>
           <div className="mt-4 font-display text-5xl font-black tnum text-white">{st.score.toLocaleString()}</div>
           <div className="text-[10px] tracking-[0.3em] text-slate-500">{t(lang, 'finalScore')}</div>
           {isRecord && (
@@ -493,8 +495,15 @@ export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight,
               {t(lang, 'newBest')}
             </div>
           )}
-          <RankNotice lang={lang} status={status} />
-          {victory && (
+          {adminTest && <p className="mt-2 text-xs text-amber-200">{lang === 'ru'
+            ? 'Тестовый забег не даёт монет и не меняет личную историю.'
+            : 'Test runs grant no coins and do not change your personal history.'}</p>}
+          {adminTest && (status === 'rejected' || status === 'limit')
+            ? <p role="status" className="mt-2 text-xs text-amber-200">{lang === 'ru'
+                ? 'Тестовый результат не подтверждён и не опубликован.'
+                : 'The test result was not verified or published.'}</p>
+            : <RankNotice lang={lang} status={status} />}
+          {victory && !adminTest && (
             <div className="mt-3 grid grid-cols-2 gap-2">
               <div className="rounded-xl border border-cyan-300/25 bg-cyan-300/10 px-3 py-2 text-center">
                 <div className="font-display text-[9px] tracking-[0.2em] text-cyan-200/70">{t(lang, 'bonusScore', { n: st.bonusScore.toLocaleString() })}</div>

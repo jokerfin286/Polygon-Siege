@@ -1,3 +1,4 @@
+import { BOSS_IDS } from '../game/defs.ts';
 import { winterMath } from '../game/winterMath.ts';
 import type { Game } from '../game/engine.ts';
 import type { RunResult } from '../game/storage.ts';
@@ -12,7 +13,62 @@ export const maxInputs = 300_000;
 export const radix = 4096;
 export const command = { dash: 4000, pick: 4001, reroll: 4004, endless: 4005 } as const;
 
-export interface Ticket { runId: string; seed: number; rules?: number }
+// A server-issued capability is never read from a submitted proof. Version 1
+// below reserves an independent action namespace, leaving ordinary codes intact.
+export const adminTestRules = 1;
+export const adminCommand = {
+  immortalityOff: 4006, immortalityOn: 4007,
+  oneHitOff: 4008, oneHitOn: 4009,
+  publishOff: 4010, publishOn: 4011,
+  multiplierFirst: 4012, multiplierLast: 4021,
+  bossFirst: 4032, bossLast: 4047,
+  bossRandom: 4048, upgrade: 4049, finish: 4050,
+} as const;
+
+export type AdminTestAction =
+  | { kind: 'immortality' | 'oneHit' | 'publish'; enabled: boolean }
+  | { kind: 'multiplier'; value: number }
+  | { kind: 'boss'; index: number | 'random' }
+  | { kind: 'upgrade' | 'finish' };
+
+export function encodeAdminTestAction(action: AdminTestAction): number | null {
+  switch (action.kind) {
+    case 'immortality': return typeof action.enabled === 'boolean' ? action.enabled ? adminCommand.immortalityOn : adminCommand.immortalityOff : null;
+    case 'oneHit': return typeof action.enabled === 'boolean' ? action.enabled ? adminCommand.oneHitOn : adminCommand.oneHitOff : null;
+    case 'publish': return typeof action.enabled === 'boolean' ? action.enabled ? adminCommand.publishOn : adminCommand.publishOff : null;
+    case 'multiplier':
+      return Number.isInteger(action.value) && action.value >= 1 && action.value <= 10
+        ? adminCommand.multiplierFirst + action.value - 1 : null;
+    case 'boss':
+      if (action.index === 'random') return adminCommand.bossRandom;
+      return Number.isInteger(action.index) && action.index >= 0 &&
+          action.index < Math.min(BOSS_IDS.length, adminCommand.bossLast - adminCommand.bossFirst + 1)
+        ? adminCommand.bossFirst + action.index : null;
+    case 'upgrade': return adminCommand.upgrade;
+    case 'finish': return adminCommand.finish;
+    default: return null;
+  }
+}
+
+export function decodeAdminTestAction(code: number): AdminTestAction | null {
+  if (!Number.isInteger(code)) return null;
+  if (code === adminCommand.immortalityOff || code === adminCommand.immortalityOn)
+    return { kind: 'immortality', enabled: code === adminCommand.immortalityOn };
+  if (code === adminCommand.oneHitOff || code === adminCommand.oneHitOn)
+    return { kind: 'oneHit', enabled: code === adminCommand.oneHitOn };
+  if (code === adminCommand.publishOff || code === adminCommand.publishOn)
+    return { kind: 'publish', enabled: code === adminCommand.publishOn };
+  if (code >= adminCommand.multiplierFirst && code <= adminCommand.multiplierLast)
+    return { kind: 'multiplier', value: code - adminCommand.multiplierFirst + 1 };
+  if (code >= adminCommand.bossFirst && code <= adminCommand.bossLast && code - adminCommand.bossFirst < BOSS_IDS.length)
+    return { kind: 'boss', index: code - adminCommand.bossFirst };
+  if (code === adminCommand.bossRandom) return { kind: 'boss', index: 'random' };
+  if (code === adminCommand.upgrade) return { kind: 'upgrade' };
+  if (code === adminCommand.finish) return { kind: 'finish' };
+  return null;
+}
+
+export interface Ticket { runId: string; seed: number; rules?: number; adminAllowed?: boolean; adminRules?: number }
 export interface Proof {
   runId: string;
   ticks: number;
@@ -47,6 +103,25 @@ export class RunLog {
     if (this.full) return;
     this.actions.push((this.ticks - this.lastTick) * radix + code);
     this.lastTick = this.ticks;
+  }
+
+  canFinishAdminTest(g: Game): boolean {
+    return this.ticks > 0 && g.usedAdminTest && !this.full && this.actions.length < maxInputs;
+  }
+
+  adminAction(g: Game, action: AdminTestAction): boolean {
+    const code = encodeAdminTestAction(action);
+    if (code === null || this.full || this.actions.length >= maxInputs ||
+        (action.kind === 'finish' && !this.canFinishAdminTest(g))) return false;
+    const length = this.actions.length;
+    const lastTick = this.lastTick;
+    // Explicit finish can synchronously notify onResult. The proof must see
+    // this command; failed actions leave both the stream and its cursor alone.
+    this.record(code);
+    if (g.applyAdminTestAction(action)) return true;
+    this.actions.length = length;
+    this.lastTick = lastTick;
+    return false;
   }
 
   frame(g: Game, dt: number) {

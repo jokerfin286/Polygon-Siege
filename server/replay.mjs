@@ -1,5 +1,5 @@
 import { Game } from '../src/game/engine.ts';
-import { hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
+import { adminTestRules, decodeAdminTestAction, portableMainRules, hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
 import { WINTER_CRYSTAL_GOAL } from '../src/game/winterEvent.ts';
 
 const noop = () => {};
@@ -26,7 +26,7 @@ export function validProof({ ticks, actions, outcome }) {
     ['score','level','ms','kills'].every(k => Number.isSafeInteger(outcome[k]) && outcome[k] >= 0);
 }
 
-function apply(game, code) {
+function apply(game, code, adminAllowed, tick) {
   if (code < 63 * 63 && game.phase === 'playing') game.rankedMove = move(code, game.usesPortableMath);
   else if (code === command.dash && game.phase === 'playing') game.tryDash();
   else if (code >= command.pick && code < command.reroll && game.phase === 'levelup') {
@@ -35,7 +35,11 @@ function apply(game, code) {
     game.pick(choice.key);
   } else if (code === command.reroll && game.phase === 'levelup' && game.rerolls > 0) game.reroll();
   else if (code === command.endless && game.phase === 'clear') game.continueEndless();
-  else return false;
+  else {
+    if (!adminAllowed) return false;
+    const action = decodeAdminTestAction(code);
+    return action !== null && (action.kind !== 'finish' || (tick > 0 && game.usedAdminTest)) && game.applyAdminTestAction(action);
+  }
   return true;
 }
 
@@ -48,7 +52,15 @@ export function replayWinter(ticket, config, proof, modifier) {
   return simulate(ticket, config, proof, true, modifier);
 }
 
-function simulate(ticket, config, proof, winter, modifier, onMismatch) {
+// Worker API. Authorization/version come from the stored ticket only, never
+// from the proof body. The replay still checks every tick and exact outcome.
+export function replayAdminAware(ticket, config, proof, adminAllowed, adminRules = adminTestRules) {
+  const enabled = adminAllowed === true && adminRules === adminTestRules &&
+    ticket.rules === portableMainRules;
+  return simulate(ticket, config, proof, false, undefined, undefined, enabled, true);
+}
+
+function simulate(ticket, config, proof, winter, modifier, onMismatch, adminAllowed = false, details = false) {
   const fail = (reason, tick, fields) => {
     onMismatch?.({ reason, tick, fields });
     return null;
@@ -58,12 +70,12 @@ function simulate(ticket, config, proof, winter, modifier, onMismatch) {
   const game = headlessGame();
   game.onResult = r => { result = summary(r); };
   game.applyMeta(config);
-  game.reset(ticket, winter, modifier);
+  game.reset({ ...ticket, adminAllowed, adminRules: adminAllowed ? adminTestRules : undefined }, winter, modifier);
   const { ticks, actions, outcome } = proof;
   let i = 0, at = Math.floor(actions[0] / radix);
   for (let tick = 0; tick <= ticks; tick++) {
     while (i < actions.length && at === tick) {
-      if (!apply(game, actions[i++] % radix)) return fail('unexpected-action', tick);
+      if (!apply(game, actions[i++] % radix, adminAllowed, tick)) return fail('unexpected-action', tick);
       if (i < actions.length) at += Math.floor(actions[i] / radix);
     }
     if (tick === ticks) break;
@@ -76,7 +88,10 @@ function simulate(ticket, config, proof, winter, modifier, onMismatch) {
   if (!result) return fail('missing-finish', ticks);
   const fields = Object.keys(result).filter(k => result[k] !== outcome[k]);
   if (fields.length) return fail('outcome-mismatch', ticks, fields);
-  return winter
-    ? { won: game.winterWon && game.winterBossDefeated && game.winterCrystals >= WINTER_CRYSTAL_GOAL }
-    : result;
+  if (winter) return { won: game.winterWon && game.winterBossDefeated && game.winterCrystals >= WINTER_CRYSTAL_GOAL };
+  return details ? {
+    outcome: result,
+    usedAdminTest: game.usedAdminTest === true,
+    publicAdminTest: game.usedAdminTest === true && game.publicAdminTest === true,
+  } : result;
 }

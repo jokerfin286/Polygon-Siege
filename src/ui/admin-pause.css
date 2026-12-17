@@ -1,0 +1,61 @@
+.ps-admin-pause {
+  margin-block: 1rem;
+  padding: .6rem .75rem;
+  border: 1px solid #554b76;
+  border-radius: .75rem;
+  background: #100e24;
+  color: #e4d8ff;
+  font-size: .875rem;
+  text-align: start;
+}
+.ps-admin-pause summary {
+  min-block-size: 44px;
+  padding-block: .6rem;
+  cursor: pointer;
+  font-weight: 750;
+}
+.ps-admin-pause-tag {
+  margin-inline-start: .55rem;
+  padding: .15rem .4rem;
+  border: 1px solid #b797e9;
+  border-radius: 999px;
+  font-size: .75rem;
+}
+.ps-admin-pause > p,.ps-admin-pause-note {
+  margin-block: .2rem .55rem;
+  color: #c9c4e7;
+  font-size: .8rem;
+}
+.ps-admin-pause-note { margin: 0 0 0 .4rem; }
+.ps-admin-pause fieldset { display: grid; gap: .35rem; min-inline-size: 0; border: 0; padding: 0; }
+.ps-admin-pause-field,.ps-admin-pause-toggle {
+  display: flex;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  align-items: center;
+  gap: .55rem;
+}
+.ps-admin-pause-field select { min-inline-size: 0; max-inline-size: 100%; }
+.ps-admin-pause select,.ps-admin-pause button {
+  min-block-size: 44px;
+  padding: .4rem .55rem;
+  border: 1px solid #625886;
+  border-radius: .55rem;
+  background: #191833;
+  color: #f0eeff;
+}
+.ps-admin-pause button:not(:disabled) { cursor: pointer; }
+.ps-admin-pause select:disabled,.ps-admin-pause button:disabled { opacity: .7; }
+.ps-admin-pause input[type="checkbox"] { inline-size: 1rem; block-size: 1rem; flex: none; accent-color: #bf9cf3; }
+.ps-admin-pause :is(summary, select, button, input):focus-visible { outline: 2px solid #dac1ff; outline-offset: 3px; }
+.ps-admin-pause-boss { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .55rem; }
+.ps-admin-pause-boss label { flex: 1 1 12rem; }
+.ps-admin-pause-boss select { flex: 1; }
+.ps-admin-pause-roll { justify-self: start; }
+
+.ps-admin-pause .ps-admin-pause-visibility { margin-block-start: .45rem; border-block-start: 1px solid #554b76; }
+.ps-admin-pause-visibility legend { padding-inline-end: .4rem; font-weight: 650; }
+.ps-admin-pause input[type="radio"] { inline-size: 1rem; block-size: 1rem; flex: none; accent-color: #bf9cf3; }
+
+.ps-admin-pause .ps-admin-pause-feedback { margin-block: .5rem 0; color: #ffddaa; }
+.ps-admin-pause-feedback:empty { margin: 0; }

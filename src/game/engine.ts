@@ -9,7 +9,7 @@ import {
 } from './defs.ts';
 import { FX } from './fx.ts';
 import { winterMath } from './winterMath.ts';
-import { portableMainRules, type Ticket } from '../ranking/run.ts';
+import { adminTestRules, portableMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
 import { sfx } from './sfx.ts';
 import { savePendingResult, settleResult, type RunResult } from './storage.ts';
 import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
@@ -145,7 +145,7 @@ export class Game {
 
   phase: Phase = 'menu';
   onState: (s: PublicState) => void;
-  onResult: (result: RunResult) => void = settleResult;
+  onResult: (result: RunResult) => void = result => { if (!this.usedAdminTest) settleResult(result); };
   onCheckpoint: (result: RunResult) => boolean = savePendingResult;
   onSaveStatus?: (saved: boolean) => void;
   private stateT = 0;
@@ -319,6 +319,89 @@ export class Game {
   /* ------------------------------------------------ setup */
 
   winterMode = false;
+  private canUseAdminTest = false;
+  private adminTouched = false;
+  private adminPublish = false;
+  private adminImmortal = false;
+  private adminHit = false;
+  private adminMultiplier = 1;
+
+  get adminAllowed() { return this.canUseAdminTest; }
+  get usedAdminTest() { return this.adminTouched; }
+  get publicAdminTest() { return this.adminPublish; }
+  get adminImmortality() { return this.adminImmortal; }
+  get adminOneHit() { return this.adminHit; }
+  get adminScoreMultiplier() { return this.adminMultiplier; }
+  get adminBossAvailable() {
+    return this.canUseAdminTest && !this.winterMode && (this.phase === 'playing' || this.phase === 'paused') &&
+      (this.endless || this.defeatedBosses.size < BOSS_IDS.length) &&
+      !this.enemies.some(e => e.active && e.def.boss) && !!this.freeEnemy();
+  }
+
+  private markAdminTest() {
+    this.adminTouched = true;
+    this.bonusCoins = 0;
+  }
+
+  /** Shared command entry for the authorized UI and deterministic server replay. */
+  applyAdminTestAction(action: AdminTestAction): boolean {
+    if (!this.canUseAdminTest || this.winterMode) return false;
+    const round = this.phase === 'playing' || this.phase === 'paused';
+    const live = round || this.phase === 'levelup' || this.phase === 'clear';
+    if (!live) return false;
+
+    switch (action.kind) {
+      case 'immortality':
+        if (typeof action.enabled !== 'boolean' || this.adminImmortal === action.enabled) return false;
+        this.adminImmortal = action.enabled;
+        break;
+      case 'oneHit':
+        if (typeof action.enabled !== 'boolean' || this.adminHit === action.enabled) return false;
+        this.adminHit = action.enabled;
+        break;
+      case 'publish':
+        if (typeof action.enabled !== 'boolean' || this.adminPublish === action.enabled) return false;
+        this.adminPublish = action.enabled;
+        break;
+      case 'multiplier':
+        if (!Number.isInteger(action.value) || action.value < 1 || action.value > 10 || this.adminMultiplier === action.value) return false;
+        this.adminMultiplier = action.value;
+        break;
+      case 'boss': {
+        if (!this.adminBossAvailable) return false;
+        const eligible = this.endless ? BOSS_IDS : BOSS_IDS.filter(id => !this.defeatedBosses.has(id));
+        if (!eligible.length) return false;
+        let id: string;
+        if (action.index === 'random') id = eligible[Math.floor(this.random() * eligible.length)];
+        else {
+          if (!Number.isInteger(action.index) || action.index < 0 || action.index >= BOSS_IDS.length) return false;
+          id = BOSS_IDS[action.index];
+          if (!eligible.includes(id)) return false;
+        }
+        if (!this.spawnBoss(id)) return false;
+        this.bossCount++;
+        this.bossT = this.elapsed + (this.endless ? 60 : 90);
+        break;
+      }
+      case 'upgrade':
+        if ((!round && this.phase !== 'levelup') || !this.availableChoices().length) return false;
+        this.rollChoices();
+        this.phase = 'levelup';
+        break;
+      case 'finish':
+        if (!this.usedAdminTest || this.elapsed <= 0) return false;
+        this.markAdminTest();
+        this.finishRun(false);
+        return true;
+      default:
+        return false;
+    }
+
+    this.markAdminTest();
+    this.push();
+    return true;
+  }
+
   private portableMain = false;
   get usesPortableMath() { return this.winterMode || this.portableMain; }
   private get math() { return this.usesPortableMath ? winterMath : Math; }
@@ -337,6 +420,9 @@ export class Game {
   reset(ticket?: Ticket, winter = false, modifier?: WinterModifier) {
     this.portableMain = !winter && ticket?.rules === portableMainRules;
     this.winterMode = winter;
+    this.canUseAdminTest = this.portableMain && ticket?.adminAllowed === true && ticket.adminRules === adminTestRules;
+    this.adminTouched = this.adminPublish = this.adminImmortal = this.adminHit = false;
+    this.adminMultiplier = 1;
     this.winterModifier = winter ? modifier : undefined;
     this.winterWon = false;
     this.winterCrystals = 0;
@@ -607,7 +693,7 @@ export class Game {
     if (this.phase !== 'levelup' || this.rerolls <= 0) return;
     this.rerolls--;
     this.rerollTokens = this.rerolls;
-    this.onSpendReroll?.();
+    if (!this.usedAdminTest) this.onSpendReroll?.();
     this.rollChoices();
     this.fx.burst(this.px, this.py, 14, '#c4b5fd', { spd: 240, size: 3, life: 0.4 });
     sfx.select();
@@ -872,7 +958,7 @@ export class Game {
   tryDash() { this.wantDash = true; }
 
   private hurtPlayer(dmg: number, sx: number, sy: number) {
-    if (this.invuln > 0 || this.phase !== 'playing') return;
+    if (this.adminImmortal || this.invuln > 0 || this.phase !== 'playing') return;
     if (!this.winterMode && !this.victory && this.defeatedBosses.size === BOSS_IDS.length) return;
     const st = this.stats!;
     let d = Math.max(1, (dmg - st.armor) * (1 - st.damageReduction));
@@ -938,8 +1024,8 @@ export class Game {
   private clearCampaign() {
     this.phase = 'clear';
     this.victory = true;
-    this.bonusScore = BOSS_CLEAR_BONUS_SCORE;
-    this.bonusCoins = BOSS_CLEAR_BONUS_COINS;
+    this.bonusScore = BOSS_CLEAR_BONUS_SCORE * this.adminMultiplier;
+    this.bonusCoins = this.usedAdminTest ? 0 : BOSS_CLEAR_BONUS_COINS;
     this.score += this.bonusScore;
     this.checkpoint();
     this.banner(tr(this.lang, 'bnr_victory'), 3.2);
@@ -961,7 +1047,7 @@ export class Game {
   }
 
   leaveRun() {
-    if (this.phase === 'clear' || (this.endless && this.phase !== 'dead' && this.phase !== 'menu')) {
+    if (!this.usedAdminTest && (this.phase === 'clear' || (this.endless && this.phase !== 'dead' && this.phase !== 'menu'))) {
       this.finishRun(false);
     }
     this.phase = 'menu';
@@ -974,13 +1060,13 @@ export class Game {
     return {
       runId: this.runId, name: 'YOU', score: Math.floor(this.score), level: this.level,
       time: this.elapsed, shape: this.shapeId, kills: this.kills, date: Date.now(),
-      coins: coins + this.bonusCoins,
+      coins: this.usedAdminTest ? 0 : coins + this.bonusCoins,
     };
   }
 
   // A checkpoint never pays out while the run is still in progress.
   checkpoint() {
-    if (this.winterMode || !this.victory || this.phase === 'menu' || this.phase === 'dead') return;
+    if (this.usedAdminTest || this.winterMode || !this.victory || this.phase === 'menu' || this.phase === 'dead') return;
     this.checkpointTimer = 0;
     this.checkpointScore = this.score;
     const saved = this.onCheckpoint(this.result());
@@ -992,9 +1078,9 @@ export class Game {
     this.phase = 'dead';
     const result = this.result();
     this.coinsEarned = this.winterMode ? 0 : result.coins;
-    if (this.victory) this.onCheckpoint(result);
+    if (!this.usedAdminTest && this.victory) this.onCheckpoint(result);
     this.onResult(result);
-    if (!this.winterMode) setBestCache(Math.max(getBestCache(), result.score));
+    if (!this.usedAdminTest && !this.winterMode) setBestCache(Math.max(getBestCache(), result.score));
     if (died) {
       this.fx.doFlash('#ffffff', 0.9, 0.5);
       this.fx.addShake(30);
@@ -1853,7 +1939,7 @@ export class Game {
       const incoming = (kx * this.math.cos(e.rot) + ky * this.math.sin(e.rot)) / this.math.hypot(kx, ky);
       if (incoming < -0.35) d *= 0.35;
     }
-    d = this.capWinterPhaseDamage(e, d);
+    d = this.capWinterPhaseDamage(e, this.adminHit ? e.hp : d);
     if (d <= 0) return;
     const dealt = Math.min(e.hp, d);
     e.hp -= d;
@@ -1925,7 +2011,7 @@ export class Game {
     const st = this.stats!;
     this.kills++;
     const comboMul = 1 + Math.min(5, this.combo * 0.06 * (1 + st.comboPow * 0.5));
-    const gain = e.score * comboMul * st.scoreMul;
+    const gain = e.score * comboMul * st.scoreMul * this.adminMultiplier;
     this.score += gain;
     this.combo++;
     this.comboT = 2.1 * (1 + st.comboPow * 0.5);
@@ -2099,7 +2185,7 @@ export class Game {
 
   private gainXP(v: number) {
     this.xp += v;
-    this.score += v * 2 * this.stats!.scoreMul;
+    this.score += v * 2 * this.stats!.scoreMul * this.adminMultiplier;
     while (this.xp >= this.xpNeed) {
       this.xp -= this.xpNeed;
       this.level++;
@@ -2124,7 +2210,7 @@ export class Game {
     }
     if (this.phase === 'levelup') { this.pendingLevels++; return; }
     this.rollChoices();
-    if (this.choices.length === 0) { this.score += 250 * this.stats!.scoreMul; return; }
+    if (this.choices.length === 0) { this.score += 250 * this.stats!.scoreMul * this.adminMultiplier; return; }
     this.phase = 'levelup';
     this.push();
   }
@@ -2668,9 +2754,16 @@ export class Game {
     return e;
   }
 
-  private spawnBoss() {
+  private spawnBoss(picked?: string) {
     const p = this.offscreenPoint(35);
-    const id = BOSS_IDS[(this.bossRotation + this.bossCount) % BOSS_IDS.length];
+    const start = this.bossRotation + this.bossCount;
+    let id = picked ?? BOSS_IDS[start % BOSS_IDS.length];
+    if (!picked && this.usedAdminTest && !this.endless && this.defeatedBosses.has(id)) {
+      for (let offset = 1; offset < BOSS_IDS.length; offset++) {
+        const candidate = BOSS_IDS[(start + offset) % BOSS_IDS.length];
+        if (!this.defeatedBosses.has(candidate)) { id = candidate; break; }
+      }
+    }
     return this.spawnEnemy(id, p.x, p.y, 1 + Math.floor(this.bossCount / BOSS_IDS.length) * 0.5);
   }
 

@@ -2,9 +2,10 @@ import { codeOf, request } from '../account/api.ts';
 import type { CloudSave } from '../account/sync.ts';
 import { buildStartConfig, type StartConfig } from '../game/meta.ts';
 import type { RunResult } from '../game/storage.ts';
-import { rules, summary, type Proof, type Ticket } from './run.ts';
+import { adminTestRules, rules, summary, type Proof, type Ticket } from './run.ts';
 
-export type RankStatus = 'pending' | 'worldRecord' | 'best' | 'verified' | 'retry' | 'rejected' | 'limit';
+export type RankStatus = 'pending' | 'worldRecord' | 'best' | 'verified' | 'retry' | 'rejected' | 'limit'
+  | 'adminPrivate' | 'adminPublished' | 'adminKept';
 
 export interface RankedTicket extends Ticket { config: StartConfig }
 
@@ -21,7 +22,8 @@ export async function startRanked(cloud: CloudSave): Promise<RankedTicket> {
   if (ticket?.rules !== rules || typeof ticket?.runId !== 'string' || !ticket.runId || !Number.isInteger(ticket.seed)) {
     throw new Error('Invalid ticket');
   }
-  return { runId: ticket.runId, seed: ticket.seed, rules: ticket.rules, config: ticket.config ?? fallback };
+  return { runId: ticket.runId, seed: ticket.seed, rules: ticket.rules, config: ticket.config ?? fallback,
+    ...(ticket.adminAllowed === true && ticket.adminRules === adminTestRules ? { adminAllowed: true, adminRules: ticket.adminRules } : {}) };
 }
 
 // Keep action logs outside the save and its payout queue. An unavailable leaderboard
@@ -59,6 +61,12 @@ export class Submissions {
     catch { /* the smaller game checkpoint takes priority */ }
   }
 
+  forgetCheckpoint(runId: string) {
+    try {
+      if (this.read(this.checkpointKey)?.runId === runId) localStorage.removeItem(this.checkpointKey);
+    } catch { /* a blocked store has no recoverable trail */ }
+  }
+
   finish(result: RunResult, current?: Proof | null) {
     const proof = current === undefined ? this.read(this.checkpointKey) : current;
     if (!proof || proof.runId !== result.runId ||
@@ -81,13 +89,18 @@ export class Submissions {
           const receipt = await request('runs/finish', { ...proof, mode: 'main', userId: this.userId });
           if (!receipt || typeof receipt.accepted !== 'boolean' ||
               typeof receipt.worldRecord !== 'boolean' || typeof receipt.personalBest !== 'boolean' ||
-              (!receipt.accepted && (receipt.worldRecord || receipt.personalBest))) {
+              (!receipt.accepted && (receipt.worldRecord || receipt.personalBest)) ||
+              (receipt.adminTest !== undefined && (receipt.adminTest !== true || !receipt.accepted ||
+                receipt.worldRecord || receipt.personalBest || typeof receipt.publicTest !== 'boolean' ||
+                typeof receipt.visibleTest !== 'boolean' || (receipt.visibleTest && !receipt.publicTest)))) {
             // A partial response is a retry, not a verdict. Keep the saved proof
             // until the server can send an unambiguous receipt.
             this.status('retry', runId);
             return;
           }
           this.status(!receipt.accepted ? 'rejected'
+            : receipt.adminTest ? !receipt.publicTest ? 'adminPrivate'
+              : receipt.visibleTest ? 'adminPublished' : 'adminKept'
             : receipt.worldRecord ? 'worldRecord'
             : receipt.personalBest ? 'best' : 'verified', runId);
         } catch (error) {

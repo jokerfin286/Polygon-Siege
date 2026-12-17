@@ -9,6 +9,7 @@ import { shapeName, t, type Lang } from '../i18n';
 import type { RankStatus } from '../ranking/client';
 import { PublicProfile, type PublicProfileEntry } from './PublicProfile';
 import { TitleText } from '../TitleText';
+import { TestRunBadge } from './TestRunBadge';
 
 type Entry = PublicProfileEntry & { titleTone?: CosmeticTitle };
 type Board = { top: Entry[]; mine: Entry | null };
@@ -16,13 +17,13 @@ type Board = { top: Entry[]; mine: Entry | null };
 // Project only public board fields and an optional server-approved style.
 function readEntry(value: unknown): Entry {
   if (!value || typeof value !== 'object') throw new Error('Invalid leaderboard row');
-  const { rank, name, score, shape, level, ms, titleTone } = value as Partial<Entry>;
+  const { rank, name, score, shape, level, ms, titleTone, test } = value as Partial<Entry>;
   if (typeof name !== 'string' || name.length < 1 || name.length > 40 ||
       typeof shape !== 'string' || !Object.prototype.hasOwnProperty.call(SHAPES, shape) ||
       ![rank, score, level, ms].every(n => Number.isSafeInteger(n) && Number(n) >= 0) ||
       !rank || !level) throw new Error('Invalid leaderboard row');
   return { rank, name, score: score!, shape, level, ms: ms!,
-    ...(isCosmeticTitle(titleTone) ? { titleTone } : {}) };
+    ...(isCosmeticTitle(titleTone) ? { titleTone } : {}), ...(test === true ? { test: true as const } : {}) };
 }
 
 function readBoard(value: unknown): Board {
@@ -35,6 +36,9 @@ function readBoard(value: unknown): Board {
 const labels = {
   ru: {
     worldRecord: 'Новый мировой рекорд!', recordConfirmed: 'Результат подтверждён сервером',
+    adminPrivate: 'Тест подтверждён. Не опубликован.',
+    adminPublished: 'Тест подтверждён. Результат с меткой «Тест» виден в мире.',
+    adminKept: 'Тест подтверждён. В таблице остался лучший результат.',
     pending: 'Сервер проверяет забег…', best: 'Личный рекорд в мировом рейтинге!',
     verified: 'Забег проверен. Предыдущий рекорд сохранён.',
     retry: 'Нет связи с рейтингом. Отправим результат повторно.',
@@ -43,6 +47,9 @@ const labels = {
   },
   en: {
     worldRecord: 'New world record!', recordConfirmed: 'Verified by the server',
+    adminPrivate: 'Test verified. Not published.',
+    adminPublished: 'Test verified. The marked result is visible on the World leaderboard.',
+    adminKept: 'Test verified. The better result remains on the leaderboard.',
     pending: 'Verifying run…', best: 'New personal best on the world leaderboard!',
     verified: 'Verified. Your previous record stands.',
     retry: 'Leaderboard offline. Will retry automatically.',
@@ -64,7 +71,7 @@ export function RankNotice({ lang, status }: { lang: Lang; status: RankStatus | 
         </div>
       </div>
     ) : status && <p className={'mt-2 text-center text-xs ' +
-      (status === 'best' || status === 'verified' ? 'text-emerald-300' : 'text-amber-200')}>{labels[lang][status]}</p>}
+      (status === 'best' || status === 'verified' || status === 'adminPrivate' || status === 'adminPublished' || status === 'adminKept' ? 'text-emerald-300' : 'text-amber-200')}>{labels[lang][status]}</p>}
   </div>;
 }
 
@@ -89,7 +96,7 @@ function Row({ row, lang, mine = false, onOpen }: {
       (row.rank === 1 ? 'text-amber-300' : row.rank <= 3 ? 'text-cyan-200' : 'text-slate-400')}>{row.rank}</span>
     <span className="min-w-0">
       {mine && <span className="block text-[10px] font-bold uppercase tracking-wider text-cyan-300">{lang === 'ru' ? 'Моё место' : 'My rank'}</span>}
-      <span className={'block truncate font-semibold ' + (onOpen ? 'text-cyan-100 group-hover:underline group-focus-visible:underline' : 'text-slate-100')} title={row.name}><TitleText variant={onOpen ? row.titleTone : undefined}>{row.name}</TitleText></span>
+      <span className="flex min-w-0 items-center gap-1.5"><span className={'min-w-0 truncate font-semibold ' + (onOpen ? 'text-cyan-100 group-hover:underline group-focus-visible:underline' : 'text-slate-100')} title={row.name}><TitleText variant={onOpen ? row.titleTone : undefined}>{row.name}</TitleText></span>{row.test === true && <TestRunBadge lang={lang} compact />}</span>
     </span>
     <span className="text-right font-bold text-amber-200">{row.score.toLocaleString(lang)}</span>
     <span className="col-span-2 flex items-center justify-between gap-1 text-[11px] text-slate-400 sm:contents">
@@ -103,7 +110,7 @@ function Row({ row, lang, mine = false, onOpen }: {
     aria-label={(lang === 'ru' ? 'Открыть публичный профиль: ' : 'Open public profile: ') + row.name}
     onKeyDown={event => { if (event.key === ' ') event.stopPropagation(); }}
     onClick={event => onOpen(row.name, event.currentTarget)}>{fields}
-    <span className="sr-only" id={detailsId}>{lang === 'ru'
+    <span className="sr-only" id={detailsId}>{row.test === true && (lang === 'ru' ? 'Тестовый забег. ' : 'Test run. ')}{lang === 'ru'
       ? `Место ${row.rank}. Очки ${row.score.toLocaleString(lang)}. ${shape}. Уровень ${row.level}. ${duration(row.ms)}`
       : `Rank ${row.rank}. Score ${row.score.toLocaleString(lang)}. ${shape}. Level ${row.level}. ${duration(row.ms)}`}</span>
   </button> :

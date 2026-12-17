@@ -5,6 +5,10 @@ const UTC_DAY_MS = 86_400_000;
 const maxDate = 8_640_000_000_000_000;
 const ownerMedals = ['owner-admin', 'owner-creator', 'owner-beta'];
 
+export function awardedCosmeticMedalKinds(ownerEligible, betaEligible) {
+  return ownerEligible ? ownerMedals : betaEligible ? ['owner-beta'] : [];
+}
+
 function readStoredProgress(json) {
   try { return json ? readProgress(JSON.parse(json)) : null; }
   catch { return null; }
@@ -15,7 +19,7 @@ export function projectPublicProfile(json, ownerEligible, selectedTitle, betaEli
   const meta = progress?.meta;
   const title = (ownerEligible && isCosmeticTitle(selectedTitle)) || (betaEligible && selectedTitle === 'beta') ? selectedTitle
     : meta?.winter2026 && meta.winterTitle ? 'winter' : null;
-  const medals = ownerEligible ? ownerMedals.map(kind => ({ kind })) : betaEligible ? [{ kind: 'owner-beta' }] : [];
+  const medals = awardedCosmeticMedalKinds(ownerEligible, betaEligible).map(kind => ({ kind }));
   if (meta?.winter2026) medals.push({ kind: 'winter' });
   if (meta?.winterTrail2026) medals.push({ kind: 'trail' });
   for (const kind of RESET_REWARDS) {
