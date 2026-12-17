@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { isIP } from 'node:net';
-import { applyPrestige, legacySafePrestige } from '../src/game/prestige.ts';
+import { applyPrestige, legacySafePrestige, RESET_UNLOCK_TERMS } from '../src/game/prestige.ts';
 import { resetPurchases, sameReset, shopSpent } from '../src/game/meta.ts';
 import { ranking } from './ranking.mjs';
 import { adminTools } from './admin.mjs';
@@ -345,8 +345,10 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     }
     const previous = account(id);
     if (route === '/api/shop/reset') {
-      // A pre-upgrade client must never accidentally invoke the destructive reset.
-      if (data.confirmReset !== 'arsenal-full-v1' || typeof data.requestId !== 'string' ||
+      // v2.4.8 clients could recover their last receipt, but must reload before
+      // making a new destructive reset under the changed unlock terms.
+      if ((data.confirmReset !== RESET_UNLOCK_TERMS && data.confirmReset !== 'arsenal-full-v1') ||
+          typeof data.requestId !== 'string' ||
           !/^[a-z0-9-]{1,80}$/i.test(data.requestId) || !Number.isSafeInteger(data.revision) ||
           data.revision < 0 || !previous.progress) return fail(400, 'badSave');
       db.exec('BEGIN IMMEDIATE');
@@ -356,7 +358,10 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
         let status = 200;
         let body = current;
         if (previousReset !== data.requestId) {
-          if (!current.progress || current.revision !== data.revision || knownReset.get(id, data.requestId)) {
+          if (data.confirmReset !== RESET_UNLOCK_TERMS) {
+            status = 400;
+            body = { error: 'badSave' };
+          } else if (!current.progress || current.revision !== data.revision || knownReset.get(id, data.requestId)) {
             status = 409;
             body = { error: 'conflict', latest: current };
           } else {

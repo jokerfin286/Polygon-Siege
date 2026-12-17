@@ -1,4 +1,4 @@
-import type { PrestigeAction } from '../game/prestige.ts';
+import { RESET_UNLOCK_TERMS, type PrestigeAction } from '../game/prestige.ts';
 import { MAX_ADMIN_CREDIT, isCosmeticTitle, readProgress, type Account, type AccountAdmin, type AdminJournalEntry, type CosmeticTitle, type Progress } from './progress.ts';
 
 export class AccountError extends Error {
@@ -89,7 +89,7 @@ export const api = {
     return checkAccount(await request('shop/prestige', { userId, revision, itemId, action }));
   },
   async resetShop(userId: string, revision: number, requestId: string) {
-    return checkAccount(await request('shop/reset', { userId, revision, requestId, confirmReset: 'arsenal-full-v1' }));
+    return checkAccount(await request('shop/reset', { userId, revision, requestId, confirmReset: RESET_UNLOCK_TERMS }));
   },
   async setCosmeticTitle(userId: string, title: CosmeticTitle | null) {
     return checkAccount(await request('profile/cosmetic-title', { userId, title }));

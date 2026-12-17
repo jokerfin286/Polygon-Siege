@@ -3,6 +3,7 @@ import type { BossPattern } from './bossPatterns';
 import { t as tr, shapeName, weaponName, enemyName } from '../i18n';
 import type { Game } from './engine';
 import { WINTER_ARENA, WINTER_COLOR } from './meta';
+import { paintArenaArt, paintSkinHalo, skinArt, skinBody } from './cosmeticArt';
 import { EVIL_SANTA, POLAR_FORGER, WINTER_BOSS_MINIONS } from './winterBosses';
 
 let bgGrad: CanvasGradient | null = null;
@@ -53,6 +54,7 @@ export function render(g: Game, tNow: number) {
   ctx.fillStyle = bgGrad || '#080c18';
   ctx.fillRect(-40, -40, W + 80, H + 80);
   drawBackground(g, ctx, tNow, inGame);
+  paintArenaArt(ctx, th.id, W, H, reduceCosmeticMotion() ? 0 : tNow);
 
   if (g.phase === 'menu') {
     auroraByGame.delete(g);
@@ -1087,7 +1089,13 @@ const AURORA_COLORS = ['#a78bfa', '#7dd3fc', '#6ee7b7'];
 const auroraByGame = new WeakMap<Game, {
   x: Float32Array; y: Float32Array; time: Float64Array; next: number; count: number;
 }>();
-let motionPreference: MediaQueryList | undefined;
+let motionPreference: MediaQueryList | null | undefined;
+function reduceCosmeticMotion() {
+  if (motionPreference === undefined && typeof window !== 'undefined') {
+    motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
+  }
+  return motionPreference?.matches ?? false;
+}
 
 // Cosmetic-only history. Sample movement without driving the simulation or its RNG.
 function drawAuroraTrail(g: Game, ctx: CanvasRenderingContext2D) {
@@ -1095,8 +1103,7 @@ function drawAuroraTrail(g: Game, ctx: CanvasRenderingContext2D) {
     auroraByGame.delete(g);
     return;
   }
-  if (!motionPreference && typeof window !== 'undefined') motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-  if (motionPreference?.matches) {
+  if (reduceCosmeticMotion()) {
     auroraByGame.delete(g);
     return;
   }
@@ -1134,6 +1141,33 @@ function drawAuroraTrail(g: Game, ctx: CanvasRenderingContext2D) {
     if (d2 < 4) continue;
     const fade = 1 - age / AURORA_LIFETIME;
     const color = (g.cosmeticPrestigeTrail ?? AURORA_COLORS)[Math.min(2, Math.floor(fade * 3))];
+    const style = g.cosmeticPrestigeTrailId;
+    if (style === 'pr-echo') {
+      // Receding ripple fronts rather than an uninterrupted line.
+      const angle = Math.atan2(y - ny, x - nx);
+      ctx.beginPath();
+      ctx.arc(nx, ny, 5 + (1 - fade) * 13, angle + 1.24, angle + 5.04);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = .68 * fade;
+      ctx.lineWidth = 1.1 + fade * 2;
+      ctx.stroke();
+      x = nx; y = ny;
+      continue;
+    }
+    const dx = x - nx, dy = y - ny;
+    if (style === 'pr-ion') {
+      // Bright discontinuous dash arcs with a sharp lightning kink.
+      ctx.beginPath();
+      ctx.moveTo(nx + dx * .14, ny + dy * .14);
+      ctx.lineTo(nx + dx * .61 - dy * .26, ny + dy * .61 + dx * .26);
+      ctx.lineTo(nx + dx * .86, ny + dy * .86);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = .78 * fade;
+      ctx.lineWidth = 1.4 + fade * 2.4;
+      ctx.stroke();
+      x = nx; y = ny;
+      continue;
+    }
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(nx, ny);
@@ -1146,6 +1180,14 @@ function drawAuroraTrail(g: Game, ctx: CanvasRenderingContext2D) {
       ctx.lineWidth = 1 + 3 * fade;
       ctx.stroke();
     }
+    if (style === 'pr-ember') {
+      const alternating = (k / step) % 2 === 1;
+      const wind = (alternating ? 1 : -1) * (1 - fade) * 1.05;
+      ctx.fillStyle = alternating ? '#ffc25e' : '#ff7356';
+      ctx.globalAlpha = .78 * fade;
+      polyPath(ctx, nx + dx * .4 - dy * wind, ny + dy * .4 + dx * wind, 1 + fade * 2.7, 4, k);
+      ctx.fill();
+    }
     x = nx; y = ny;
   }
   ctx.restore();
@@ -1153,8 +1195,9 @@ function drawAuroraTrail(g: Game, ctx: CanvasRenderingContext2D) {
 
 function drawPlayer(g: Game, ctx: CanvasRenderingContext2D, t: number) {
   const sh = SHAPES[g.shapeId];
-  const col = g.playerColor || sh.color;
-  const acc = g.playerColor === WINTER_COLOR.hex ? '#aa9fff' : g.playerColor || sh.accent;
+  const art = skinArt(g.cosmeticSkinId);
+  const col = art?.ink ?? (g.playerColor || sh.color);
+  const acc = art?.light ?? (g.playerColor === WINTER_COLOR.hex ? '#aa9fff' : g.playerColor || sh.accent);
   const inv = g.invuln > 0 && Math.floor(g.invuln * 20) % 2 === 0;
   const vel = Math.hypot(g.pvx, g.pvy);
   let rot = Math.atan2(g.pvy, g.pvx) + (vel > 20 ? 0 : t * 0.7);
@@ -1175,21 +1218,23 @@ function drawPlayer(g: Game, ctx: CanvasRenderingContext2D, t: number) {
 
   // glow
   ctx.globalAlpha = 0.2;
-  ctx.fillStyle = col;
+  ctx.fillStyle = art?.aura ?? col;
   ctx.beginPath(); ctx.arc(g.px, g.py, r * 2.6, 0, 6.2832); ctx.fill();
   ctx.globalAlpha = 0.12;
   ctx.beginPath(); ctx.arc(g.px, g.py, r * 4.2, 0, 6.2832); ctx.fill();
   ctx.globalAlpha = 1;
 
+  if (art) paintSkinHalo(ctx, art, g.px, g.py, r, reduceCosmeticMotion() ? 0 : t, inv);
+
   // body
   ctx.globalAlpha = inv ? 0.4 : 1;
-  ctx.fillStyle = hexA(col, 0.28);
+  ctx.fillStyle = art ? skinBody(ctx, art, g.px, g.py, r) : hexA(col, 0.28);
   ctx.strokeStyle = inv ? '#ffffff' : col;
   ctx.lineWidth = 3;
   corePath(ctx, sh, g.px, g.py, r, rot);
   ctx.fill(); ctx.stroke();
 
-  ctx.fillStyle = sh.outline ? sh.color : col;
+  ctx.fillStyle = art?.light ?? (sh.outline ? sh.color : col);
   corePath(ctx, sh, g.px, g.py, r * 0.42, sh.outline ? rot : -rot * 1.6 + t);
   ctx.fill();
   ctx.globalAlpha = 1;

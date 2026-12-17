@@ -1,4 +1,5 @@
 import { prestigeTrail, type PrestigeAction } from './game/prestige';
+
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Game, type PublicState, setBestCache } from './game/engine';
 import { render } from './game/render';
@@ -31,6 +32,13 @@ import { copy } from './account/copy';
 import { AccountDialog, ProfileButton } from './ui/Account';
 import { RunLog, command, type AdminTestAction } from './ranking/run';
 import { startRanked, Submissions, type RankedTicket, type RankStatus } from './ranking/client';
+
+function equipRenderMotifs(g: Game, meta: Meta) {
+  g.cosmeticSkinId = meta.resetEquipped?.skin ?? (meta.winterColor2026 && meta.winterColorEquipped ? undefined : meta.colorId);
+  g.cosmeticPrestigeTrailId = meta.resetEquipped?.trail;
+  g.cosmeticPrestigeTrail = prestigeTrail(meta);
+  g.cosmeticWinterTrail = meta.winterTrail2026 === true && meta.winterTrailEquipped === true;
+}
 
 const INITIAL: PublicState = {
   winterCrystals: 0, winterCrystalGoal: WINTER_CRYSTAL_GOAL, winterBossDefeated: false,
@@ -175,7 +183,6 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [localMeta, setMeta] = useState<Meta>(() => cloud?.progress?.meta ?? loadMeta());
   const meta = accountMeta ?? localMeta;
   const winterOwned = !!meta.winter2026;
-  const trailOwned = !!meta.winterTrail2026;
   const winterCollection = WINTER_REWARDS.filter(key => meta[winterRights[key]] === true);
   const [shopOpen, setShopOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -270,8 +277,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     const g = new Game(canvas, setSt);
     gameRef.current = g;
     g.onSaveStatus = setCanSave;
-    g.cosmeticPrestigeTrail = prestigeTrail(metaRef.current);
-    g.cosmeticWinterTrail = metaRef.current.winterTrail2026 === true && metaRef.current.winterTrailEquipped === true;
+    equipRenderMotifs(g, metaRef.current);
     const owner = cloud?.user.id;
     const activeResetId = () => cloud ? cloud.resetGeneration : loadMeta().lastReset?.id ?? null;
     g.onCheckpoint = result => {
@@ -484,9 +490,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
   useEffect(() => {
     const g = gameRef.current;
-    if (g) { g.cosmeticWinterTrail = trailOwned && !!meta.winterTrailEquipped;
-      g.cosmeticPrestigeTrail = prestigeTrail(meta); }
-  }, [trailOwned, meta.winterTrailEquipped, meta.resetEquipped?.trail]);
+    if (g) equipRenderMotifs(g, meta);
+  }, [meta]);
 
   /* ---------------- actions ---------------- */
   const launch = useCallback(async (winter = false) => {

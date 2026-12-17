@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createApi } from '../server/api.mjs';
+import { RESET_UNLOCK_TERMS } from '../src/game/prestige.ts';
 import { headlessGame } from '../server/replay.mjs';
 import { blankProgress } from '../src/account/progress.ts';
 import { adminTestRules, command, hz, rules, RunLog } from '../src/ranking/run.ts';
@@ -218,7 +219,7 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   const stocked = await writer('progress', { userId: user.id, revision: primary.revision,
     progress: { ...primary.progress, meta: { ...primary.progress.meta, coins: 515, upgrades: { s_hp: 1 } } } });
   const reset = (caller = writer, status = 200) => caller('shop/reset', {
-    userId: user.id, revision: stocked.revision, requestId: 'wipe-two-ranks', confirmReset: 'arsenal-full-v1',
+    userId: user.id, revision: stocked.revision, requestId: 'wipe-two-ranks', confirmReset: RESET_UNLOCK_TERMS,
   }, status);
   const beforeWipe = await guest('leaderboard');
   const faultDb = new DatabaseSync(database);

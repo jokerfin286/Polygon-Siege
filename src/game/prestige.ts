@@ -1,5 +1,7 @@
 import type { Meta, ThemeDef } from './meta.ts';
 
+export const RESET_UNLOCK_TERMS = 'arsenal-one-item-v2';
+
 export const prestigeKinds = ['skin', 'arena', 'trail', 'upgrade'] as const;
 export type PrestigeKind = typeof prestigeKinds[number];
 export type PrestigeAction = 'buy' | 'equip' | 'unequip';
@@ -42,11 +44,14 @@ export function legacySafePrestige(next: Meta, prior?: Meta | null): Meta {
     ...(prior?.lastReset ? { lastReset: prior.lastReset } : lastReset ? { lastReset: { id: lastReset.id, reward: lastReset.reward } } : {}) };
 }
 export function drawPrestige(m: Meta, randomIndex: (max: number) => number) {
-  return prestigeKinds.flatMap(kind => {
-    const pool = PRESTIGE.filter(i => i.kind === kind && !m.resetUnlocks?.includes(i.id));
-    if (!pool.length) return [];
-    return [pool[randomIndex(pool.length)].id];
-  });
+  const unlocked = new Set(m.resetUnlocks);
+  const pools = prestigeKinds
+    .map(kind => PRESTIGE.filter(item => item.kind === kind && !unlocked.has(item.id)))
+    .filter(pool => pool.length > 0);
+  if (!pools.length) return [];
+  // Choose the category first so categories with more remaining items are not favored.
+  const pool = pools[randomIndex(pools.length)];
+  return [pool[randomIndex(pool.length)].id];
 }
 export function applyPrestige(m: Meta, itemId: unknown, action: unknown, spent: number): Meta | null {
   const item = find(itemId);

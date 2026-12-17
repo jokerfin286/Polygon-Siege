@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { blankProgress } from '../src/account/progress.ts';
+import { blankProgress, readProgress } from '../src/account/progress.ts';
 import { createApi } from '../server/api.mjs';
 import { headlessGame } from '../server/replay.mjs';
 import { RunLog, command, rules } from '../src/ranking/run.ts';
 import { resetPurchases, buildStartConfig, resetGuest, newMeta, saveMeta, loadMeta } from '../src/game/meta.ts';
-import { PRESTIGE, prestigeKinds, applyPrestige } from '../src/game/prestige.ts';
+import { PRESTIGE, prestigeKinds, applyPrestige, drawPrestige, RESET_UNLOCK_TERMS } from '../src/game/prestige.ts';
 import { CloudSave } from '../src/account/sync.ts';
 
 test('Guest reset clears balance, history and payout while preserving medals and unlock rights', async () => {
@@ -26,15 +26,50 @@ test('Guest reset clears balance, history and payout while preserving medals and
   assert.deepEqual(loadMeta().upgrades, {});
   assert.equal(values.has('polygon-siege-scores-v1'), false);
   assert.equal(values.has('polygon-siege-best-v1'), false);
-  assert.equal(a.resetUnlocks.length, 4);
+  assert.equal(a.resetUnlocks.length, 1);
   let current = a;
-  for (let i=0; i<3; i++) {
+  for (let i=1; i<=PRESTIGE.length; i++) {
     const next = resetPurchases({ ...current, upgrades: { s_hp: 1 } }, 'further-' + i, 0, () => 0);
-    assert.deepEqual((next.lastReset.unlocks ?? []).map(id => PRESTIGE.find(j => j.id === id).kind), i < 2 ? prestigeKinds : []);
-    assert.ok((next.lastReset.unlocks ?? []).every(id => !current.resetUnlocks.includes(id)));
+    const prior = current.resetUnlocks;
+    const unlocked = next.lastReset.unlocks ?? [];
+    assert.equal(unlocked.length, i < PRESTIGE.length ? 1 : 0);
+    assert.ok(unlocked.every(id => !prior.includes(id)));
+    assert.deepEqual(next.resetUnlocks, [...prior, ...unlocked]);
+    assert.deepEqual(next.resetOwned, undefined);
     current = next;
   }
   assert.equal(current.resetUnlocks.length, PRESTIGE.length);
+});
+
+test('A reset selects a uniformly indexed eligible category before drawing one remaining item', () => {
+  const full = PRESTIGE.filter(i => i.kind === prestigeKinds[0]);
+  const nearlyFull = PRESTIGE.filter(i => i.kind === prestigeKinds[1]).slice(0, -1);
+  const meta = { ...newMeta(), resetUnlocks: [...full, ...nearlyFull].map(i => i.id) };
+  for (const [category, expectedItemCount] of [[0, 1], [1, 3], [2, 3]]) {
+    const bounds = [];
+    const result = drawPrestige(meta, max => {
+      bounds.push(max);
+      return bounds.length === 1 ? category : max - 1;
+    });
+    assert.deepEqual(bounds, [3, expectedItemCount]);
+    const pool = PRESTIGE.filter(i => i.kind === prestigeKinds[category + 1] && !meta.resetUnlocks.includes(i.id));
+    assert.deepEqual(result, [pool.at(-1).id]);
+  }
+  assert.deepEqual(drawPrestige({ ...meta, resetUnlocks: PRESTIGE.map(i => i.id) }, () => {
+    assert.fail('an exhausted catalog should not call the random source');
+  }), []);
+});
+
+test('A v2.4.8 reset receipt with four categories still loads and its unlocks survive the next reset', () => {
+  const progress = blankProgress();
+  const legacyUnlocks = prestigeKinds.map(kind => PRESTIGE.find(item => item.kind === kind).id);
+  progress.meta = { ...progress.meta, upgrades: { s_hp: 1 }, resetUnlocks: legacyUnlocks,
+    resetRewards: { common: 1 }, lastReset: { id: 'legacy-four', reward: 'common', unlocks: legacyUnlocks } };
+  const migrated = readProgress(progress);
+  assert.deepEqual(migrated.meta.lastReset.unlocks, legacyUnlocks);
+  const next = resetPurchases(migrated.meta, 'first-new', 0, () => 0);
+  assert.equal(next.lastReset.unlocks.length, 1);
+  assert.deepEqual(next.resetUnlocks, [...legacyUnlocks, ...next.lastReset.unlocks]);
 });
 
 function play(ticket) {
@@ -104,7 +139,13 @@ test('Two sessions: reset wipes only the authenticated account records, restored
   previous = await a('progress', { userId: id, revision: previous.revision, progress });
   const preReset = previous;
   const reset = (requestId, from = previous.revision, actor = a, status = 200) =>
-    actor('shop/reset', { userId: id, revision: from, requestId, confirmReset: 'arsenal-full-v1' }, status);
+    actor('shop/reset', { userId: id, revision: from, requestId, confirmReset: RESET_UNLOCK_TERMS }, status);
+  const legacyReset = (requestId, status) => a('shop/reset', {
+    userId: id, revision: preReset.revision, requestId, confirmReset: 'arsenal-full-v1',
+  }, status);
+  assert.deepEqual(await legacyReset('unconfirmed-latest-terms', 400), { error: 'badSave' });
+  assert.deepEqual(await a('session'), preReset);
+  assert.deepEqual(await a('leaderboard'), board);
   const first = await reset('first-transaction');
   assert.equal(first.progress.meta.coins, 0);
   assert.deepEqual(first.progress.scores, []);
@@ -115,7 +156,8 @@ test('Two sessions: reset wipes only the authenticated account records, restored
   assert.equal((await a('runs/finish', { userId: id, mode: 'main', ...proof }, 400)).error, 'badRun');
   assert.deepEqual(await b('session'), first);
   assert.deepEqual(await reset('first-transaction'), first);
-  assert.equal(first.progress.meta.resetUnlocks.length, 4);
+  assert.deepEqual(await legacyReset('first-transaction', 200), first, 'old retries can retrieve a completed receipt only');
+  assert.equal(first.progress.meta.resetUnlocks.length, 1);
   await b('progress', { userId: id, revision: preReset.revision, progress: preReset.progress }, 409);
 
   const fresh = { ...first.progress, meta: { ...first.progress.meta, coins: 18000 } };
@@ -137,14 +179,16 @@ test('Two sessions: reset wipes only the authenticated account records, restored
   }
   const upgrade = PRESTIGE.find(i => i.kind === 'upgrade' && previous.progress.meta.resetOwned.includes(i.id));
   ticket = await b('runs/start', start());
-  assert.equal(ticket.config.mods[upgrade.stat], upgrade.amount);
+  if (upgrade) assert.equal(ticket.config.mods[upgrade.stat], upgrade.amount);
   assert.deepEqual(ticket.config, buildStartConfig(previous.progress.meta));
   const boostedProof = play(ticket);
   now += 900000;
   assert.equal((await b('runs/finish', { userId: id, mode: 'main', ...boostedProof })).accepted, true);
   assert.ok((await b('leaderboard')).mine.score > 0);
   const second = await reset('second-transaction');
-  assert.equal(second.progress.meta.resetUnlocks.length, 8);
+  assert.equal(second.progress.meta.resetUnlocks.length, 2);
+  assert.equal(second.progress.meta.resetUnlocks[0], first.progress.meta.resetUnlocks[0]);
+  assert.notEqual(second.progress.meta.resetUnlocks[1], first.progress.meta.resetUnlocks[0]);
   assert.equal(second.progress.meta.resetOwned, undefined);
   assert.equal(second.progress.meta.coins, 0);
   assert.deepEqual(await b('leaderboard'), { top: untouched.top, mine: null });
@@ -189,4 +233,12 @@ test('Only unlocked items can be bought; purchase never equips a cosmetic implic
   assert.equal(bought.coins, 50);
   assert.equal(bought.resetEquipped, undefined);
   assert.strictEqual(applyPrestige(bought, 'pr-jade', 'buy', 650), bought);
+});
+
+test('An unlocked upgrade only enters start config after purchase', () => {
+  const item = PRESTIGE.find(i => i.kind === 'upgrade');
+  const unlocked = { ...newMeta(), coins: item.cost, resetUnlocks: [item.id] };
+  assert.notEqual(buildStartConfig(unlocked).mods[item.stat], item.amount);
+  const bought = applyPrestige(unlocked, item.id, 'buy', 0);
+  assert.equal(buildStartConfig(bought).mods[item.stat], item.amount);
 });

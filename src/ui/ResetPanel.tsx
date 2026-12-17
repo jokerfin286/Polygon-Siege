@@ -8,7 +8,8 @@ import type { Lang } from '../i18n';
 const copy = {
   ru: {
     title: 'Сброс покупок', spent: 'Потрачено с прошлого сброса',
-    rules: 'Обменяйте все покупки на один случайный знак. Чем больше потрачено, тем выше шанс редкого знака, но всегда может выпасть обычный. Ещё откроется по одной новинке для покупки в каждой неполной категории Арсенала.',
+    rules: 'Обменяйте все покупки на один случайный знак. Чем больше потрачено, тем выше шанс редкого знака, но всегда может выпасть обычный. Также откроется одна случайная новинка для покупки в Арсенале, если в коллекции ещё остались закрытые предметы.',
+    access: 'Откроется один случайный предмет из оставшихся. Его можно будет купить в Арсенале.',
     lose: 'Баланс монет обнулится. Купленные скины, арены, следы, уровни улучшений и жетоны переброса исчезнут вместе с историей забегов и личными рекордами.',
     keep: 'Знаки и награды событий сохранятся. Ранее открытые предметы останутся доступны для покупки.',
     guest: 'Сброс затронет только гостевой профиль в этом браузере. Другие аккаунты и мировой рейтинг не изменятся.',
@@ -19,11 +20,12 @@ const copy = {
     start: 'Сбросить покупки', warning: 'Сброс необратим', empty: 'Нет покупок для сброса', confirm: 'Сбросить все покупки?',
     agree: 'Я понимаю, что монеты, покупки, история и рекорды будут удалены без возможности восстановления.', cancel: 'Отмена', reset: 'Сбросить навсегда',
     newItems: 'Открыто для покупки в Арсенале', saving: 'Сохраняем…', won: 'Знак в коллекции', done: 'Готово',
-    error: 'Не удалось подтвердить сброс. Проверьте сохранение или синхронизируйте профиль перед повтором.',
+    error: 'Сброс не подтверждён. Обновите страницу и проверьте синхронизацию профиля перед повтором.',
   },
   en: {
     title: 'Shop reset', spent: 'Spent since last reset',
-    rules: 'Trade all purchases for one random badge. Spending more improves your odds of a rare badge, but you can always get a common one. The reset also unlocks one item to buy in each incomplete Armory category.',
+    rules: 'Trade all purchases for one random badge. Spending more improves your odds of a rare badge, but you can always get a common one. The reset also unlocks one random item for purchase, until the collection is complete.',
+    access: 'One random remaining item will unlock for purchase in the Armory.',
     lose: 'Your coin balance will be set to zero. Purchased skins, arenas, trails, upgrade levels, reroll tokens, run history, and personal records will be erased.',
     keep: 'Badges and event rewards stay. Previously unlocked items remain available to buy.',
     guest: 'Only the guest profile in this browser is affected. Other accounts and the world leaderboard are unchanged.',
@@ -34,7 +36,7 @@ const copy = {
     start: 'Reset purchases', warning: 'Reset cannot be undone', empty: 'No purchases to reset', confirm: 'Reset all purchases?',
     agree: 'I understand that my coins, purchases, run history, and records will be permanently deleted.', cancel: 'Cancel', reset: 'Reset permanently',
     newItems: 'Unlocked for purchase in the Armory', saving: 'Saving…', won: 'Badge collected', done: 'Done',
-    error: 'Reset not confirmed. Check your save or sync your profile before trying again.',
+    error: 'Reset not confirmed. Reload the page and check that your profile is synced before trying again.',
   },
 };
 
@@ -131,6 +133,7 @@ export function ResetPanel({ lang, meta, signedIn, onReset, actionTarget }: {
         <p>{x.lose}</p>
         <p>{signedIn ? x.account : x.guest}</p>
         <p>{x.keep}</p>
+        {PRESTIGE.some(item => !meta.resetUnlocks?.includes(item.id)) && <p>{x.access}</p>}
         <label className="flex min-h-11 cursor-pointer items-center gap-3 text-rose-200">
           <input type="checkbox" className="size-5 shrink-0 accent-rose-400" checked={agreed} onChange={e => setAgreed(e.target.checked)} />
           {x.agree}

@@ -36,7 +36,7 @@
 .shop-done {min-width:104px;padding:0 14px;border-color:#1d6c86;color:#66f3f5;background:linear-gradient(130deg,#093347,#092134);}
 .shop-card {border:1px solid var(--shop-line);border-radius:13px;background:#0a1828b5;}
 .shop-card[data-denied=true] {border-color:#ff7f8e;}
-.shop-card[aria-pressed=true] {border-color:#49d9e3;background:#0d2937c0;}
+.shop-card[aria-pressed=true],.shop-card[data-active=true] {border-color:#49d9e3;background:#0d2937c0;}
 .shop-card h3,.shop-card strong {font-weight:650;}
 .shop-upgrades {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;}
 .shop-upgrade {display:grid;gap:10px;align-content:space-between;min-height:135px;padding:14px 13px 10px 24px;}
@@ -46,20 +46,28 @@
 .shop-upgrade-info p {font-size:15px;}
 .shop-upgrade-actions {display:flex;align-items:center;justify-content:space-between;gap:12px;}
 .shop-price {min-width:90px;min-height:34px;padding:3px 10px;border:1px solid #d5ab61;border-radius:9px;background:#201e1a3d;font-weight:650;white-space:nowrap;}
-button.shop-price,.shop-color,.shop-arena {cursor:pointer;}
+button.shop-price,button.shop-color,button.shop-arena {cursor:pointer;}
 .shop-price[disabled] {cursor:default;border-color:#62758e;color:var(--shop-muted);font-size:.87em;}
 .shop-price[data-unaffordable=true] {color:#b4a581;border-color:#7c704c;}
 .shop-price[data-state=active] {background:#0b344563;color:var(--shop-cyan);border-color:#2695ad;}
 .shop-price[data-state=select] {color:#b2e0ff;border-color:#78a9e3;background:transparent;}
 .shop-colors {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;}
 .shop-color {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:140px;padding:8px 4px;}
-.shop-color strong {font-size:17px;}
+.shop-color strong {font-size:17px;overflow-wrap:anywhere;}
+.shop-item-name {min-width:0;display:grid;align-content:center;gap:2px;}
+.shop-source {color:#b6d6ef;border:1px solid #456581;border-radius:999px;padding:1px 6px;font-size:11px;line-height:1.3;justify-self:start;}
+.shop-source[data-event] {color:#92e9ff;border-color:#42778e;}
+.shop-color .shop-source {justify-self:center;}
+.shop-color .shop-item-name {text-align:center;}
+.shop-price[data-state=locked] {border-color:#62758e;color:var(--shop-muted);font-size:.87em;}
+.shop-action-error {grid-column:1/-1;color:#ffadba!important;font-size:13px;}
+
 .shop-color .shop-price {min-height:30px;}
-.shop-swatch {width:62px;height:62px;filter:drop-shadow(0 0 8px color-mix(in srgb,currentColor 25%,transparent));}
+.shop-swatch {width:62px;height:62px;flex:none;filter:drop-shadow(0 0 8px color-mix(in srgb,currentColor 25%,transparent));}
 .shop-arenas {display:grid;gap:6px;}
 .shop-arena {display:grid;grid-template-columns:min(30%,216px) minmax(0,1fr) max-content;gap:clamp(8px,2.4vw,32px);align-items:center;text-align:left;padding:4px 8px 4px 12px;min-height:54px;}
 .shop-arena strong {font-size:18px;overflow-wrap:anywhere;}
-.shop-arena-preview {height:45px;width:100%;border-radius:8px;}
+.shop-arena-preview {height:45px;width:100%;display:block;border-radius:8px;overflow:hidden;}
 .shop-arena .shop-price[data-state=active] {background:transparent;border-color:transparent;}
 .shop-reroll {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px 12px;margin:10px 0 0;min-height:calc(100% - 14px);}
 .shop-reroll h3 {font-size:28px;}
@@ -68,20 +76,7 @@ button.shop-price,.shop-color,.shop-arena {cursor:pointer;}
 .shop-tokens span {width:clamp(35px,8vw,68px);color:#6986a5;}
 .shop-tokens span[data-owned=true] {color:#d39afa;}
 .shop-reroll .shop-price {min-height:48px;min-width:min(100%,295px);max-width:100%;font-size:17px;margin:5px 0 0;white-space:normal;}
-.shop-style {display:grid;gap:16px;}
-.shop-style-heading {display:flex;align-items:center;gap:20px;}
-.shop-style-heading svg {width:64px;height:64px;color:#54dff4;flex:none;}
-.shop-style-heading h3,.shop-reset h3 {font-size:25px;font-weight:650;}
-.shop-style-preview {
-  width:100%;height:clamp(126px,32vh,264px);
-  background:radial-gradient(ellipse at center,#0d2236,transparent 80%),repeating-linear-gradient(45deg,transparent 0 35px,#213d5833 36px 37px),repeating-linear-gradient(-45deg,transparent 0 35px,#213d5833 36px 37px),#091929;
-}
-.shop-style-toggle,.shop-style-lock {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;text-align:left;min-height:54px;}
-.shop-style-toggle {cursor:pointer;}
-.shop-switch-state {display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;}
-.shop-switch-state::before {content:"";width:42px;height:22px;flex:none;border-radius:999px;background:radial-gradient(circle at 11px 50%, #fff 0 7px, transparent 8px),#425976;}
-.shop-style-toggle[aria-pressed=true] .shop-switch-state::before {background:radial-gradient(circle at 31px 50%,#fff 0 8px,transparent 9px),#13b8cd;}
-.shop-style-lock {display:block;}
+.shop-reset h3 {font-size:25px;font-weight:650;}
 .shop-reset {display:grid;gap:12px;}
 .shop-reset h4 {font-size:21px;font-weight:650;margin-bottom:8px;}
 .shop-reset .shop-spent {display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:6px 0;}
@@ -130,7 +125,6 @@ button.shop-price,.shop-color,.shop-arena {cursor:pointer;}
   .shop-arena {grid-template-columns:min(24%,100px) minmax(0,1fr) max-content;padding-left:4px;}
   .shop-reroll h3 {font-size:22px;}
   .shop-reroll-icon {width:54px;height:54px;}
-  .shop-style-heading svg {width:49px;height:49px;}
 }
 @media (max-width:420px) {
   .shop-colors,.shop-reset-odds {grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;}
@@ -140,15 +134,3 @@ button.shop-price,.shop-color,.shop-arena {cursor:pointer;}
   .shop-upgrade-info {display:grid;grid-template-columns:minmax(0,1fr);gap:4px;}
   .shop-arena .shop-price {font-size:13px;}
 }
-
-.prestige-panel {display:grid;gap:7px;margin-block-start:18px;padding-block-start:12px;border-block-start:1px solid #28465c}
-.prestige-panel h3 {margin-bottom:8px;font-size:16px;font-weight:650;color:var(--shop-ink)}
-.prestige-count {color:var(--shop-muted);font-size:13px;font-variant-numeric:tabular-nums}
-.prestige-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.prestige-card {display:grid;align-content:center;justify-items:center;gap:6px;min-height:110px;padding:8px;text-align:center;overflow-wrap:anywhere}
-.prestige-preview {width:min(90px,100%);height:40px;stroke:currentColor;stroke-width:1.55;stroke-linejoin:round;filter:drop-shadow(0 0 7px currentColor)}
-.prestige-card[data-locked=true] {opacity:.65}
-.prestige-card[data-active=true] {border-color:#5ce8e7}
-.prestige-card span {color:var(--shop-muted);font-size:12px}
-.prestige-card .shop-price {min-height:44px;white-space:normal;line-height:1.15}
-@media(max-width:420px) {.prestige-grid {grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -1,5 +1,5 @@
 import type { PrestigeAction } from '../game/prestige';
-import { PrestigePanel } from './PrestigePanel';
+import { PrestigeCards, PrestigeOverride, SkinPreview } from './PrestigePanel';
 import { useEffect, useRef, useState } from 'react';
 import { SHOP, COLORS, THEMES, WINTER_COLOR, WINTER_ARENA, shopCost, rerollCost, REROLL_MAX, shopSpent, type Meta, type ResetReward } from '../game/meta';
 import { sfx } from '../game/sfx';
@@ -11,8 +11,8 @@ import './shop.css';
 
 const tabs = ['shop', 'reroll', 'color', 'location', 'style', 'reset'] as const;
 const copy = {
-  ru: { title: 'Арсенал', tabs: ['Улучшения', 'Перебросы', 'Цвет', 'Арена', 'След', 'Сброс'], close: 'Закрыть арсенал', done: 'Готово', balance: 'Монеты', upgrades: 'Постоянные бонусы с начала забега', color: 'Выбери цвет своей фигуры', arena: 'Выбери поле боя', active: 'Активно', select: 'Выбрать', reroll: 'Жетоны переброса', info: 'При повышении уровня жетон заменяет все три карты.', stock: 'В запасе', buy: 'Купить жетон', note: 'Жетон расходуется при использовании.' },
-  en: { title: 'Armory', tabs: ['Upgrades', 'Rerolls', 'Color', 'Arena', 'Trails', 'Reset'], close: 'Close armory', done: 'Done', balance: 'Coins', upgrades: 'Permanent bonuses from the start of each run', color: 'Choose your shape’s color', arena: 'Choose your battleground', active: 'Active', select: 'Select', reroll: 'Reroll tokens', info: 'At level-up, a token redraws all three cards.', stock: 'In stock', buy: 'Buy token', note: 'A token is consumed when used.' },
+  ru: { title: 'Арсенал', tabs: ['Улучшения', 'Перебросы', 'Скин', 'Арена', 'След', 'Сброс'], close: 'Закрыть арсенал', done: 'Готово', balance: 'Монеты', upgrades: 'Постоянные бонусы с начала забега', color: 'Оформление твоей фигуры', trails: 'Косметические эффекты движения. При уменьшении движения следы скрыты.', arena: 'Выбери поле боя', active: 'Активно', select: 'Выбрать', reroll: 'Жетоны переброса', info: 'При повышении уровня жетон заменяет все три карты.', stock: 'В запасе', buy: 'Купить жетон', note: 'Жетон расходуется при использовании.' },
+  en: { title: 'Armory', tabs: ['Upgrades', 'Rerolls', 'Skin', 'Arena', 'Trails', 'Reset'], close: 'Close armory', done: 'Done', balance: 'Coins', upgrades: 'Permanent bonuses from the start of each run', color: 'Choose a look for your shape', trails: 'Cosmetic movement effects. Trails are hidden when reduced motion is enabled.', arena: 'Choose your battleground', active: 'Active', select: 'Select', reroll: 'Reroll tokens', info: 'At level-up, a token redraws all three cards.', stock: 'In stock', buy: 'Buy token', note: 'A token is consumed when used.' },
 } as const;
 
 const winterCopy = {
@@ -110,7 +110,7 @@ function ArenaPreview({ id, accent, bg }: { id: string; accent: string; bg: [str
   }
 
   return (
-    <svg viewBox="0 38 100 24" className="shop-arena-preview" aria-hidden="true" preserveAspectRatio="none"
+    <svg viewBox="0 26 100 48" className="shop-arena-preview" aria-hidden="true" preserveAspectRatio="xMidYMid meet"
       style={{ background: `linear-gradient(135deg, ${bg[0]}, ${bg[2]})` }}>
       {motif}
     </svg>
@@ -218,8 +218,12 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
 
         <div key={tab} className="shop-content">
           {tab === 'style' && <>
-            <StylePanel lang={lang} meta={meta} onChange={onChange} />
-            <PrestigePanel kind="trail" lang={lang} meta={meta} onAction={onPrestige} />
+            <p className="shop-hint">{x.trails}</p>
+            <PrestigeOverride lang={lang} enabled={!!meta.resetEquipped?.trail} />
+            <div className="shop-colors">
+              <StylePanel lang={lang} meta={meta} onChange={onChange} />
+              <PrestigeCards kind="trail" lang={lang} meta={meta} onAction={onPrestige} price={price} />
+            </div>
           </>}
           {tab === 'reset' && <ResetPanel lang={lang} meta={meta} signedIn={signedIn} onReset={onReset} actionTarget={footerActions} />}
           {tab === 'shop' && <>
@@ -242,8 +246,8 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                   </div>
                 </article>;
               })}
+              <PrestigeCards kind="upgrade" lang={lang} meta={meta} onAction={onPrestige} price={price} />
             </div>
-            <PrestigePanel kind="upgrade" lang={lang} meta={meta} onAction={onPrestige} />
           </>}
 
           {tab === 'reroll' && <section className="shop-card shop-reroll" data-denied={flash === 'reroll'}>
@@ -265,16 +269,14 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
 
           {tab === 'color' && <>
             <p className="shop-hint">{x.color}</p>
+            <PrestigeOverride lang={lang} enabled={skinOverride} />
             <div className="shop-colors">
               {COLORS.map((c) => {
                 const unlocked = meta.unlockedColors.includes(c.id);
                 const selected = !skinOverride && !winterColorActive && meta.colorId === c.id;
                 return <button type="button" key={c.id} disabled={skinOverride} onClick={() => selectColor(c.id)} aria-pressed={selected}
                   className="shop-card shop-color" data-denied={flash === c.id}>
-                  <svg className="shop-swatch" aria-hidden="true" viewBox="0 0 48 48" style={{ color: c.hex }}>
-                    <polygon points={octagon} fill="currentColor" fillOpacity=".12" />
-                    <polygon points={octagon} transform="translate(6 6) scale(.75)" fill="currentColor" fillOpacity=".06" stroke="currentColor" strokeWidth="1.3" />
-                  </svg>
+                  <SkinPreview id={c.id} tint={c.hex} />
                   <strong>{colorName(lang, c.id, c.name)}</strong>
                   <span className="shop-price" data-state={selected ? 'active' : undefined}>
                     {selected ? '✓ ' + x.active : unlocked ? x.select : price(c.cost)}
@@ -293,12 +295,13 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                   {winterColorActive ? '✓ ' + x.active : hasWinterColor ? x.select : winter.locked}
                 </span>
               </button>
+              <PrestigeCards kind="skin" lang={lang} meta={meta} onAction={onPrestige} price={price} />
             </div>
-            <PrestigePanel kind="skin" lang={lang} meta={meta} onAction={onPrestige} />
           </>}
 
           {tab === 'location' && <>
             <p className="shop-hint">{x.arena}</p>
+            <PrestigeOverride lang={lang} enabled={arenaOverride} />
             <div className="shop-arenas">
               {THEMES.map((th) => {
                 const unlocked = meta.unlockedThemes.includes(th.id);
@@ -320,8 +323,8 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                   {winterArenaActive ? '✓ ' + x.active : hasWinterArena ? x.select : winter.locked}
                 </span>
               </button>
+              <PrestigeCards kind="arena" lang={lang} meta={meta} onAction={onPrestige} price={price} />
             </div>
-            <PrestigePanel kind="arena" lang={lang} meta={meta} onAction={onPrestige} />
           </>}
         </div>
 
