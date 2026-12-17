@@ -1,16 +1,15 @@
 # Polygon Siege · Player and developer guide
 
-[Play the published build](https://jokerfin286.github.io/Polygon-Siege/) · [Главная · RU](../README.md) · [Патчноут v2.3 · RU](../README.md#v23)
+[Play with an account](https://polygon-siege-production.up.railway.app/) · [Play as a guest](https://jokerfin286.github.io/Polygon-Siege/?guest=1) · [Главная · RU](../README.md) · [Changelog · RU](../CHANGELOG.md)
 
 **Polygon Siege** is a single-player survival game for the browser. You start as a Circle that throws spinning discs. Weapons fire automatically. Steer through gaps in enemy waves, collect experience shards and choose upgrades to change your build.
 
-## Playing v2.3
+## Playing
 
-- Select **Play** to choose a normal run or **New Year Siege**. From 16 December 2026 at 07:00 UTC until 11 January 2027 at 00:00 UTC, defeat the Frost Sentinel and pick up 10 crystals dropped by the boss and regular enemies within 180 seconds. The victory unlocks the Polar Star medal, Winter Guardian title and the purely cosmetic Northern Lights trail. Previously earned rewards remain yours. The event awards no coins or competitive score.
-- Click your username to view earned medals and set a title on your own menu. The personal profile and title are not shown on the world leaderboard. Toggle the Northern Lights trail in the Armory.
-- Signed-in normal runs enter the world ranking automatically. Only the best verified run per player is published, alongside the login. Guest runs stay local.
-- The Armory allows an optional, irreversible exchange of paid unlocks, upgrades and remaining rerolls for a collectible. Check the odds before confirming. Unspent coins, records and earned collectibles are retained.
-
+- **New Year Siege:** from 16 December 2026 at 07:00 UTC until 11 January 2027 at 00:00 UTC, defeat the Frost Sentinel, Polar Smith and Evil Santa and collect **500 crystals within 8 minutes**. You start without permanent Armory bonuses, and conditions change daily. The first victory earns the Polar Star medal and Winter Guardian title. Each victory unlocks one random cosmetic you do not already own until you have all three: the Northern Lights trail, Frostglow skin and Polar Night arena. The event awards no coins or competitive score.
+- **Normal mode:** your first rank in an upgrade card occupies one of six build slots; higher ranks reuse it. Shape cores, weapons and weapon slots are separate. A defeated boss can drop a Replacement Token. You can carry one and use it to replace a chosen card with a random eligible rank-one upgrade. The old ranks do not carry over.
+- **Profile and rankings:** click your username to view earned medals and choose a title. Signed-in normal runs enter **World** automatically; only your best verified score is listed. Guest results stay local. Players in the top 100 can show their active title, medals and up to three shared personal runs by enabling **Settings → Public Profile**. Balance and purchases stay private.
+- **Armory reset is permanent.** A confirmed reset removes Armory purchases, the remaining coin balance, personal run history and records, and the resetting account’s world rankings. Event rewards, collected emblems and previously unlocked purchase access are kept. Each reset awards an emblem and unlocks one random item for purchase while any remain. At least one eligible purchase is required.
 
 - Pick a core to change your shape and primary weapon. **Diamond** fires a piercing beam, **Star** launches pairs of homing missiles and **Cross** combines a wide shockwave with two orbit guards. These cores can appear on the first level-up.
 - Every fifth level offers at least one eligible core while any remain. Rerolling preserves the guarantee. Each of the ten shapes has two masteries that work only while that shape is active.
