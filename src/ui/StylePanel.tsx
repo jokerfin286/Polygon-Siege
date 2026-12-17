@@ -33,7 +33,8 @@ export function StylePanel({ lang, meta, onChange }: { lang: Lang; meta: Meta; o
   const x = copy[lang];
   const gradient = useId();
   const owned = meta.winterTrail2026 === true;
-  const equipped = owned && meta.winterTrailEquipped === true;
+  const overridden = !!meta.resetEquipped?.trail;
+  const equipped = !overridden && owned && meta.winterTrailEquipped === true;
 
   return (
     <section className="shop-style">
@@ -66,7 +67,7 @@ export function StylePanel({ lang, meta, onChange }: { lang: Lang; meta: Meta; o
       </svg>
       <p>{x.about}</p>
       {owned ? <>
-        <button type="button" aria-label={x.toggle} aria-pressed={equipped}
+        <button type="button" disabled={overridden} aria-label={x.toggle} aria-pressed={equipped}
           onClick={() => { sfx.select(); onChange({ ...meta, winterTrailEquipped: equipped ? undefined : true }); }}
           className="shop-card shop-style-toggle">
           <span>{x.toggle}</span>

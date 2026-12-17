@@ -27,6 +27,8 @@ export class CloudSave {
   private listeners = new Set<() => void>();
   private pending: Queued | null = null;
   private sending: Promise<void> | null = null;
+  private resetRead: Promise<void> | null = null;
+  private fullResetId: string | null;
   private transport: Pick<typeof api, 'save'>;
   progress: Progress | null;
   private accountCosmetics: AccountCosmetics | undefined;
@@ -47,6 +49,7 @@ export class CloudSave {
     this.user = account.user;
     this.key = 'polygon-siege-queue-v1:' + this.user.id;
     this.revision = account.revision;
+    this.fullResetId = account.resetEpoch ?? null;
     this.transport = transport;
     this.progress = account.progress;
     this.accountAdmin = account.admin;
@@ -78,6 +81,7 @@ export class CloudSave {
 
   snapshot = () => this.view;
   get snapshotRevision() { return this.revision; }
+  get resetGeneration() { return this.fullResetId; }
   expire() { this.notify('expired'); }
   get cosmetics() { return this.view.status === 'expired' ? undefined : this.accountCosmetics; }
 
@@ -144,6 +148,7 @@ export class CloudSave {
     if (generation !== this.adminGeneration || this.view.status === 'expired') return;
     const updated = JSON.stringify(this.accountAdmin) !== JSON.stringify(account.admin);
     if (updated) this.accountAdmin = account.admin;
+    if (adoptProgress && !this.arsenalInFlight && this.adoptNewReset(account)) return;
     if (adoptProgress && !this.arsenalInFlight && !this.pending && !this.sending && !this.view.conflict && account.revision > this.revision) {
       this.progress = account.progress;
       this.revision = account.revision;
@@ -254,6 +259,7 @@ export class CloudSave {
   }
 
   change(progress: Progress) {
+    if (this.progress?.meta.lastReset && !sameReset(progress.meta, this.progress.meta)) return false;
     progress = preserveWinter(progress, this.progress);
     if (this.progress) progress = { ...progress, meta: legacySafePrestige(progress.meta, this.progress.meta) };
     this.progress = progress;
@@ -276,9 +282,11 @@ export class CloudSave {
     this.notify('saving');
     while (this.pending) {
       const item: Queued = this.pending;
+      const epoch = this.fullResetId;
       try {
         const saved = await this.transport.save(this.user.id, item.revision, item.progress);
         if (saved.user.id !== this.user.id) throw new AccountError('expired');
+        if (epoch !== this.fullResetId || saved.revision < this.revision || !this.pending) return;
         this.revision = saved.revision;
         this.view = { status: 'saving', updatedAt: saved.updatedAt };
         if (this.pending === item) {
@@ -293,9 +301,10 @@ export class CloudSave {
           this.persist();
         }
       } catch (error) {
+        if (epoch !== this.fullResetId) return;
         const code = codeOf(error);
         if (error instanceof AccountError && error.latest?.user.id === this.user.id) {
-          this.notify('conflict', error.latest);
+          if (!this.adoptNewReset(error.latest)) this.notify('conflict', error.latest);
         } else this.notify(code === 'expired' || code === 'badSave' ? code : 'offline');
         return;
       }
@@ -303,9 +312,36 @@ export class CloudSave {
     this.notify('synced');
   }
 
+  // A newer reset is an explicit decision, not a conflict that an offline
+  // device may override. Drop only the superseded progress generation.
+  private adoptNewReset(saved: Account) {
+    if (saved.user.id !== this.user.id || this.view.status === 'expired' ||
+        saved.revision <= this.revision || !saved.resetEpoch ||
+        saved.progress?.meta.lastReset?.id !== saved.resetEpoch || saved.resetEpoch === this.fullResetId) return false;
+    this.fullResetId = saved.resetEpoch;
+    if (this.pending) this.removeIfCurrent(this.pending);
+    this.pending = null;
+    this.progress = saved.progress;
+    this.revision = saved.revision;
+    this.view = { status: 'synced', updatedAt: saved.updatedAt };
+    this.notify('synced');
+    return true;
+  }
+
+  refreshAfterExternalReset() {
+    if (this.view.status === 'expired' || this.arsenalInFlight || this.resetRead) return this.resetRead;
+    this.resetRead = api.session().then(async account => {
+      await this.sending;
+      if (!this.arsenalInFlight) this.adoptNewReset(account);
+    }).catch(() => { /* An offline read never replaces the local generation. */ })
+      .finally(() => { this.resetRead = null; });
+    return this.resetRead;
+  }
+
   private acceptArsenalSnapshot(saved: Account) {
     if (saved.user.id !== this.user.id || !saved.progress || saved.revision < this.revision ||
         this.view.status === 'expired') return false;
+    if (this.adoptNewReset(saved)) return true;
     if (this.pending) {
       this.notify('conflict', saved);
       return false;
@@ -368,6 +404,7 @@ export class CloudSave {
       if (!this.arsenalReceipt || this.arsenalReceipt.revision < account.revision) this.arsenalReceipt = account;
       return;
     }
+    if (this.adoptNewReset(account)) return;
     if (this.pending || this.view.conflict) {
       if (this.pending) {
         this.pending.progress = preserveWinter(this.pending.progress, account.progress);

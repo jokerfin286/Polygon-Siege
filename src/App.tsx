@@ -79,6 +79,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const gameRef = useRef<Game | null>(null);
   const log = useRef<RunLog | null>(null);
   const currentRankedRun = useRef<string | null>(null);
+  const runResetId = useRef<string | null>(cloud ? cloud.resetGeneration : loadMeta().lastReset?.id ?? null);
   const [rankStatus, setRankStatus] = useState<RankStatus | null>(null);
   const [adminActionFailed, setAdminActionFailed] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -105,7 +106,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (status === 'best' || status === 'worldRecord' || status === 'adminPublished') setBoardRevision(value => value + 1);
     if (!currentRankedRun.current || currentRankedRun.current === runId)
       setRankStatus(status === 'rejected' && adminResultRun.current === runId ? 'adminUnverified' : status);
-  }) : null);
+  }, cloud.resetGeneration) : null);
   const [starting, setStarting] = useState<'waiting' | 'failed' | null>(null);
   const startingWinter = useRef(false);
   const launching = useRef(false);
@@ -184,6 +185,45 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [lang, setLang] = useState<Lang>(() => loadLang());
   const metaRef = useRef<Meta>(meta);
   metaRef.current = meta;
+  const displayedResetId = useRef<string | null>(cloud ? cloud.resetGeneration : meta.lastReset?.id ?? null);
+  const showConfirmedReset = useCallback((latest: Meta) => {
+    const id = cloud ? cloud.resetGeneration : latest.lastReset?.id ?? null;
+    if (displayedResetId.current === id) return;
+    displayedResetId.current = id;
+    submissions?.useGeneration(id);
+    const nextScore = cloud?.progress?.scores ?? loadScores();
+    const nextBest = cloud?.progress?.best ?? loadBest();
+    setScores(nextScore); setBest(nextBest); setBestCache(nextBest);
+    setRecovered(null); setHighlight(-1); setRankStatus(null); setMenuWorldRecord(false);
+    setBoardRevision(value => value + 1);
+    metaRef.current = latest;
+    setMeta(latest);
+  }, [cloud, submissions]);
+
+  useEffect(() => {
+    if (cloud && accountMeta) showConfirmedReset(accountMeta);
+  }, [cloud, accountMeta, showConfirmedReset]);
+
+  useEffect(() => {
+    const reconcile = () => {
+      if (document.hidden) return;
+      if (cloud) void cloud.refreshAfterExternalReset();
+      else showConfirmedReset(loadMeta());
+    };
+    const storage = (event: StorageEvent) => {
+      if (!cloud && event.key === 'polygon-siege-guest-generation-v1') reconcile();
+    };
+    window.addEventListener('focus', reconcile);
+    document.addEventListener('visibilitychange', reconcile);
+    window.addEventListener('storage', storage);
+    const timer = cloud ? window.setInterval(reconcile, 20_000) : null;
+    return () => {
+      window.removeEventListener('focus', reconcile);
+      document.removeEventListener('visibilitychange', reconcile);
+      window.removeEventListener('storage', storage);
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [cloud, showConfirmedReset]);
 
   useEffect(() => {
     if (!cloud || !adminAccount) return;
@@ -233,9 +273,10 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     g.cosmeticPrestigeTrail = prestigeTrail(metaRef.current);
     g.cosmeticWinterTrail = metaRef.current.winterTrail2026 === true && metaRef.current.winterTrailEquipped === true;
     const owner = cloud?.user.id;
+    const activeResetId = () => cloud ? cloud.resetGeneration : loadMeta().lastReset?.id ?? null;
     g.onCheckpoint = result => {
-      if (g.usedAdminTest) return true;
-      const saved = savePendingResult(result, owner);
+      if (g.usedAdminTest || runResetId.current !== activeResetId()) return true;
+      const saved = savePendingResult(result, owner, runResetId.current);
       const proof = log.current?.proof(result);
       if (saved && proof) submissions?.checkpoint(proof);
       return saved;
@@ -269,11 +310,17 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         }
         return;
       }
+      if (runResetId.current !== activeResetId()) {
+        // A reset on another tab invalidates this entire ordinary run.
+        // finishRun may update its visual cache after invoking onResult.
+        queueMicrotask(() => setBestCache(cloud?.progress?.best ?? loadBest()));
+        return;
+      }
       if (g.usedAdminTest) {
         adminResultRun.current = result.runId;
         setHighlight(-1);
         setRecovered(null);
-        if (owner) clearPendingResult(result.runId, owner);
+        if (owner) clearPendingResult(result.runId, owner, runResetId.current);
         submissions?.forgetCheckpoint(result.runId);
         const proof = log.current?.proof(result);
         if (!proof || !submissions) setRankStatus('adminUnverified');
@@ -289,7 +336,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         : 'saved' in saved && saved.saved === true;
       if (log.current?.full) setRankStatus('limit');
       else submissions?.finish(result, log.current?.proof(result));
-      if (stored && owner) clearPendingResult(result.runId, owner);
+      if (stored && owner) clearPendingResult(result.runId, owner, runResetId.current);
       setScores(saved.scores);
       setHighlight(saved.scores.findIndex(row => row.runId === result.runId));
       setBestCache(saved.best);
@@ -298,7 +345,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       setMeta(saved.meta);
       setCanSave(stored);
     };
-    const pending = cloud && !cloud.progress ? null : loadPendingResult(owner);
+    const pending = cloud && !cloud.progress ? null : loadPendingResult(owner, activeResetId());
     if (pending) {
       g.onResult(pending);
       setRecovered(pending);
@@ -446,6 +493,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     const g = gameRef.current;
     if (!g || launching.current || (winter && !winterAvailable)) return;
     launching.current = true;
+    const launchGeneration = cloud ? cloud.resetGeneration : loadMeta().lastReset?.id ?? null;
     startingWinter.current = winter;
     sfx.resume();
     sfx.select();
@@ -473,6 +521,11 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       }
     }
     if (gameRef.current !== g) return;
+    if (!winter && launchGeneration !== (cloud ? cloud.resetGeneration : loadMeta().lastReset?.id ?? null)) {
+      launching.current = false;
+      setStarting(null);
+      return;
+    }
     if (g.phase === 'paused' && g.endless) g.leaveRun();
     launching.current = false;
     setStarting(null);
@@ -482,6 +535,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       seed: seed(), day: shownDay, modifier: shownModifier,
     } : undefined;
     const runTicket = winter ? winterSeed : ticket;
+    runResetId.current = launchGeneration;
     log.current = runTicket ? new RunLog(runTicket) : null;
     adminUpgradeRun.current = null;
     adminResultRun.current = null;
@@ -533,12 +587,13 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     // The guest write / account transaction has already committed.
     setCanSave(true);
     const latest = cloud?.progress?.meta ?? next;
+    showConfirmedReset(latest);
     metaRef.current = latest;
     setMeta(latest);
     const g = gameRef.current;
     if (g) { g.applyMeta(withWinterAppearance(buildStartConfig(latest), latest)); g.push(); }
     return next.lastReset.reward;
-  }, [cloud]);
+  }, [cloud, showConfirmedReset]);
 
   const updatePrestige = useCallback(async (id: string, action: PrestigeAction) => {
     const next = cloud ? await cloud.updatePrestige(id, action) : await changeGuestPrestige(id, action);
@@ -661,7 +716,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (ok && !wasTest && g.usedAdminTest) {
       // A campaign checkpoint may predate the first admin action. A test run
       // must no longer recover or pay out that checkpoint under this run ID.
-      clearPendingResult(run.runId, cloud.user.id);
+      clearPendingResult(run.runId, cloud.user.id, runResetId.current);
       submissions?.forgetCheckpoint(run.runId);
     }
     setAdminActionFailed(!ok);

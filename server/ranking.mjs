@@ -26,7 +26,7 @@ function verify(input) {
   });
 }
 
-export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null } = {}) {
+export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null, currentRevision } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS main_runs (
       id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -99,6 +99,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
     return { rank, name, score, shape, level, ms };
   };
   function receipt(id, run) {
+    if (run.status === 'reset') return badRun;
     if (run.used_admin) {
       if (!canAdmin(id)) return badRun;
       const testPersonalBest = testBest.get(id)?.run_id === run.id;
@@ -119,28 +120,32 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
     if (data.mode !== 'main' || data.rules !== rules || !account.progress ||
         account.revision !== data.revision) return badRun;
     const now = clock();
-    if (now >= nextCleanup) {
-      // Keep permanent records and their logs. Expire unused tickets and superseded receipts.
-      db.prepare(`DELETE FROM main_runs WHERE started<? AND id NOT IN (SELECT run_id FROM world_best) AND id NOT IN (SELECT run_id FROM admin_test_best)`).run(now - week);
-      nextCleanup = now + 3600_000;
-    }
-    const ticket = { runId: randomUUID(), seed: randomBytes(4).readUInt32LE(), rules };
-    const config = buildStartConfig(account.progress.meta);
-    const adminAllowed = canAdmin(account.user.id) && canStartAdmin(account.user.id);
-    const args = [ticket.runId, account.user.id, now, rules, ticket.seed, JSON.stringify(config)];
-    if (!adminAllowed) issueRun.run(...args);
-    else {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        issueRun.run(...args);
-        allowAdmin.run(ticket.runId, adminTestRules);
+    const id = account.user.id;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      // A reset may commit on another connection after the caller reads the
+      // account. Never issue its pre-reset loadout against the new generation.
+      if (currentRevision && currentRevision(id) !== data.revision) {
         db.exec('COMMIT');
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
+        return badRun;
       }
+      const cleanup = now >= nextCleanup;
+      if (cleanup) {
+        // Keep permanent records and their logs; expire superseded tickets.
+        db.prepare(`DELETE FROM main_runs WHERE started<? AND id NOT IN (SELECT run_id FROM world_best) AND id NOT IN (SELECT run_id FROM admin_test_best)`).run(now - week);
+      }
+      const ticket = { runId: randomUUID(), seed: randomBytes(4).readUInt32LE(), rules };
+      const config = buildStartConfig(account.progress.meta);
+      const adminAllowed = canAdmin(id) && canStartAdmin(id);
+      issueRun.run(ticket.runId, id, now, rules, ticket.seed, JSON.stringify(config));
+      if (adminAllowed) allowAdmin.run(ticket.runId, adminTestRules);
+      db.exec('COMMIT');
+      if (cleanup) nextCleanup = now + 3600_000;
+      return { ...ticket, config, ...(adminAllowed ? { adminAllowed: true, adminRules: adminTestRules } : {}) };
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
     }
-    return { ...ticket, config, ...(adminAllowed ? { adminAllowed: true, adminRules: adminTestRules } : {}) };
   }
 
   async function finish(id, data) {
@@ -268,5 +273,18 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
     return deleteTestBest.run(id, row.run_id).changes === 1 ? 'deleted' : 'stale';
   }
 
-  return { start, finish, board, previewAdminTestBest, removeAdminTestBest };
+  // Called only inside the authenticated Arsenal reset transaction. Keep
+  // winter and other players entirely out of this scope.
+  const eraseOfficial = db.prepare('DELETE FROM world_best WHERE player_id=?');
+  const eraseTest = db.prepare('DELETE FROM admin_test_best WHERE player_id=?');
+  const revokeCapability = db.prepare('DELETE FROM admin_test_runs WHERE run_id IN (SELECT id FROM main_runs WHERE player_id=?)');
+  const invalidateOld = db.prepare("UPDATE main_runs SET status='reset',config=NULL,journal=NULL WHERE player_id=? AND status!='reset'");
+  function clearForReset(id) {
+    eraseOfficial.run(id);
+    eraseTest.run(id);
+    revokeCapability.run(id);
+    invalidateOld.run(id);
+  }
+
+  return { start, finish, board, previewAdminTestBest, removeAdminTestBest, clearForReset };
 }

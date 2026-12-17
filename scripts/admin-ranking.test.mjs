@@ -208,4 +208,39 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   });
   assert.deepEqual(await guest('leaderboard'), revoked);
   assert.deepEqual((await writer('session')).progress, primary.progress);
+
+  // The full reset must clear both stores, not merely hide the test projection.
+  const secondPublic = play(await start(), { public: true, waitForScore: finalOrdinaryBest + 500 });
+  wait(secondPublic);
+  assert.equal((await submit(secondPublic)).visibleTest, true);
+  const oldPending = play(await start());
+  wait(oldPending);
+  const stocked = await writer('progress', { userId: user.id, revision: primary.revision,
+    progress: { ...primary.progress, meta: { ...primary.progress.meta, coins: 515, upgrades: { s_hp: 1 } } } });
+  const reset = (caller = writer, status = 200) => caller('shop/reset', {
+    userId: user.id, revision: stocked.revision, requestId: 'wipe-two-ranks', confirmReset: 'arsenal-full-v1',
+  }, status);
+  const beforeWipe = await guest('leaderboard');
+  const faultDb = new DatabaseSync(database);
+  t.mock.method(console, 'error', () => {});
+  try {
+    faultDb.exec("CREATE TRIGGER test_fail_wipe BEFORE DELETE ON admin_test_best BEGIN SELECT RAISE(ABORT, 'fixture-wipe-failure'); END");
+    assert.equal((await reset(writer, 500)).error, 'unavailable');
+    assert.deepEqual(await writer('session'), stocked);
+    assert.deepEqual(await guest('leaderboard'), beforeWipe);
+  } finally {
+    faultDb.exec('DROP TRIGGER IF EXISTS test_fail_wipe');
+    faultDb.close();
+  }
+  const done = await Promise.all([reset(), reset(mirror)]);
+  assert.deepEqual(done[0], done[1]);
+  assert.equal(done[0].revision, stocked.revision + 1);
+  assert.equal(done[0].admin.testScore, null);
+  assert.equal(done[0].admin.officialScore, null);
+  assert.equal(done[0].admin.enabled, true);
+  assert.deepEqual(done[0].admin.recent, removed[0].admin.recent);
+  assert.equal(done[0].progress.meta.coins, 0);
+  assert.deepEqual(await guest('leaderboard'), { top: [], mine: null });
+  assert.equal((await submit(oldPending, writer, 400)).error, 'badRun');
+  assert.equal((await submit(secondPublic, writer, 400)).error, 'badRun');
 });

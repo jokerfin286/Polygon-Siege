@@ -30,17 +30,27 @@ export async function startRanked(cloud: CloudSave): Promise<RankedTicket> {
 // or a full log must never stop a player from earning their personal rewards.
 export class Submissions {
   private readonly userId: string;
-  private readonly prefix: string;
-  private readonly checkpointKey: string;
+  private prefix = '';
+  private checkpointKey = '';
+  private generation: string | null | undefined;
   private readonly queue = new Map<string, Proof>();
   private sending = false;
   private status: (s: RankStatus, runId: string) => void;
 
-  constructor(userId: string, status: (s: RankStatus, runId: string) => void) {
+  constructor(userId: string, status: (s: RankStatus, runId: string) => void, generation: string | null = null) {
     this.userId = userId;
     this.status = status;
-    this.prefix = 'polygon-siege-finish-v1:' + userId + ':';
-    this.checkpointKey = 'polygon-siege-replay-v1:' + userId;
+    this.useGeneration(generation);
+  }
+
+  useGeneration(generation: string | null) {
+    if (this.generation === generation) return;
+    this.generation = generation;
+    this.queue.clear();
+    const prefix = 'polygon-siege-finish-v1:' + this.userId + ':';
+    const suffix = generation ? ':reset:' + generation : '';
+    this.prefix = prefix + (generation ? 'reset:' + generation + ':' : '');
+    this.checkpointKey = 'polygon-siege-replay-v1:' + this.userId + suffix;
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
@@ -82,11 +92,13 @@ export class Submissions {
   async retry() {
     if (this.sending || !this.queue.size) return;
     this.sending = true;
+    const generation = this.generation;
     try {
       for (const [runId, proof] of this.queue) {
         this.status('pending', runId);
         try {
           const receipt = await request('runs/finish', { ...proof, mode: 'main', userId: this.userId });
+          if (generation !== this.generation) return;
           if (!receipt || typeof receipt.accepted !== 'boolean' ||
               typeof receipt.worldRecord !== 'boolean' || typeof receipt.personalBest !== 'boolean' ||
               (!receipt.accepted && (receipt.worldRecord || receipt.personalBest)) ||
@@ -104,12 +116,16 @@ export class Submissions {
             : receipt.worldRecord ? 'worldRecord'
             : receipt.personalBest ? 'best' : 'verified', runId);
         } catch (error) {
+          if (generation !== this.generation) return;
           if (!['invalid', 'badRun'].includes(codeOf(error))) { this.status('retry', runId); return; }
           this.status('rejected', runId);
         }
         this.queue.delete(runId);
         try { localStorage.removeItem(this.prefix + runId); } catch { /* duplicate receipts are safe */ }
       }
-    } finally { this.sending = false; }
+    } finally {
+      this.sending = false;
+      if (generation !== this.generation && this.queue.size) void this.retry();
+    }
   }
 }

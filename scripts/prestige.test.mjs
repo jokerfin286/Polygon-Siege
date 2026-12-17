@@ -10,7 +10,7 @@ import { resetPurchases, buildStartConfig, resetGuest, newMeta, saveMeta, loadMe
 import { PRESTIGE, prestigeKinds, applyPrestige } from '../src/game/prestige.ts';
 import { CloudSave } from '../src/account/sync.ts';
 
-test('Guest reset keeps the coin balance, history, medals and payout receipt; only purchases disappear', async () => {
+test('Guest reset clears balance, history and payout while preserving medals and unlock rights', async () => {
   const values = new Map([['polygon-siege-scores-v1', '[123]'], ['polygon-siege-best-v1', '123']]);
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
     getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value),
@@ -20,12 +20,12 @@ test('Guest reset keeps the coin balance, history, medals and payout receipt; on
     winter2026: true, winterColor2026: true, lastPayout: { runId: 'earlier-run', coins: 178 } };
   saveMeta(base);
   const a = await resetGuest(base, 'guest-one');
-  assert.equal(loadMeta().coins, 9500);
-  assert.deepEqual(loadMeta().lastPayout, base.lastPayout);
+  assert.equal(loadMeta().coins, 0);
+  assert.equal(loadMeta().lastPayout, undefined);
   assert.equal(loadMeta().winterColor2026, true);
   assert.deepEqual(loadMeta().upgrades, {});
-  assert.equal(values.get('polygon-siege-scores-v1'), '[123]');
-  assert.equal(values.get('polygon-siege-best-v1'), '123');
+  assert.equal(values.has('polygon-siege-scores-v1'), false);
+  assert.equal(values.has('polygon-siege-best-v1'), false);
   assert.equal(a.resetUnlocks.length, 4);
   let current = a;
   for (let i=0; i<3; i++) {
@@ -54,7 +54,7 @@ function play(ticket) {
   return log.proof(result);
 }
 
-test('Two sessions: world and local records survive resets, restored requests never cause another roll', async t => {
+test('Two sessions: reset wipes only the authenticated account records, restored requests never cause another roll', async t => {
   let api, now = Date.now();
   const server = createServer((req, res) => api.handle(req, res));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -73,10 +73,18 @@ test('Two sessions: world and local records survive resets, restored requests ne
       return data;
     };
   }
-  const a = client(), b = client();
+  const a = client(), b = client(), other = client();
   const credentials = { login: 'PrestigePilot', password: randomUUID() };
   const id = (await a('register', credentials)).user.id;
   await b('login', credentials);
+  const otherId = (await other('register', { login: 'UntouchedPilot', password: randomUUID() })).user.id;
+  const otherProgress = await other('progress', { userId: otherId, revision: 0, progress: blankProgress() });
+  const otherStart = { userId: otherId, revision: otherProgress.revision, mode: 'main', rules };
+  const otherRun = play(await other('runs/start', otherStart));
+  now += 900000;
+  assert.equal((await other('runs/finish', { userId: otherId, mode: 'main', ...otherRun })).accepted, true);
+  const untouched = await other('leaderboard');
+  assert.ok(untouched.mine.score > 0);
   const progress = blankProgress();
   progress.meta.coins = 18000;
   progress.meta.upgrades.s_hp = 1;
@@ -96,19 +104,23 @@ test('Two sessions: world and local records survive resets, restored requests ne
   previous = await a('progress', { userId: id, revision: previous.revision, progress });
   const preReset = previous;
   const reset = (requestId, from = previous.revision, actor = a, status = 200) =>
-    actor('shop/reset', { userId: id, revision: from, requestId }, status);
+    actor('shop/reset', { userId: id, revision: from, requestId, confirmReset: 'arsenal-full-v1' }, status);
   const first = await reset('first-transaction');
-  assert.equal(first.progress.meta.coins, preReset.progress.meta.coins);
-  assert.deepEqual(first.progress.scores, preReset.progress.scores);
-  assert.equal(first.progress.best, preReset.progress.best);
-  assert.deepEqual(first.progress.meta.lastPayout, preReset.progress.meta.lastPayout);
-  assert.deepEqual(await a('leaderboard'), board);
+  assert.equal(first.progress.meta.coins, 0);
+  assert.deepEqual(first.progress.scores, []);
+  assert.equal(first.progress.best, 0);
+  assert.equal(first.progress.meta.lastPayout, undefined);
+  assert.deepEqual(await a('leaderboard'), { top: untouched.top, mine: null });
+  assert.deepEqual(await other('leaderboard'), untouched);
+  assert.equal((await a('runs/finish', { userId: id, mode: 'main', ...proof }, 400)).error, 'badRun');
   assert.deepEqual(await b('session'), first);
   assert.deepEqual(await reset('first-transaction'), first);
   assert.equal(first.progress.meta.resetUnlocks.length, 4);
   await b('progress', { userId: id, revision: preReset.revision, progress: preReset.progress }, 409);
 
-  previous = first;
+  const fresh = { ...first.progress, meta: { ...first.progress.meta, coins: 18000 } };
+  previous = await a('progress', { userId: id, revision: first.revision, progress: fresh,
+    resetEpoch: first.progress.meta.lastReset.id });
   const update = (itemId, action, actor = a, revision = previous.revision) =>
     actor('shop/prestige', { userId: id, revision, itemId, action });
   await a('shop/prestige', { userId: id, revision: previous.revision, itemId: 'not-an-item', action: 'buy' }, 400);
@@ -130,14 +142,16 @@ test('Two sessions: world and local records survive resets, restored requests ne
   const boostedProof = play(ticket);
   now += 900000;
   assert.equal((await b('runs/finish', { userId: id, mode: 'main', ...boostedProof })).accepted, true);
-  const boostedBoard = await b('leaderboard');
+  assert.ok((await b('leaderboard')).mine.score > 0);
   const second = await reset('second-transaction');
   assert.equal(second.progress.meta.resetUnlocks.length, 8);
   assert.equal(second.progress.meta.resetOwned, undefined);
-  assert.equal(second.progress.meta.coins, previous.progress.meta.coins);
-  assert.deepEqual(await b('leaderboard'), boostedBoard);
+  assert.equal(second.progress.meta.coins, 0);
+  assert.deepEqual(await b('leaderboard'), { top: untouched.top, mine: null });
   assert.deepEqual(await b('session'), second);
-  previous = second;
+  previous = await a('progress', { userId: id, revision: second.revision,
+    progress: { ...second.progress, meta: { ...second.progress.meta, coins: 18000 } },
+    resetEpoch: second.progress.meta.lastReset.id });
   previous = await update(first.progress.meta.resetUnlocks[0], 'buy');
   const retry = await reset('first-transaction', previous.revision, b, 409);
   assert.deepEqual(retry.latest, previous);
@@ -145,7 +159,9 @@ test('Two sessions: world and local records survive resets, restored requests ne
   const legacy = structuredClone(previous.progress);
   delete legacy.meta.resetUnlocks; delete legacy.meta.resetOwned; delete legacy.meta.resetEquipped;
   delete legacy.meta.lastReset.unlocks;
-  assert.deepEqual((await b('progress', { userId: id, revision: previous.revision, progress: legacy })).progress, previous.progress);
+  await b('progress', { userId: id, revision: previous.revision, progress: legacy }, 409);
+  assert.deepEqual((await b('progress', { userId: id, revision: previous.revision, progress: legacy,
+    resetEpoch: previous.progress.meta.lastReset.id })).progress, previous.progress);
 });
 
 test('Fresh reset account snapshot wins over a stale local queue on startup', () => {

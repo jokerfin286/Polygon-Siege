@@ -8,32 +8,32 @@ import type { Lang } from '../i18n';
 const copy = {
   ru: {
     title: 'Сброс покупок', spent: 'Потрачено с прошлого сброса',
-    rules: 'Обменяйте все покупки на один случайный знак. Чем больше потрачено, тем выше шанс редкого знака, но всегда может выпасть обычный. Ещё откроется по одной новинке для покупки в каждой неполной категории Престижа.',
-    lose: 'Вы навсегда потеряете купленные скины, арены, следы, все уровни улучшений и запас перебросов. Потраченные монеты не вернутся.',
-    keep: 'Баланс, история, личные и мировые рекорды, награды и открытия Престижа сохранятся.',
-    guest: 'Гостевой профиль: коллекция хранится только в этом браузере.',
-    account: 'Для сброса нужно подключение к серверу. Знак сохранится в аккаунте.',
+    rules: 'Обменяйте все покупки на один случайный знак. Чем больше потрачено, тем выше шанс редкого знака, но всегда может выпасть обычный. Ещё откроется по одной новинке для покупки в каждой неполной категории Арсенала.',
+    lose: 'Баланс монет обнулится. Купленные скины, арены, следы, уровни улучшений и жетоны переброса исчезнут вместе с историей забегов и личными рекордами.',
+    keep: 'Знаки и награды событий сохранятся. Ранее открытые предметы останутся доступны для покупки.',
+    guest: 'Сброс затронет только гостевой профиль в этом браузере. Другие аккаунты и мировой рейтинг не изменятся.',
+    account: 'Ваша запись в мировом рейтинге будет удалена. Остальные игроки не затронуты. Для сброса нужен интернет.',
     collection: 'Коллекция и шансы', count: 'Получено', note: 'Знаки можно собирать повторно. Они не влияют на игру.',
     names: { common: 'Искра', rare: 'Орбита', epic: 'Пульсар', legendary: 'Сверхновая' },
     rarity: { common: 'Обычный', rare: 'Редкий', epic: 'Эпический', legendary: 'Легендарный' },
     start: 'Сбросить покупки', warning: 'Сброс необратим', empty: 'Нет покупок для сброса', confirm: 'Сбросить все покупки?',
-    agree: 'Я понимаю, что отменить сброс нельзя.', cancel: 'Отмена', reset: 'Сбросить навсегда',
-    newItems: 'Открыто для покупки в «Престиже»', saving: 'Сохраняем…', won: 'Знак в коллекции', done: 'Готово',
+    agree: 'Я понимаю, что монеты, покупки, история и рекорды будут удалены без возможности восстановления.', cancel: 'Отмена', reset: 'Сбросить навсегда',
+    newItems: 'Открыто для покупки в Арсенале', saving: 'Сохраняем…', won: 'Знак в коллекции', done: 'Готово',
     error: 'Не удалось подтвердить сброс. Проверьте сохранение или синхронизируйте профиль перед повтором.',
   },
   en: {
     title: 'Shop reset', spent: 'Spent since last reset',
-    rules: 'Trade all purchases for one random badge. Spending more improves your odds of a rare badge, but you can always get a common one. The reset also unlocks one item to buy in each incomplete Prestige category.',
-    lose: 'You permanently lose purchased skins, arenas, trails, all upgrade levels and remaining rerolls. Spent coins are not refunded.',
-    keep: 'You keep your balance, run history, local and world records, awards, and Prestige unlocks.',
-    guest: 'Guest profile: your collection is saved only in this browser.',
-    account: 'A reset needs a server connection. Your badge is saved to your account.',
+    rules: 'Trade all purchases for one random badge. Spending more improves your odds of a rare badge, but you can always get a common one. The reset also unlocks one item to buy in each incomplete Armory category.',
+    lose: 'Your coin balance will be set to zero. Purchased skins, arenas, trails, upgrade levels, reroll tokens, run history, and personal records will be erased.',
+    keep: 'Badges and event rewards stay. Previously unlocked items remain available to buy.',
+    guest: 'Only the guest profile in this browser is affected. Other accounts and the world leaderboard are unchanged.',
+    account: 'Your world leaderboard entry will be removed. Other players are not affected. The reset requires an internet connection.',
     collection: 'Collection & odds', count: 'Owned', note: 'You can collect duplicates. Badges do not affect gameplay.',
     names: { common: 'Spark', rare: 'Orbit', epic: 'Pulsar', legendary: 'Supernova' },
     rarity: { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' },
     start: 'Reset purchases', warning: 'Reset cannot be undone', empty: 'No purchases to reset', confirm: 'Reset all purchases?',
-    agree: 'I understand this cannot be undone.', cancel: 'Cancel', reset: 'Reset permanently',
-    newItems: 'Unlocked for purchase in Prestige', saving: 'Saving…', won: 'Badge collected', done: 'Done',
+    agree: 'I understand that my coins, purchases, run history, and records will be permanently deleted.', cancel: 'Cancel', reset: 'Reset permanently',
+    newItems: 'Unlocked for purchase in the Armory', saving: 'Saving…', won: 'Badge collected', done: 'Done',
     error: 'Reset not confirmed. Check your save or sync your profile before trying again.',
   },
 };
@@ -129,6 +129,7 @@ export function ResetPanel({ lang, meta, signedIn, onReset, actionTarget }: {
       {stage === 'confirm' ? <div className="space-y-3">
         <h3 className="font-display text-lg font-bold text-rose-200">{x.confirm}</h3>
         <p>{x.lose}</p>
+        <p>{signedIn ? x.account : x.guest}</p>
         <p>{x.keep}</p>
         <label className="flex min-h-11 cursor-pointer items-center gap-3 text-rose-200">
           <input type="checkbox" className="size-5 shrink-0 accent-rose-400" checked={agreed} onChange={e => setAgreed(e.target.checked)} />

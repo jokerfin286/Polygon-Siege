@@ -9,10 +9,10 @@ import { ResetPanel } from './ResetPanel';
 import { StylePanel } from './StylePanel';
 import './shop.css';
 
-const tabs = ['shop', 'reroll', 'color', 'location', 'style', 'prestige', 'reset'] as const;
+const tabs = ['shop', 'reroll', 'color', 'location', 'style', 'reset'] as const;
 const copy = {
-  ru: { title: 'Арсенал', tabs: ['Улучшения', 'Перебросы', 'Цвет', 'Арена', 'Стиль', 'Престиж', 'Сброс'], close: 'Закрыть арсенал', done: 'Готово', balance: 'Монеты', upgrades: 'Постоянные бонусы с начала забега', color: 'Выбери цвет своей фигуры', arena: 'Выбери поле боя', active: 'Активно', select: 'Выбрать', reroll: 'Жетоны переброса', info: 'При повышении уровня жетон заменяет все три карты.', stock: 'В запасе', buy: 'Купить жетон', note: 'Жетон расходуется при использовании.' },
-  en: { title: 'Armory', tabs: ['Upgrades', 'Rerolls', 'Color', 'Arena', 'Style', 'Prestige', 'Reset'], close: 'Close armory', done: 'Done', balance: 'Coins', upgrades: 'Permanent bonuses from the start of each run', color: 'Choose your shape’s color', arena: 'Choose your battleground', active: 'Active', select: 'Select', reroll: 'Reroll tokens', info: 'At level-up, a token redraws all three cards.', stock: 'In stock', buy: 'Buy token', note: 'A token is consumed when used.' },
+  ru: { title: 'Арсенал', tabs: ['Улучшения', 'Перебросы', 'Цвет', 'Арена', 'След', 'Сброс'], close: 'Закрыть арсенал', done: 'Готово', balance: 'Монеты', upgrades: 'Постоянные бонусы с начала забега', color: 'Выбери цвет своей фигуры', arena: 'Выбери поле боя', active: 'Активно', select: 'Выбрать', reroll: 'Жетоны переброса', info: 'При повышении уровня жетон заменяет все три карты.', stock: 'В запасе', buy: 'Купить жетон', note: 'Жетон расходуется при использовании.' },
+  en: { title: 'Armory', tabs: ['Upgrades', 'Rerolls', 'Color', 'Arena', 'Trails', 'Reset'], close: 'Close armory', done: 'Done', balance: 'Coins', upgrades: 'Permanent bonuses from the start of each run', color: 'Choose your shape’s color', arena: 'Choose your battleground', active: 'Active', select: 'Select', reroll: 'Reroll tokens', info: 'At level-up, a token redraws all three cards.', stock: 'In stock', buy: 'Buy token', note: 'A token is consumed when used.' },
 } as const;
 
 const winterCopy = {
@@ -180,8 +180,10 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
   const winter = winterCopy[lang];
   const hasWinterColor = meta.winterColor2026 === true;
   const hasWinterArena = meta.winterArena2026 === true;
-  const winterColorActive = hasWinterColor && meta.winterColorEquipped === true;
-  const winterArenaActive = hasWinterArena && meta.winterArenaEquipped === true;
+  const skinOverride = !!meta.resetEquipped?.skin;
+  const winterColorActive = !skinOverride && hasWinterColor && meta.winterColorEquipped === true;
+  const arenaOverride = !!meta.resetEquipped?.arena;
+  const winterArenaActive = !arenaOverride && hasWinterArena && meta.winterArenaEquipped === true;
   const modal = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = modal.current;
@@ -215,8 +217,10 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
         </nav>
 
         <div key={tab} className="shop-content">
-          {tab === 'style' && <StylePanel lang={lang} meta={meta} onChange={onChange} />}
-          {tab === 'prestige' && <PrestigePanel lang={lang} meta={meta} onAction={onPrestige} />}
+          {tab === 'style' && <>
+            <StylePanel lang={lang} meta={meta} onChange={onChange} />
+            <PrestigePanel kind="trail" lang={lang} meta={meta} onAction={onPrestige} />
+          </>}
           {tab === 'reset' && <ResetPanel lang={lang} meta={meta} signedIn={signedIn} onReset={onReset} actionTarget={footerActions} />}
           {tab === 'shop' && <>
             <p className="shop-hint">{x.upgrades}</p>
@@ -239,6 +243,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                 </article>;
               })}
             </div>
+            <PrestigePanel kind="upgrade" lang={lang} meta={meta} onAction={onPrestige} />
           </>}
 
           {tab === 'reroll' && <section className="shop-card shop-reroll" data-denied={flash === 'reroll'}>
@@ -263,8 +268,8 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
             <div className="shop-colors">
               {COLORS.map((c) => {
                 const unlocked = meta.unlockedColors.includes(c.id);
-                const selected = !winterColorActive && meta.colorId === c.id;
-                return <button type="button" key={c.id} onClick={() => selectColor(c.id)} aria-pressed={selected}
+                const selected = !skinOverride && !winterColorActive && meta.colorId === c.id;
+                return <button type="button" key={c.id} disabled={skinOverride} onClick={() => selectColor(c.id)} aria-pressed={selected}
                   className="shop-card shop-color" data-denied={flash === c.id}>
                   <svg className="shop-swatch" aria-hidden="true" viewBox="0 0 48 48" style={{ color: c.hex }}>
                     <polygon points={octagon} fill="currentColor" fillOpacity=".12" />
@@ -276,7 +281,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                   </span>
                 </button>;
               })}
-              <button type="button" disabled={!hasWinterColor} aria-pressed={winterColorActive} className="shop-card shop-color"
+              <button type="button" disabled={!hasWinterColor || skinOverride} aria-pressed={winterColorActive} className="shop-card shop-color"
                 onClick={() => { if (hasWinterColor) { sfx.select(); onChange({ ...meta, winterColorEquipped: true }); } }}>
                 <svg className="shop-swatch" aria-hidden="true" viewBox="0 0 48 48" style={{ color: WINTER_COLOR.hex }}>
                   <polygon points={octagon} fill="currentColor" fillOpacity=".08" stroke="currentColor" strokeWidth="1.2" />
@@ -289,6 +294,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                 </span>
               </button>
             </div>
+            <PrestigePanel kind="skin" lang={lang} meta={meta} onAction={onPrestige} />
           </>}
 
           {tab === 'location' && <>
@@ -296,8 +302,8 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
             <div className="shop-arenas">
               {THEMES.map((th) => {
                 const unlocked = meta.unlockedThemes.includes(th.id);
-                const selected = !winterArenaActive && meta.themeId === th.id;
-                return <button type="button" key={th.id} onClick={() => selectTheme(th.id)} aria-pressed={selected}
+                const selected = !arenaOverride && !winterArenaActive && meta.themeId === th.id;
+                return <button type="button" key={th.id} disabled={arenaOverride} onClick={() => selectTheme(th.id)} aria-pressed={selected}
                   className="shop-card shop-arena" data-denied={flash === th.id}>
                   <ArenaPreview id={th.id} accent={th.accent} bg={th.bg} />
                   <strong>{themeName(lang, th.id, th.name)}</strong>
@@ -306,7 +312,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                   </span>
                 </button>;
               })}
-              <button type="button" disabled={!hasWinterArena} aria-pressed={winterArenaActive} className="shop-card shop-arena"
+              <button type="button" disabled={!hasWinterArena || arenaOverride} aria-pressed={winterArenaActive} className="shop-card shop-arena"
                 onClick={() => { if (hasWinterArena) { sfx.select(); onChange({ ...meta, winterArenaEquipped: true }); } }}>
                 <ArenaPreview id={WINTER_ARENA.id} accent={WINTER_ARENA.accent} bg={WINTER_ARENA.bg} />
                 <strong>{winter.arena}</strong>
@@ -315,6 +321,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
                 </span>
               </button>
             </div>
+            <PrestigePanel kind="arena" lang={lang} meta={meta} onAction={onPrestige} />
           </>}
         </div>
 

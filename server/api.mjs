@@ -79,6 +79,8 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     'CREATE TABLE IF NOT EXISTS shop_reset_receipts (player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,',
     'request_id TEXT NOT NULL, PRIMARY KEY(player_id, request_id)) STRICT;',
     'CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);',
+    'CREATE TABLE IF NOT EXISTS full_reset_epochs (player_id TEXT PRIMARY KEY NOT NULL',
+    'REFERENCES players(id) ON DELETE CASCADE, reset_id TEXT NOT NULL) STRICT;',
     'CREATE TABLE IF NOT EXISTS profile_visibility (player_id TEXT PRIMARY KEY NOT NULL',
     'REFERENCES players(id) ON DELETE CASCADE) STRICT;',
   ].join(' '));
@@ -119,6 +121,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     canAdmin: hasAdminGrant,
     canStartAdmin: id => hasAdminGrant(id) && admin.enabled(id),
     publicTestOwner: () => ownerId,
+    currentRevision: id => selectUser.get(id)?.revision,
   });
   // Deploying disabled code does not create even the private table.
   let selectTitle, setTitle, unsetTitle;
@@ -142,6 +145,9 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     VALUES (?,?,?,?,?) ON CONFLICT(login_key) DO NOTHING`);
   const update = db.prepare('UPDATE players SET progress=?, revision=revision+1, updated_at=? WHERE id=? AND revision=?');
   const knownReset = db.prepare('SELECT 1 FROM shop_reset_receipts WHERE player_id=? AND request_id=?');
+  const resetEpoch = db.prepare('SELECT reset_id FROM full_reset_epochs WHERE player_id=?');
+  const advanceResetEpoch = db.prepare(`INSERT INTO full_reset_epochs (player_id,reset_id) VALUES (?,?)
+    ON CONFLICT(player_id) DO UPDATE SET reset_id=excluded.reset_id`);
   const logReset = db.prepare('INSERT OR IGNORE INTO shop_reset_receipts (player_id,request_id) VALUES (?,?)');
   const dropSession = db.prepare('DELETE FROM sessions WHERE token_hash=?');
   const sessions = (token, maxAge) => cookie + '=' + token + '; HttpOnly; SameSite=Lax; Path=/' +
@@ -149,9 +155,11 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   function account(id) {
     const row = selectUser.get(id);
     const adminState = admin.state(id);
+    const epoch = resetEpoch.get(id)?.reset_id;
     return { user: { id, login: row.login }, revision: row.revision, updatedAt: row.updated_at,
       progress: row.progress ? JSON.parse(row.progress) : null,
       profilePublic: !!optedIn.get(id),
+      ...(epoch ? { resetEpoch: epoch } : {}),
       ...(adminState ? { admin: adminState } : {}),
       ...(mayChooseTitle(row) || isBeta(row) ? { cosmetics: { title: readTitle(row) } } : {}),
       ...(!mayChooseTitle(row) && isBeta(row) ? { betaMedal: true } : {}) };
@@ -337,11 +345,10 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     }
     const previous = account(id);
     if (route === '/api/shop/reset') {
-      // Only a synchronized account may trade its current inventory. The client
-      // chooses neither the spending basis nor the reward. A lost reply can
-      // safely retry the same operation, even if the player now owns new items.
-      if (typeof data.requestId !== 'string' || !/^[a-z0-9-]{1,80}$/i.test(data.requestId) ||
-          !Number.isSafeInteger(data.revision) || !previous.progress) return fail(400, 'badSave');
+      // A pre-upgrade client must never accidentally invoke the destructive reset.
+      if (data.confirmReset !== 'arsenal-full-v1' || typeof data.requestId !== 'string' ||
+          !/^[a-z0-9-]{1,80}$/i.test(data.requestId) || !Number.isSafeInteger(data.revision) ||
+          data.revision < 0 || !previous.progress) return fail(400, 'badSave');
       db.exec('BEGIN IMMEDIATE');
       try {
         const current = account(id);
@@ -358,9 +365,15 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
               status = 400;
               body = { error: 'badSave' };
             } else {
-              const next = JSON.stringify({ ...current.progress, meta });
-              const result = update.run(next, clock(), id, data.revision);
-              if (!result.changes) throw new Error('Reset transaction did not update player');
+              meta.coins = 0;
+              delete meta.lastPayout;
+              const next = readProgress({ ...current.progress, meta, best: 0, scores: [] });
+              if (!next) throw new Error('Reset produced invalid progress');
+              if (update.run(JSON.stringify(next), clock(), id, data.revision).changes !== 1) {
+                throw new Error('Reset transaction did not update player');
+              }
+              ranks.clearForReset(id);
+              advanceResetEpoch.run(id, data.requestId);
               if (previousReset) logReset.run(id, previousReset);
               logReset.run(id, data.requestId);
               body = account(id);
@@ -390,7 +403,9 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     if (!progress || !Number.isSafeInteger(data.revision) || data.revision < 0) return fail(400, 'badSave');
     // A stale tab, an old offline queue or a pre-reset file must never
     // resurrect the surrendered inventory via ordinary snapshot writes.
-    if (previous.progress?.meta.lastReset && !sameReset(progress.meta, previous.progress.meta)) {
+    const epoch = resetEpoch.get(id)?.reset_id;
+    if ((epoch && data.resetEpoch !== epoch) ||
+        (previous.progress?.meta.lastReset && !sameReset(progress.meta, previous.progress.meta))) {
       return send(res, 409, { error: 'conflict', latest: previous });
     }
     // Seasonal ownership is server-only. Older clients preserve choices they
@@ -399,9 +414,9 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     const canonical = readProgress(protectWinterProgress(protectedProgress, previous.progress, data.winterChoices));
     if (!canonical) return fail(400, 'badSave');
     const json = JSON.stringify(canonical);
-    const result = update.run(json, clock(), id, data.revision);
+    const result = previous.revision === data.revision ? update.run(json, clock(), id, data.revision) : null;
     const latest = account(id);
-    if (!result.changes && JSON.stringify(latest.progress) !== json) {
+    if (!result?.changes && JSON.stringify(latest.progress) !== json) {
       return send(res, 409, { error: 'conflict', latest });
     }
     return send(res, 200, latest);

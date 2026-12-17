@@ -32,6 +32,7 @@ export interface Account {
   revision: number;
   updatedAt: number;
   progress: Progress | null;
+  resetEpoch?: string;
   cosmetics?: AccountCosmetics;
   admin?: AccountAdmin;
   betaMedal?: true;

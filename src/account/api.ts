@@ -54,7 +54,8 @@ export function checkAccount(data: Account): Account {
   const admin = readAdmin(data.admin);
   if (!data.revision && data.progress === null) return { ...data, cosmetics, betaMedal, profilePublic, admin };
   const progress = readProgress(data.progress);
-  if (!progress) throw new AccountError('badSave');
+  if (!progress || (data.resetEpoch !== undefined &&
+      (typeof data.resetEpoch !== 'string' || progress.meta.lastReset?.id !== data.resetEpoch))) throw new AccountError('badSave');
   return { ...data, progress, cosmetics, betaMedal, profilePublic, admin };
 }
 
@@ -82,13 +83,13 @@ export const api = {
     return checkAccount(await request(mode, credentials));
   },
   async save(userId: string, revision: number, progress: Progress) {
-    return checkAccount(await request('progress', { userId, revision, progress, winterChoices: 2 }));
+    return checkAccount(await request('progress', { userId, revision, progress, winterChoices: 2, resetEpoch: progress.meta.lastReset?.id ?? null }));
   },
   async updatePrestige(userId: string, revision: number, itemId: string, action: PrestigeAction) {
     return checkAccount(await request('shop/prestige', { userId, revision, itemId, action }));
   },
   async resetShop(userId: string, revision: number, requestId: string) {
-    return checkAccount(await request('shop/reset', { userId, revision, requestId }));
+    return checkAccount(await request('shop/reset', { userId, revision, requestId, confirmReset: 'arsenal-full-v1' }));
   },
   async setCosmeticTitle(userId: string, title: CosmeticTitle | null) {
     return checkAccount(await request('profile/cosmetic-title', { userId, title }));

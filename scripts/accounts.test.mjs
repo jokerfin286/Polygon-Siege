@@ -290,12 +290,12 @@ test('Shop reset: inventory accounting, exact odds, durable guest exchange and s
   assert.equal(saveMeta(m), true);
   const next = await resetGuest(m, 'guest-1');
   assert.deepEqual(loadMeta(), next);
-  assert.equal(next.coins, m.coins);
+  assert.equal(next.coins, 0);
   assert.equal(next.winter2026, true);
   assert.equal(next.winterTitle, true);
   assert.equal(next.winterTrail2026, true);
   assert.equal(next.winterTrailEquipped, true);
-  assert.deepEqual(next.lastPayout, m.lastPayout);
+  assert.equal(next.lastPayout, undefined);
   assert.equal(shopSpent(next), 0);
   assert.equal(canReset(next), false);
   assert.deepEqual(next.unlockedColors, newMeta().unlockedColors);
@@ -305,7 +305,8 @@ test('Shop reset: inventory accounting, exact odds, durable guest exchange and s
   assert.equal(await resetGuest(m, 'guest-2'), null);
   assert.equal(saveMeta(m), false, 'stale tab cannot restore guest purchases');
   assert.deepEqual(loadMeta(), next);
-  const after = { ...original, meta: next };
+  const { lastPayout: _cleared, ...resetMeta } = next;
+  const after = { ...original, meta: resetMeta, best: 0, scores: [] };
   assert.deepEqual(importProgress(after, original), after);
   assert.deepEqual(readProgress(after), after);
   assert.equal(readProgress({ ...after, meta: { ...next, shopSpent: -1 } }), null);
@@ -351,21 +352,24 @@ test('Atomic online reset: two devices, lost reply, old saves and simultaneous r
   Object.assign(before.meta, { winter2026: true, winterTitle: true, winterTrail2026: true, winterTrailEquipped: true });
   seedLegacyProgress(database, user.id, before);
   const base = await api.save(user.id, 0, before);
+  await assert.rejects(request('shop/reset', { userId: user.id, revision: base.revision, requestId: 'old-client' }),
+    { code: 'badSave' });
+  assert.deepEqual(await api.session(), base);
   const first = new CloudSave(base);
   device = 1;
   const second = new CloudSave(await api.authenticate('login', credentials));
   device = 0;
   const receipt = await first.resetShop('client-1');
   assert.ok(lost);
-  assert.equal(receipt.coins, 835);
+  assert.equal(receipt.coins, 0);
   assert.equal(receipt.winter2026, true);
   assert.equal(receipt.winterTitle, true);
   assert.equal(receipt.winterTrail2026, true);
   assert.equal(receipt.winterTrailEquipped, true);
   assert.equal(first.snapshotRevision, base.revision + 1);
-  assert.equal(first.progress.best, before.best);
-  assert.deepEqual(first.progress.scores, before.scores);
-  assert.deepEqual(receipt.lastPayout, before.meta.lastPayout);
+  assert.equal(first.progress.best, 0);
+  assert.deepEqual(first.progress.scores, []);
+  assert.equal(receipt.lastPayout, undefined);
   assert.equal(await first.resetShop('double-click'), null);
   device = 1;
   const after = await api.session();
@@ -373,12 +377,15 @@ test('Atomic online reset: two devices, lost reply, old saves and simultaneous r
   await assert.rejects(api.resetShop(user.id, base.revision, 'client-2'), { code: 'conflict' });
   await assert.rejects(api.resetShop(user.id, after.revision, 'empty'), { code: 'badSave' });
   await assert.rejects(api.save(user.id, after.revision, before), { code: 'conflict' });
-  assert.deepEqual(importProgress(after.progress, before), after.progress);
+  await assert.rejects(request('progress', { userId: user.id, revision: after.revision,
+    progress: { ...before, meta: { ...after.progress.meta, coins: before.meta.coins } } }), { code: 'conflict' });
+  assert.deepEqual(await api.session(), after);
   second.change(before);
   await second.flush();
-  assert.equal(second.staleInventory, true);
-  await assert.rejects(second.chooseDevice(), { code: 'badSave' });
-  assert.deepEqual(second.chooseServer(), after);
+  assert.equal(second.snapshot().status, 'synced');
+  assert.equal(second.dirty, false);
+  assert.deepEqual(second.progress, after.progress);
+  assert.equal(second.change(before), false, 'a stale archive cannot replace the cleared generation');
   const paid = { ...receipt, coins: 535, rerollStock: 1, shopSpent: 300 };
   const fresh = await api.save(user.id, after.revision, { ...after.progress, meta: paid });
   assert.deepEqual(await api.resetShop(user.id, base.revision, 'client-1'), fresh);
@@ -386,7 +393,7 @@ test('Atomic online reset: two devices, lost reply, old saves and simultaneous r
   assert.equal(race.filter(r => r.status === 'fulfilled').length, 1);
   const final = await api.session();
   assert.equal(final.revision, fresh.revision + 1);
-  assert.equal(final.progress.meta.coins, 535);
+  assert.equal(final.progress.meta.coins, 0);
   assert.equal(Object.values(final.progress.meta.resetRewards).reduce((a,b) => a+b, 0), 2);
 });
 

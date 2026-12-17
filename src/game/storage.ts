@@ -1,5 +1,5 @@
 import { SHAPES } from './defs.ts';
-import { loadMeta, saveMeta, type Meta } from './meta.ts';
+import { guestHistoryGeneration, loadMeta, saveMeta, type Meta } from './meta.ts';
 
 export interface ScoreRow {
   runId?: string;
@@ -23,9 +23,18 @@ const MUTE_KEY = 'polygon-siege-muted-v1';
 const SHAKE_KEY = 'polygon-siege-shake-v1';
 const BEST_KEY = 'polygon-siege-best-v1';
 
+function guestKey(key: string, generation = guestHistoryGeneration()) {
+  return generation ? key + ':guest:' + generation : key;
+}
+
+
 export function loadScores(): ScoreRow[] {
+  try { return readGuestScores(guestHistoryGeneration()); } catch { return []; }
+}
+
+function readGuestScores(generation: string | null): ScoreRow[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(guestKey(KEY, generation));
     if (!raw) return [];
     const rows = JSON.parse(raw);
     if (!Array.isArray(rows)) return [];
@@ -47,28 +56,34 @@ function validResult(r: RunResult): boolean {
 
 // Only the earned result is needed for a payout. The size stays constant even
 // in long runs with hundreds of entities on screen.
-function pendingKey(owner?: string) {
-  return owner ? PENDING_KEY + ':' + owner : PENDING_KEY;
+function pendingKey(owner?: string, accountGeneration?: string | null) {
+  return owner ? PENDING_KEY + ':' + owner + (accountGeneration ? ':' + accountGeneration : '') : guestKey(PENDING_KEY);
 }
 
-export function savePendingResult(result: RunResult, owner?: string): boolean {
+export function savePendingResult(result: RunResult, owner?: string, expectedResetId?: string | null): boolean {
   if (!validResult(result)) return false;
-  try { localStorage.setItem(pendingKey(owner), JSON.stringify(result)); return true; }
+  try {
+    const generation = owner ? null : guestHistoryGeneration();
+    if (!owner && expectedResetId !== undefined && generation && generation !== expectedResetId) return false;
+    const key = owner ? pendingKey(owner, expectedResetId) : guestKey(PENDING_KEY, generation);
+    localStorage.setItem(key, JSON.stringify(result));
+    return true;
+  }
   catch { return false; }
 }
 
-export function loadPendingResult(owner?: string): RunResult | null {
+export function loadPendingResult(owner?: string, accountGeneration?: string | null): RunResult | null {
   try {
-    const raw = localStorage.getItem(pendingKey(owner));
+    const raw = localStorage.getItem(pendingKey(owner, accountGeneration));
     if (!raw) return null;
     const result = JSON.parse(raw);
     return validResult(result) ? result : null;
   } catch { return null; }
 }
 
-export function clearPendingResult(runId: string, owner?: string) {
+export function clearPendingResult(runId: string, owner?: string, accountGeneration?: string | null) {
   try {
-    if (loadPendingResult(owner)?.runId === runId) localStorage.removeItem(pendingKey(owner));
+    if (loadPendingResult(owner, accountGeneration)?.runId === runId) localStorage.removeItem(pendingKey(owner, accountGeneration));
   } catch { /* a retry is safe for the same payout */ }
 }
 
@@ -92,11 +107,17 @@ export function addResult(result: RunResult, profile: Meta, rows: ScoreRow[], pr
 }
 
 export function settleResult(result: RunResult, profile: Meta = loadMeta()) {
-  const { meta, scores, best, credit } = addResult(result, profile, loadScores(), loadBest());
+  let generation: string | null;
+  try { generation = guestHistoryGeneration(); }
+  catch { return { meta: profile, scores: [], best: 0, credit: 0, saved: false }; }
+  if (generation && profile.lastReset?.id !== generation) {
+    return { meta: loadMeta(), scores: loadScores(), best: loadBest(), credit: 0, saved: false };
+  }
+  const { meta, scores, best, credit } = addResult(result, profile, readGuestScores(generation), readGuestBest(generation));
   let saved = false;
   try {
-    localStorage.setItem(KEY, JSON.stringify(scores));
-    localStorage.setItem(BEST_KEY, String(best));
+    localStorage.setItem(guestKey(KEY, generation), JSON.stringify(scores));
+    localStorage.setItem(guestKey(BEST_KEY, generation), String(best));
     saved = saveMeta(meta);
     if (saved) clearPendingResult(result.runId);
   } catch { /* keep the pending result available for retry */ }
@@ -104,15 +125,17 @@ export function settleResult(result: RunResult, profile: Meta = loadMeta()) {
 }
 
 export function clearScores() {
-  try { localStorage.removeItem(KEY); } catch { /* ignore */ }
+  try { localStorage.removeItem(guestKey(KEY)); } catch { /* ignore */ }
 }
 
 export function importGuest(meta: Meta, scores: ScoreRow[], best: number): boolean {
   try {
-    const old = [KEY, BEST_KEY].map(key => [key, localStorage.getItem(key)] as const);
+    const generation = guestHistoryGeneration();
+    const scoresKey = guestKey(KEY, generation), bestKey = guestKey(BEST_KEY, generation);
+    const old = [scoresKey, bestKey].map(key => [key, localStorage.getItem(key)] as const);
     try {
-      localStorage.setItem(KEY, JSON.stringify(scores));
-      localStorage.setItem(BEST_KEY, String(best));
+      localStorage.setItem(scoresKey, JSON.stringify(scores));
+      localStorage.setItem(bestKey, String(best));
       if (saveMeta(meta)) return true;
     } catch { /* restore old records if the import cannot be persisted */ }
     for (const [key, value] of old) {
@@ -124,7 +147,10 @@ export function importGuest(meta: Meta, scores: ScoreRow[], best: number): boole
 }
 
 export function loadBest(): number {
-  try { return parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0; } catch { return 0; }
+  try { return readGuestBest(guestHistoryGeneration()); } catch { return 0; }
+}
+function readGuestBest(generation: string | null): number {
+  try { return parseInt(localStorage.getItem(guestKey(BEST_KEY, generation)) || '0', 10) || 0; } catch { return 0; }
 }
 
 export function loadMuted(): boolean {

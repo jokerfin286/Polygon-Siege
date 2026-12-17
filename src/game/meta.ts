@@ -156,6 +156,27 @@ export interface Meta extends PrestigeFields {
 }
 
 const KEY = 'polygon-siege-meta-v1';
+const GUEST_GENERATION_KEY = 'polygon-siege-guest-generation-v1';
+type GuestGeneration = { id: string; initial: Meta };
+
+function guestGeneration(): GuestGeneration | null {
+  const raw = localStorage.getItem(GUEST_GENERATION_KEY);
+  if (!raw) return null;
+  const entry = JSON.parse(raw) as GuestGeneration;
+  if (!entry || !/^[a-z0-9-]{1,80}$/i.test(entry.id) || !entry.initial || entry.initial.lastReset?.id !== entry.id) {
+    throw new Error('Invalid guest generation');
+  }
+  return entry;
+}
+
+export function guestHistoryGeneration() {
+  return guestGeneration()?.id ?? null;
+}
+
+function metaKey(generation: GuestGeneration | null) {
+  return generation ? KEY + ':' + generation.id : KEY;
+}
+
 
 export function newMeta(): Meta {
   return {
@@ -170,9 +191,10 @@ export function newMeta(): Meta {
 export function loadMeta(): Meta {
   const def = newMeta();
   try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return def;
-    const m = JSON.parse(raw);
+    const generation = guestGeneration();
+    const raw = localStorage.getItem(metaKey(generation));
+    if (!raw && !generation) return def;
+    const m = raw ? JSON.parse(raw) : generation!.initial;
     const upgrades: Record<string, number> = { ...(m.upgrades || {}) };
     // migration: the old permanent "Dice Bay" upgrade is gone — refund as tokens
     let migrated = 0;
@@ -198,13 +220,15 @@ export function loadMeta(): Meta {
 export function saveMeta(m: Meta, expectedReset = m.lastReset?.id) {
   try {
     // An older tab must not resurrect inventory after another tab reset it.
-    const raw = localStorage.getItem(KEY);
-    let previous: Meta | undefined;
+    const generation = guestGeneration();
+    const key = metaKey(generation);
+    const raw = localStorage.getItem(key);
+    let previous: Meta | undefined = generation?.initial;
     if (raw) {
       try { previous = JSON.parse(raw); } catch { /* replace malformed legacy data */ }
-      if (previous?.lastReset && previous.lastReset.id !== expectedReset) return false;
     }
-    localStorage.setItem(KEY, JSON.stringify(preserveWinterMeta(m, previous)));
+    if (previous?.lastReset && previous.lastReset.id !== expectedReset) return false;
+    localStorage.setItem(key, JSON.stringify(preserveWinterMeta(m, previous)));
     return true;
   } catch { return false; }
 }
@@ -397,7 +421,23 @@ export async function resetGuest(expected: Meta, id: string) {
         COLORS.some(c => expected.unlockedColors.includes(c.id) !== current.unlockedColors.includes(c.id)) ||
         THEMES.some(t => expected.unlockedThemes.includes(t.id) !== current.unlockedThemes.includes(t.id))) return null;
     const next = resetPurchases(current, id, Math.floor(Math.random() * 100));
-    return next && saveMeta(next, current.lastReset?.id) ? next : null;
+    if (!next || !/^[a-z0-9-]{1,80}$/i.test(id)) return null;
+    const cleared = { ...next, coins: 0, lastPayout: undefined };
+    try {
+      // This is the single commit point. Pre-reset writers only know earlier
+      // namespaces, so even an interleaved old write cannot restore balances,
+      // history, or checkpoints in the new guest profile.
+      const previousGeneration = guestGeneration();
+      localStorage.setItem(GUEST_GENERATION_KEY, JSON.stringify({ id, initial: cleared }));
+      // Remove only the previous guest namespace after committing the new one.
+      // Cleanup errors cannot undo the reset or expose old account checkpoints.
+      const suffix = previousGeneration ? ':guest:' + previousGeneration.id : '';
+      for (const key of [metaKey(previousGeneration), ...['polygon-siege-scores-v1', 'polygon-siege-best-v1',
+        'polygon-siege-pending-result-v1'].map(name => name + suffix)]) {
+        try { localStorage.removeItem(key); } catch { /* previous generation stays inaccessible */ }
+      }
+      return cleared;
+    } catch { return null; }
   }
   return globalThis.navigator?.locks ? navigator.locks.request(KEY, commit) : commit();
 }
