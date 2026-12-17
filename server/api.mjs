@@ -5,7 +5,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { isIP } from 'node:net';
-import { resetPurchases, sameReset } from '../src/game/meta.ts';
+import { applyPrestige, legacySafePrestige } from '../src/game/prestige.ts';
+import { resetPurchases, sameReset, shopSpent } from '../src/game/meta.ts';
 import { ranking } from './ranking.mjs';
 import { adminTools } from './admin.mjs';
 import { protectWinterProgress, winter } from './winter.mjs';
@@ -34,7 +35,7 @@ const winterStartPath = '/api/winter/start';
 const winterFinishPath = '/api/winter/finish';
 const cosmeticTitles = new Set(['admin', 'creator', 'beta']);
 const normalizeLogin = value => value.trim().normalize('NFKC');
-const paths = new Set([...authPaths, ...adminPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset',
+const paths = new Set([...authPaths, ...adminPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset', '/api/shop/prestige',
   '/api/leaderboard', '/api/runs/start', '/api/runs/finish', titlePath, visibilityPath, publicProfilePath,
   winterDailyPath, winterStartPath, winterFinishPath]);
 
@@ -75,6 +76,8 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     'CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, login TEXT NOT NULL, login_key TEXT UNIQUE NOT NULL,',
     'salt BLOB NOT NULL, password_hash BLOB NOT NULL, progress TEXT, revision INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0) STRICT;',
     'CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE, expires INTEGER NOT NULL) STRICT;',
+    'CREATE TABLE IF NOT EXISTS shop_reset_receipts (player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,',
+    'request_id TEXT NOT NULL, PRIMARY KEY(player_id, request_id)) STRICT;',
     'CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);',
     'CREATE TABLE IF NOT EXISTS profile_visibility (player_id TEXT PRIMARY KEY NOT NULL',
     'REFERENCES players(id) ON DELETE CASCADE) STRICT;',
@@ -138,6 +141,8 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   const insertPlayer = db.prepare(`INSERT INTO players (id,login,login_key,salt,password_hash)
     VALUES (?,?,?,?,?) ON CONFLICT(login_key) DO NOTHING`);
   const update = db.prepare('UPDATE players SET progress=?, revision=revision+1, updated_at=? WHERE id=? AND revision=?');
+  const knownReset = db.prepare('SELECT 1 FROM shop_reset_receipts WHERE player_id=? AND request_id=?');
+  const logReset = db.prepare('INSERT OR IGNORE INTO shop_reset_receipts (player_id,request_id) VALUES (?,?)');
   const dropSession = db.prepare('DELETE FROM sessions WHERE token_hash=?');
   const sessions = (token, maxAge) => cookie + '=' + token + '; HttpOnly; SameSite=Lax; Path=/' +
     (secure ? '; Secure' : '') + (maxAge == null ? '' : '; Max-Age=' + maxAge);
@@ -337,12 +342,46 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       // safely retry the same operation, even if the player now owns new items.
       if (typeof data.requestId !== 'string' || !/^[a-z0-9-]{1,80}$/i.test(data.requestId) ||
           !Number.isSafeInteger(data.revision) || !previous.progress) return fail(400, 'badSave');
-      if (previous.progress.meta.lastReset?.id === data.requestId) return send(res, 200, previous);
-      if (previous.revision !== data.revision) return send(res, 409, { error: 'conflict', latest: previous });
-      const meta = resetPurchases(previous.progress.meta, data.requestId, randomInt(100));
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const current = account(id);
+        const previousReset = current.progress?.meta.lastReset?.id;
+        let status = 200;
+        let body = current;
+        if (previousReset !== data.requestId) {
+          if (!current.progress || current.revision !== data.revision || knownReset.get(id, data.requestId)) {
+            status = 409;
+            body = { error: 'conflict', latest: current };
+          } else {
+            const meta = resetPurchases(current.progress.meta, data.requestId, randomInt(100), max => randomInt(max));
+            if (!meta) {
+              status = 400;
+              body = { error: 'badSave' };
+            } else {
+              const next = JSON.stringify({ ...current.progress, meta });
+              const result = update.run(next, clock(), id, data.revision);
+              if (!result.changes) throw new Error('Reset transaction did not update player');
+              if (previousReset) logReset.run(id, previousReset);
+              logReset.run(id, data.requestId);
+              body = account(id);
+            }
+          }
+        }
+        db.exec('COMMIT');
+        return send(res, status, body);
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    }
+    if (route === '/api/shop/prestige') {
+      if (!Number.isSafeInteger(data.revision) || !previous.progress) return fail(400, 'badSave');
+      const current = previous.progress.meta;
+      const meta = applyPrestige(current, data.itemId, data.action, shopSpent(current));
       if (!meta) return fail(400, 'badSave');
-      const next = JSON.stringify({ ...previous.progress, meta });
-      const result = update.run(next, clock(), id, data.revision);
+      if (meta === current) return send(res, 200, previous);
+      if (previous.revision !== data.revision) return send(res, 409, { error: 'conflict', latest: previous });
+      const result = update.run(JSON.stringify({ ...previous.progress, meta }), clock(), id, data.revision);
       const latest = account(id);
       if (!result.changes) return send(res, 409, { error: 'conflict', latest });
       return send(res, 200, latest);
@@ -356,7 +395,8 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     }
     // Seasonal ownership is server-only. Older clients preserve choices they
     // cannot represent; a save/import can never award an item.
-    const canonical = readProgress(protectWinterProgress(progress, previous.progress, data.winterChoices));
+    const protectedProgress = { ...progress, meta: legacySafePrestige(progress.meta, previous.progress?.meta) };
+    const canonical = readProgress(protectWinterProgress(protectedProgress, previous.progress, data.winterChoices));
     if (!canonical) return fail(400, 'badSave');
     const json = JSON.stringify(canonical);
     const result = update.run(json, clock(), id, data.revision);

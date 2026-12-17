@@ -139,6 +139,7 @@ export class Game {
   victory = false;
   endless = false;
   playerColor: string | null = null;
+  cosmeticPrestigeTrail?: readonly string[];
   cosmeticWinterTrail = false; // Render-only; not part of gameplay or replay configuration.
   theme: ThemeDef = THEMES[0];
   lang: Lang = 'en';

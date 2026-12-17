@@ -1,3 +1,4 @@
+import { legacySafePrestige, type PrestigeAction } from '../game/prestige.ts';
 import { canReset, sameReset } from '../game/meta.ts';
 import { AccountError, api, codeOf } from './api.ts';
 import { preserveWinter, readProgress, type Account, type AccountAdmin, type AccountCosmetics, type CosmeticTitle, type Progress } from './progress.ts';
@@ -37,6 +38,8 @@ export class CloudSave {
   private adminGeneration = 0;
   private adminSaving = false;
   private adminCreditInFlight = false;
+  private arsenalInFlight = false;
+  private arsenalReceipt: Account | null = null;
   private adminRead: Promise<void> | null = null;
   private adminRetry: { action: string; requestId: string; revision: number } | null = null;
 
@@ -57,8 +60,12 @@ export class CloudSave {
       const parsed = readProgress(queued.progress);
       const progress = parsed && preserveWinter(parsed, account.progress, queued.winterChoices !== 2);
       if (!progress || typeof queued.id !== 'string' || !Number.isSafeInteger(queued.revision) || queued.revision < 0) return;
-      this.progress = progress;
       this.pending = { id: queued.id, progress, revision: queued.revision, winterChoices: 2 };
+      if (queued.revision < account.revision && account.progress && !sameReset(progress.meta, account.progress.meta)) {
+        this.view = { status: 'conflict', updatedAt: account.updatedAt, conflict: account };
+        return;
+      }
+      this.progress = progress;
       this.revision = queued.revision;
       this.view.status = 'offline';
     } catch { /* a server profile remains usable with storage blocked */ }
@@ -137,7 +144,7 @@ export class CloudSave {
     if (generation !== this.adminGeneration || this.view.status === 'expired') return;
     const updated = JSON.stringify(this.accountAdmin) !== JSON.stringify(account.admin);
     if (updated) this.accountAdmin = account.admin;
-    if (adoptProgress && !this.pending && !this.sending && !this.view.conflict && account.revision > this.revision) {
+    if (adoptProgress && !this.arsenalInFlight && !this.pending && !this.sending && !this.view.conflict && account.revision > this.revision) {
       this.progress = account.progress;
       this.revision = account.revision;
       this.view = { status: 'synced', updatedAt: account.updatedAt };
@@ -173,7 +180,7 @@ export class CloudSave {
   async adminCredit(amount: number) {
     // Drain ordinary progress before taking the revision for this operation.
     await this.flush();
-    if (this.dirty || this.view.status !== 'synced' || !this.progress) throw new AccountError('conflict');
+    if (this.arsenalInFlight || this.dirty || this.view.status !== 'synced' || !this.progress) throw new AccountError('conflict');
     await this.adminOperation('coins:'+amount, true, (requestId, revision) =>
       api.adminCredit(this.user.id, revision, amount, requestId));
   }
@@ -248,6 +255,7 @@ export class CloudSave {
 
   change(progress: Progress) {
     progress = preserveWinter(progress, this.progress);
+    if (this.progress) progress = { ...progress, meta: legacySafePrestige(progress.meta, this.progress.meta) };
     this.progress = progress;
     const id = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
     this.pending = { id, progress, revision: this.revision, winterChoices: 2 };
@@ -257,7 +265,7 @@ export class CloudSave {
   }
 
   flush() {
-    if (this.adminCreditInFlight || !this.pending || this.view.conflict) return Promise.resolve();
+    if (this.arsenalInFlight || this.adminCreditInFlight || !this.pending || this.view.conflict) return Promise.resolve();
     if (!this.sending) {
       this.sending = this.drain().finally(() => { this.sending = null; });
     }
@@ -295,33 +303,58 @@ export class CloudSave {
     this.notify('synced');
   }
 
-  // Never enqueue a destructive action. Confirm it against the server's
-  // revision, then adopt the receipt rather than rolling a second time.
-  async resetShop(requestId: string) {
+  private acceptArsenalSnapshot(saved: Account) {
+    if (saved.user.id !== this.user.id || !saved.progress || saved.revision < this.revision ||
+        this.view.status === 'expired') return false;
+    if (this.pending) {
+      this.notify('conflict', saved);
+      return false;
+    }
+    this.progress = saved.progress;
+    this.revision = saved.revision;
+    this.view = { status: 'synced', updatedAt: saved.updatedAt };
+    this.notify('synced');
+    return true;
+  }
+
+  private async writeArsenal(send: (revision: number) => Promise<Account>, reset = false) {
     await this.flush();
-    if (this.dirty || this.view.status !== 'synced' || !this.progress || !canReset(this.progress.meta)) return null;
+    if (this.arsenalInFlight || this.adminCreditInFlight || this.dirty ||
+        this.view.status !== 'synced' || !this.progress || (reset && !canReset(this.progress.meta))) return null;
+    this.arsenalInFlight = true;
     const revision = this.revision;
     this.notify('saving');
     try {
-      const submit = () => api.resetShop(this.user.id, revision, requestId);
+      const submit = () => send(revision);
       const saved = await submit().catch(error => {
-        if (error instanceof AccountError) throw error;
+        if (codeOf(error) !== 'unavailable') throw error;
         return submit();
       });
-      if (saved.user.id !== this.user.id || saved.progress?.meta.lastReset?.id !== requestId || this.dirty) {
-        throw new AccountError('unavailable');
-      }
-      this.progress = saved.progress;
-      this.revision = saved.revision;
-      this.view = { status: 'synced', updatedAt: saved.updatedAt };
-      this.notify('synced');
-      return saved.progress.meta;
+      return this.acceptArsenalSnapshot(saved) ? saved.progress!.meta : null;
     } catch (error) {
-      // On an ambiguous response, leave the profile untouched: Sync in the
-      // account dialog reloads the actual server state before another attempt.
-      this.notify(codeOf(error) === 'expired' ? 'expired' : 'offline');
+      if (error instanceof AccountError && error.latest?.user.id === this.user.id) {
+        if (!this.acceptArsenalSnapshot(error.latest) && !this.pending && this.snapshot().status === 'saving') this.notify('synced');
+      } else {
+        const code = codeOf(error);
+        this.notify(code === 'expired' ? 'expired' : code === 'badSave' ? 'synced' : 'offline');
+      }
       return null;
+    } finally {
+      this.arsenalInFlight = false;
+      const receipt = this.arsenalReceipt;
+      this.arsenalReceipt = null;
+      if (receipt) await this.adoptWinterReceipt(receipt);
+      if (this.pending && !this.view.conflict && this.snapshot().status !== 'expired') void this.flush();
     }
+  }
+
+  async resetShop(requestId: string) {
+    const meta = await this.writeArsenal(revision => api.resetShop(this.user.id, revision, requestId), true);
+    return meta?.lastReset?.id === requestId ? meta : null;
+  }
+
+  updatePrestige(itemId: string, action: PrestigeAction) {
+    return this.writeArsenal(revision => api.updatePrestige(this.user.id, revision, itemId, action));
   }
 
   async adoptWinterReceipt(account: Account) {
@@ -331,6 +364,10 @@ export class CloudSave {
     // reward receipt. Only reconcile its permanent seasonal rights.
     await this.sending;
     if (this.view.status === 'expired' || account.revision < this.revision) return;
+    if (this.arsenalInFlight) {
+      if (!this.arsenalReceipt || this.arsenalReceipt.revision < account.revision) this.arsenalReceipt = account;
+      return;
+    }
     if (this.pending || this.view.conflict) {
       if (this.pending) {
         this.pending.progress = preserveWinter(this.pending.progress, account.progress);

@@ -1,3 +1,4 @@
+import { PRESTIGE } from '../game/prestige';
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { canReset, resetOdds, RESET_REWARDS, shopSpent, type Meta, type ResetReward } from '../game/meta';
@@ -7,9 +8,9 @@ import type { Lang } from '../i18n';
 const copy = {
   ru: {
     title: 'Сброс покупок', spent: 'Потрачено с прошлого сброса',
-    rules: 'Обменяйте все покупки на один случайный знак. Чем больше потрачено, тем выше шанс редкого знака, но всегда может выпасть обычный.',
-    lose: 'Вы навсегда потеряете купленные скины, арены, все уровни улучшений и запас перебросов. Потраченные монеты не вернутся.',
-    keep: 'Останутся монеты на балансе, рекорды, знаки и награды событий.',
+    rules: 'Обменяйте все покупки на один случайный знак. Чем больше потрачено, тем выше шанс редкого знака, но всегда может выпасть обычный. Ещё откроется по одной новинке для покупки в каждой неполной категории Престижа.',
+    lose: 'Вы навсегда потеряете купленные скины, арены, следы, все уровни улучшений и запас перебросов. Потраченные монеты не вернутся.',
+    keep: 'Баланс, история, личные и мировые рекорды, награды и открытия Престижа сохранятся.',
     guest: 'Гостевой профиль: коллекция хранится только в этом браузере.',
     account: 'Для сброса нужно подключение к серверу. Знак сохранится в аккаунте.',
     collection: 'Коллекция и шансы', count: 'Получено', note: 'Знаки можно собирать повторно. Они не влияют на игру.',
@@ -17,14 +18,14 @@ const copy = {
     rarity: { common: 'Обычный', rare: 'Редкий', epic: 'Эпический', legendary: 'Легендарный' },
     start: 'Сбросить покупки', warning: 'Сброс необратим', empty: 'Нет покупок для сброса', confirm: 'Сбросить все покупки?',
     agree: 'Я понимаю, что отменить сброс нельзя.', cancel: 'Отмена', reset: 'Сбросить навсегда',
-    saving: 'Сохраняем…', won: 'Знак в коллекции', done: 'Готово',
+    newItems: 'Открыто для покупки в «Престиже»', saving: 'Сохраняем…', won: 'Знак в коллекции', done: 'Готово',
     error: 'Не удалось подтвердить сброс. Проверьте сохранение или синхронизируйте профиль перед повтором.',
   },
   en: {
     title: 'Shop reset', spent: 'Spent since last reset',
-    rules: 'Trade all purchases for one random badge. Spending more improves your odds of a rare badge, but you can always get a common one.',
-    lose: 'You permanently lose purchased skins, arenas, all upgrade levels and remaining rerolls. Spent coins are not refunded.',
-    keep: 'You keep your coin balance, records, badges and event rewards.',
+    rules: 'Trade all purchases for one random badge. Spending more improves your odds of a rare badge, but you can always get a common one. The reset also unlocks one item to buy in each incomplete Prestige category.',
+    lose: 'You permanently lose purchased skins, arenas, trails, all upgrade levels and remaining rerolls. Spent coins are not refunded.',
+    keep: 'You keep your balance, run history, local and world records, awards, and Prestige unlocks.',
     guest: 'Guest profile: your collection is saved only in this browser.',
     account: 'A reset needs a server connection. Your badge is saved to your account.',
     collection: 'Collection & odds', count: 'Owned', note: 'You can collect duplicates. Badges do not affect gameplay.',
@@ -32,7 +33,7 @@ const copy = {
     rarity: { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' },
     start: 'Reset purchases', warning: 'Reset cannot be undone', empty: 'No purchases to reset', confirm: 'Reset all purchases?',
     agree: 'I understand this cannot be undone.', cancel: 'Cancel', reset: 'Reset permanently',
-    saving: 'Saving…', won: 'Badge collected', done: 'Done',
+    newItems: 'Unlocked for purchase in Prestige', saving: 'Saving…', won: 'Badge collected', done: 'Done',
     error: 'Reset not confirmed. Check your save or sync your profile before trying again.',
   },
 };
@@ -145,6 +146,10 @@ export function ResetPanel({ lang, meta, signedIn, onReset, actionTarget }: {
               <h3 className="font-display text-xl font-bold">{x.names[stage]}</h3>
               <p>{x.rarity[stage]}</p>
             </div>}
+        {stage !== 'saving' && stage !== 'error' && !!meta.lastReset?.unlocks?.length && <div>
+          <strong>{x.newItems}</strong>
+          <ul>{meta.lastReset.unlocks.map(id => <li key={id}>{PRESTIGE.find(item => item.id === id)?.[lang]}</li>)}</ul>
+        </div>}
         {stage !== 'saving' && <button type="button" className={primary} onClick={() => dialog.current?.close()}>{x.done}</button>}
       </div>}
     </dialog>

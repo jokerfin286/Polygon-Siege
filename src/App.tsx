@@ -1,3 +1,4 @@
+import { prestigeTrail, type PrestigeAction } from './game/prestige';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Game, type PublicState, setBestCache } from './game/engine';
 import { render } from './game/render';
@@ -10,7 +11,7 @@ import {
   loadScores, loadMuted, saveMuted, loadBest, loadShakeEnabled, saveShakeEnabled,
   addResult, clearPendingResult, loadPendingResult, savePendingResult, settleResult, type RunResult, type ScoreRow,
 } from './game/storage';
-import { loadMeta, saveMeta, buildStartConfig, withWinterAppearance, shopSpent, resetGuest, type Meta } from './game/meta';
+import { loadMeta, saveMeta, buildStartConfig, withWinterAppearance, shopSpent, resetGuest, changeGuestPrestige, type Meta } from './game/meta';
 import { StartScreen, LevelUpScreen, PauseScreen, GameOverScreen, CampaignClearScreen, DashButton } from './ui/Screens';
 import {
   WINTER_CRYSTAL_GOAL, WINTER_REWARDS, buildWinterStartConfig, winterDay, winterModifier, winterOpen,
@@ -229,6 +230,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     const g = new Game(canvas, setSt);
     gameRef.current = g;
     g.onSaveStatus = setCanSave;
+    g.cosmeticPrestigeTrail = prestigeTrail(metaRef.current);
     g.cosmeticWinterTrail = metaRef.current.winterTrail2026 === true && metaRef.current.winterTrailEquipped === true;
     const owner = cloud?.user.id;
     g.onCheckpoint = result => {
@@ -435,8 +437,9 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
   useEffect(() => {
     const g = gameRef.current;
-    if (g) g.cosmeticWinterTrail = trailOwned && !!meta.winterTrailEquipped;
-  }, [trailOwned, meta.winterTrailEquipped]);
+    if (g) { g.cosmeticWinterTrail = trailOwned && !!meta.winterTrailEquipped;
+      g.cosmeticPrestigeTrail = prestigeTrail(meta); }
+  }, [trailOwned, meta.winterTrailEquipped, meta.resetEquipped?.trail]);
 
   /* ---------------- actions ---------------- */
   const launch = useCallback(async (winter = false) => {
@@ -529,11 +532,24 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (!next?.lastReset) return null;
     // The guest write / account transaction has already committed.
     setCanSave(true);
-    metaRef.current = next;
-    setMeta(next);
+    const latest = cloud?.progress?.meta ?? next;
+    metaRef.current = latest;
+    setMeta(latest);
     const g = gameRef.current;
-    if (g) { g.applyMeta(withWinterAppearance(buildStartConfig(next), next)); g.push(); }
+    if (g) { g.applyMeta(withWinterAppearance(buildStartConfig(latest), latest)); g.push(); }
     return next.lastReset.reward;
+  }, [cloud]);
+
+  const updatePrestige = useCallback(async (id: string, action: PrestigeAction) => {
+    const next = cloud ? await cloud.updatePrestige(id, action) : await changeGuestPrestige(id, action);
+    if (!next) return false;
+    const latest = cloud?.progress?.meta ?? next;
+    setCanSave(true);
+    metaRef.current = latest;
+    setMeta(latest);
+    const g = gameRef.current;
+    if (g) { g.applyMeta(withWinterAppearance(buildStartConfig(latest), latest)); g.push(); }
+    return true;
   }, [cloud]);
 
   const changeLang = useCallback((l: Lang) => {
@@ -824,7 +840,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {accountOpen && <AccountDialog lang={lang} cloud={cloud} available={available}
         guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onProfileChange={updateMeta} onClose={() => setAccountOpen(false)} />}
       {st.phase === 'menu' && shopOpen && (
-        <ShopModal lang={lang} meta={meta} signedIn={!!cloud} onReset={resetShop} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
+        <ShopModal lang={lang} meta={meta} signedIn={!!cloud} onReset={resetShop} onPrestige={updatePrestige} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
       )}
       {st.phase === 'clear' && <CampaignClearScreen lang={lang} st={st} onContinue={continueEndless} onQuit={quit} />}
       {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onReroll={reroll} onQuit={quit} />}

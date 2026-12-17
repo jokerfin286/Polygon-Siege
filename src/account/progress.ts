@@ -1,3 +1,4 @@
+import { readPrestige } from '../game/prestige.ts';
 import { COLORS, SHOP, THEMES, REROLL_MAX, newMeta, preserveWinterMeta, readResetRecord, readWinterRecord, type Meta } from '../game/meta.ts';
 import { SHAPES } from '../game/defs.ts';
 import type { ScoreRow } from '../game/storage.ts';
@@ -88,6 +89,9 @@ export function readProgress(input: unknown): Progress | null {
     coins: m.coins, colorId: m.colorId, themeId: m.themeId,
     unlockedColors, unlockedThemes, upgrades, rerollStock: m.rerollStock,
   };
+  const prestige = readPrestige(m);
+  if (!prestige) return null;
+  Object.assign(meta, prestige);
   const record = readResetRecord(m);
   if (!record) return null;
   Object.assign(meta, record);

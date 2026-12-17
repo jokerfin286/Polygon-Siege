@@ -1091,7 +1091,7 @@ let motionPreference: MediaQueryList | undefined;
 
 // Cosmetic-only history. Sample movement without driving the simulation or its RNG.
 function drawAuroraTrail(g: Game, ctx: CanvasRenderingContext2D) {
-  if (!g.cosmeticWinterTrail || g.phase !== 'playing') {
+  if ((!g.cosmeticWinterTrail && !g.cosmeticPrestigeTrail) || g.phase !== 'playing') {
     auroraByGame.delete(g);
     return;
   }
@@ -1133,7 +1133,7 @@ function drawAuroraTrail(g: Game, ctx: CanvasRenderingContext2D) {
     if (d2 > 180 ** 2) break; // No streak from a viewport or position jump.
     if (d2 < 4) continue;
     const fade = 1 - age / AURORA_LIFETIME;
-    const color = AURORA_COLORS[Math.min(2, Math.floor(fade * 3))];
+    const color = (g.cosmeticPrestigeTrail ?? AURORA_COLORS)[Math.min(2, Math.floor(fade * 3))];
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(nx, ny);

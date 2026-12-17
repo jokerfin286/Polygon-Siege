@@ -1,3 +1,4 @@
+import type { PrestigeAction } from '../game/prestige.ts';
 import { MAX_ADMIN_CREDIT, isCosmeticTitle, readProgress, type Account, type AccountAdmin, type AdminJournalEntry, type CosmeticTitle, type Progress } from './progress.ts';
 
 export class AccountError extends Error {
@@ -82,6 +83,9 @@ export const api = {
   },
   async save(userId: string, revision: number, progress: Progress) {
     return checkAccount(await request('progress', { userId, revision, progress, winterChoices: 2 }));
+  },
+  async updatePrestige(userId: string, revision: number, itemId: string, action: PrestigeAction) {
+    return checkAccount(await request('shop/prestige', { userId, revision, itemId, action }));
   },
   async resetShop(userId: string, revision: number, requestId: string) {
     return checkAccount(await request('shop/reset', { userId, revision, requestId }));

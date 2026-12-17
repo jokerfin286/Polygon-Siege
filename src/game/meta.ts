@@ -1,3 +1,5 @@
+import { PRESTIGE, applyPrestige, drawPrestige, prestigeArena, prestigeSkin, readPrestige, type PrestigeFields, type PrestigeAction } from './prestige.ts';
+
 /* Persistent meta-progression: coins, shop upgrades, reroll tokens, cosmetics. */
 
 export type GridKind = 'square' | 'hex' | 'diag' | 'rings' | 'none';
@@ -127,7 +129,7 @@ export function rerollCost(stock: number): number {
   return 300 + Math.max(0, stock) * 120;   // 300 / 420 / 540 / 660 / 780
 }
 
-export interface Meta {
+export interface Meta extends PrestigeFields {
   coins: number;
   colorId: string;
   themeId: string;
@@ -141,7 +143,7 @@ export interface Meta {
   /** Missing in pre-v2.2 saves; reconstructed from the inventory on first use. */
   shopSpent?: number;
   resetRewards?: Partial<Record<ResetReward, number>>;
-  lastReset?: { id: string; reward: ResetReward };
+  lastReset?: { id: string; reward: ResetReward; unlocks?: string[] };
   // Private cosmetics only. These never enter the ranked start config.
   winter2026?: true; // Medal and permission to use the title.
   winterTrail2026?: true;
@@ -185,6 +187,7 @@ export function loadMeta(): Meta {
       rerollStock: Math.max(0, Math.min(REROLL_MAX, Math.floor(m.rerollStock ?? migrated))),
       ...(Number.isSafeInteger(m.shopSpent) && m.shopSpent >= 0 ? { shopSpent: m.shopSpent } : {}),
       ...readResetRecord(m),
+      ...readPrestige(m),
       ...readWinterRecord(m, false),
       lastPayout: typeof m.lastPayout?.runId === 'string' && Number.isSafeInteger(m.lastPayout.coins) &&
         m.lastPayout.coins >= 0 ? m.lastPayout : undefined,
@@ -278,8 +281,8 @@ export interface StartConfig {
 
 // Client render-only overlay. The ranked start configuration remains identical.
 export function withWinterAppearance(config: StartConfig, meta: Meta): StartConfig {
-  const color = meta.winterColor2026 === true && meta.winterColorEquipped === true ? WINTER_COLOR.hex : config.color;
-  const theme = meta.winterArena2026 === true && meta.winterArenaEquipped === true ? WINTER_ARENA : config.theme;
+  const color = prestigeSkin(meta) ?? (meta.winterColor2026 === true && meta.winterColorEquipped === true ? WINTER_COLOR.hex : config.color);
+  const theme = prestigeArena(meta) ?? (meta.winterArena2026 === true && meta.winterArenaEquipped === true ? WINTER_ARENA : config.theme);
   return color === config.color && theme === config.theme ? config : { ...config, color, theme };
 }
 
@@ -292,6 +295,10 @@ export function buildStartConfig(m: Meta): StartConfig {
     const amt = def.per * lv;
     if (def.stat === 'coinmul') coinMul += amt;
     else mods[def.stat] = (mods[def.stat] || 0) + amt;
+  }
+  for (const item of PRESTIGE) {
+    if (item.stat && item.amount && m.resetOwned?.includes(item.id))
+      mods[item.stat] = (mods[item.stat] || 0) + item.amount;
   }
   return {
     mods,
@@ -320,7 +327,10 @@ export function readResetRecord(m: Meta): Pick<Meta, 'lastReset' | 'resetRewards
     if (!Number.isSafeInteger(n) || n < 1) return null;
     resetRewards[tier] = n;
   }
-  return { lastReset: { id: last.id, reward: last.reward }, resetRewards };
+  if (last.unlocks !== undefined && (!Array.isArray(last.unlocks) || last.unlocks.length > 4 ||
+      last.unlocks.some(id => !m.resetUnlocks?.includes(id)) ||
+      new Set(last.unlocks.map(id => PRESTIGE.find(i => i.id === id)?.kind)).size !== last.unlocks.length)) return null;
+  return { lastReset: { id: last.id, reward: last.reward, ...(last.unlocks?.length ? { unlocks: [...last.unlocks] } : {}) }, resetRewards };
 }
 
 export function sameReset(a: Meta, b: Meta) {
@@ -339,6 +349,7 @@ function inventoryCost(m: Meta) {
     for (let i = 0; i < levels; i++) total += shopCost(item, i);
   }
   for (let i = 0; i < Math.min(REROLL_MAX, m.rerollStock); i++) total += rerollCost(i);
+  for (const item of PRESTIGE) if (m.resetOwned?.includes(item.id)) total += item.cost;
   return total;
 }
 
@@ -357,16 +368,21 @@ export function resetOdds(spent: number): Record<ResetReward, number> {
   return { common: 78, rare: 18, epic: 3, legendary: 1 };
 }
 
-export function resetPurchases(m: Meta, id: string, roll: number) {
+export function resetPurchases(m: Meta, id: string, roll: number, randomIndex = (max: number) => Math.floor(Math.random() * max)): Meta | null {
   if (!canReset(m) || id === m.lastReset?.id || !Number.isInteger(roll) || roll < 0 || roll >= 100) return null;
   const odds = resetOdds(shopSpent(m));
   let threshold = 0;
   const reward = RESET_REWARDS.find(tier => roll < (threshold += odds[tier]))!;
   const count = (m.resetRewards?.[reward] ?? 0) + 1;
   if (!Number.isSafeInteger(count)) return null;
+  const unlocks = drawPrestige(m, randomIndex);
+  const base = newMeta();
+  const { resetOwned: _owned, resetEquipped: _equipped, ...retained } = m;
   return {
-    ...m, ...newMeta(), coins: m.coins, shopSpent: 0,
-    resetRewards: { ...m.resetRewards, [reward]: count }, lastReset: { id, reward },
+    ...retained, colorId: base.colorId, themeId: base.themeId, unlockedColors: base.unlockedColors,
+    unlockedThemes: base.unlockedThemes, upgrades: {}, rerollStock: 0, shopSpent: 0,
+    resetUnlocks: [...m.resetUnlocks ?? [], ...unlocks],
+    resetRewards: { ...m.resetRewards, [reward]: count }, lastReset: { id, reward, ...(unlocks.length ? { unlocks } : {}) },
   };
 }
 
@@ -376,11 +392,21 @@ export async function resetGuest(expected: Meta, id: string) {
     // Do not exchange a different inventory than the one the player confirmed.
     if (!sameReset(expected, current) || expected.coins !== current.coins ||
         shopSpent(expected) !== shopSpent(current) || expected.rerollStock !== current.rerollStock ||
+        JSON.stringify(expected.resetOwned ?? []) !== JSON.stringify(current.resetOwned ?? []) ||
         SHOP.some(d => expected.upgrades[d.id] !== current.upgrades[d.id]) ||
         COLORS.some(c => expected.unlockedColors.includes(c.id) !== current.unlockedColors.includes(c.id)) ||
         THEMES.some(t => expected.unlockedThemes.includes(t.id) !== current.unlockedThemes.includes(t.id))) return null;
     const next = resetPurchases(current, id, Math.floor(Math.random() * 100));
     return next && saveMeta(next, current.lastReset?.id) ? next : null;
+  }
+  return globalThis.navigator?.locks ? navigator.locks.request(KEY, commit) : commit();
+}
+
+export async function changeGuestPrestige(id: string, action: PrestigeAction) {
+  function commit() {
+    const m = loadMeta();
+    const next = applyPrestige(m, id, action, shopSpent(m));
+    return next && (next === m || saveMeta(next)) ? next : null;
   }
   return globalThis.navigator?.locks ? navigator.locks.request(KEY, commit) : commit();
 }

@@ -1,3 +1,5 @@
+import type { PrestigeAction } from '../game/prestige';
+import { PrestigePanel } from './PrestigePanel';
 import { useEffect, useRef, useState } from 'react';
 import { SHOP, COLORS, THEMES, WINTER_COLOR, WINTER_ARENA, shopCost, rerollCost, REROLL_MAX, shopSpent, type Meta, type ResetReward } from '../game/meta';
 import { sfx } from '../game/sfx';
@@ -7,10 +9,10 @@ import { ResetPanel } from './ResetPanel';
 import { StylePanel } from './StylePanel';
 import './shop.css';
 
-const tabs = ['shop', 'reroll', 'color', 'location', 'style', 'reset'] as const;
+const tabs = ['shop', 'reroll', 'color', 'location', 'style', 'prestige', 'reset'] as const;
 const copy = {
-  ru: { title: 'Арсенал', tabs: ['Улучшения', 'Перебросы', 'Цвет', 'Арена', 'Стиль', 'Сброс'], close: 'Закрыть арсенал', done: 'Готово', balance: 'Монеты', upgrades: 'Постоянные бонусы с начала забега', color: 'Выбери цвет своей фигуры', arena: 'Выбери поле боя', active: 'Активно', select: 'Выбрать', reroll: 'Жетоны переброса', info: 'При повышении уровня жетон заменяет все три карты.', stock: 'В запасе', buy: 'Купить жетон', note: 'Жетон расходуется при использовании.' },
-  en: { title: 'Armory', tabs: ['Upgrades', 'Rerolls', 'Color', 'Arena', 'Style', 'Reset'], close: 'Close armory', done: 'Done', balance: 'Coins', upgrades: 'Permanent bonuses from the start of each run', color: 'Choose your shape’s color', arena: 'Choose your battleground', active: 'Active', select: 'Select', reroll: 'Reroll tokens', info: 'At level-up, a token redraws all three cards.', stock: 'In stock', buy: 'Buy token', note: 'A token is consumed when used.' },
+  ru: { title: 'Арсенал', tabs: ['Улучшения', 'Перебросы', 'Цвет', 'Арена', 'Стиль', 'Престиж', 'Сброс'], close: 'Закрыть арсенал', done: 'Готово', balance: 'Монеты', upgrades: 'Постоянные бонусы с начала забега', color: 'Выбери цвет своей фигуры', arena: 'Выбери поле боя', active: 'Активно', select: 'Выбрать', reroll: 'Жетоны переброса', info: 'При повышении уровня жетон заменяет все три карты.', stock: 'В запасе', buy: 'Купить жетон', note: 'Жетон расходуется при использовании.' },
+  en: { title: 'Armory', tabs: ['Upgrades', 'Rerolls', 'Color', 'Arena', 'Style', 'Prestige', 'Reset'], close: 'Close armory', done: 'Done', balance: 'Coins', upgrades: 'Permanent bonuses from the start of each run', color: 'Choose your shape’s color', arena: 'Choose your battleground', active: 'Active', select: 'Select', reroll: 'Reroll tokens', info: 'At level-up, a token redraws all three cards.', stock: 'In stock', buy: 'Buy token', note: 'A token is consumed when used.' },
 } as const;
 
 const winterCopy = {
@@ -124,11 +126,12 @@ function hexPts(cx: number, cy: number, r: number) {
   return p.join(' ');
 }
 
-export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onReset }: {
+export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onReset, onPrestige }: {
+  onPrestige: (id: string, action: PrestigeAction) => Promise<boolean>;
   signedIn: boolean; onReset: () => Promise<ResetReward | null>;
   lang: Lang; meta: Meta; onChange: (m: Meta) => void; onClose: () => void; onLang: (l: Lang) => void;
 }) {
-  const [tab, setTab] = useState<'shop' | 'reroll' | 'color' | 'location' | 'style' | 'reset'>('shop');
+  const [tab, setTab] = useState<typeof tabs[number]>('shop');
   const [flash, setFlash] = useState('');
   const [footerActions, setFooterActions] = useState<HTMLDivElement | null>(null);
 
@@ -213,6 +216,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
 
         <div key={tab} className="shop-content">
           {tab === 'style' && <StylePanel lang={lang} meta={meta} onChange={onChange} />}
+          {tab === 'prestige' && <PrestigePanel lang={lang} meta={meta} onAction={onPrestige} />}
           {tab === 'reset' && <ResetPanel lang={lang} meta={meta} signedIn={signedIn} onReset={onReset} actionTarget={footerActions} />}
           {tab === 'shop' && <>
             <p className="shop-hint">{x.upgrades}</p>

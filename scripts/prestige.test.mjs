@@ -1,0 +1,176 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { blankProgress } from '../src/account/progress.ts';
+import { createApi } from '../server/api.mjs';
+import { headlessGame } from '../server/replay.mjs';
+import { RunLog, command, rules } from '../src/ranking/run.ts';
+import { resetPurchases, buildStartConfig, resetGuest, newMeta, saveMeta, loadMeta } from '../src/game/meta.ts';
+import { PRESTIGE, prestigeKinds, applyPrestige } from '../src/game/prestige.ts';
+import { CloudSave } from '../src/account/sync.ts';
+
+test('Guest reset keeps the coin balance, history, medals and payout receipt; only purchases disappear', async () => {
+  const values = new Map([['polygon-siege-scores-v1', '[123]'], ['polygon-siege-best-v1', '123']]);
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  } });
+  const base = { ...newMeta(), coins: 9500, upgrades: { s_hp: 2 },
+    winter2026: true, winterColor2026: true, lastPayout: { runId: 'earlier-run', coins: 178 } };
+  saveMeta(base);
+  const a = await resetGuest(base, 'guest-one');
+  assert.equal(loadMeta().coins, 9500);
+  assert.deepEqual(loadMeta().lastPayout, base.lastPayout);
+  assert.equal(loadMeta().winterColor2026, true);
+  assert.deepEqual(loadMeta().upgrades, {});
+  assert.equal(values.get('polygon-siege-scores-v1'), '[123]');
+  assert.equal(values.get('polygon-siege-best-v1'), '123');
+  assert.equal(a.resetUnlocks.length, 4);
+  let current = a;
+  for (let i=0; i<3; i++) {
+    const next = resetPurchases({ ...current, upgrades: { s_hp: 1 } }, 'further-' + i, 0, () => 0);
+    assert.deepEqual((next.lastReset.unlocks ?? []).map(id => PRESTIGE.find(j => j.id === id).kind), i < 2 ? prestigeKinds : []);
+    assert.ok((next.lastReset.unlocks ?? []).every(id => !current.resetUnlocks.includes(id)));
+    current = next;
+  }
+  assert.equal(current.resetUnlocks.length, PRESTIGE.length);
+});
+
+function play(ticket) {
+  const g = headlessGame();
+  const log = new RunLog(ticket);
+  let result;
+  g.onResult = r => { result = r; };
+  g.applyMeta(ticket.config);
+  g.reset(ticket);
+  for (let i=0; i<25000 && !result; i++) {
+    if (g.phase === 'levelup') {
+      log.record(command.pick); g.pick(g.choices[0].key);
+    }
+    log.frame(g, 1/60);
+  }
+  assert.ok(result?.score > 0);
+  return log.proof(result);
+}
+
+test('Two sessions: world and local records survive resets, restored requests never cause another roll', async t => {
+  let api, now = Date.now();
+  const server = createServer((req, res) => api.handle(req, res));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  api = createApi({ origin, database: ':memory:', clock: () => now });
+  t.after(() => { server.close(); api.close(); });
+  function client() {
+    let cookie = '';
+    return async (path, body = {}, status = 200) => {
+      const r = await fetch(origin + '/api/' + path, { method: 'POST', headers: {
+        origin, cookie, 'Content-Type': 'application/json', 'X-Polygon': '1',
+      }, body: JSON.stringify(body) });
+      if (r.headers.has('set-cookie')) cookie = r.headers.get('set-cookie').split(';')[0];
+      const data = await r.json();
+      assert.equal(r.status, status, path + ' ' + JSON.stringify(data));
+      return data;
+    };
+  }
+  const a = client(), b = client();
+  const credentials = { login: 'PrestigePilot', password: randomUUID() };
+  const id = (await a('register', credentials)).user.id;
+  await b('login', credentials);
+  const progress = blankProgress();
+  progress.meta.coins = 18000;
+  progress.meta.upgrades.s_hp = 1;
+  let previous = await a('progress', { userId: id, revision: 0, progress });
+  const start = () => ({ userId: id, revision: previous.revision, mode: 'main', rules });
+  let ticket = await a('runs/start', start());
+  const proof = play(ticket);
+  now += 900000;
+  assert.equal((await a('runs/finish', { userId: id, mode: 'main', ...proof })).accepted, true);
+  const board = await b('leaderboard');
+  assert.ok(board.mine.score > 0);
+  const row = { name: 'YOU', score: proof.outcome.score, level: proof.outcome.level, kills: proof.outcome.kills,
+    time: proof.outcome.ms / 1000, shape: proof.outcome.shape, date: now, runId: ticket.runId };
+  progress.scores = [row];
+  progress.best = row.score;
+  progress.meta.lastPayout = { runId: ticket.runId, coins: 202 };
+  previous = await a('progress', { userId: id, revision: previous.revision, progress });
+  const preReset = previous;
+  const reset = (requestId, from = previous.revision, actor = a, status = 200) =>
+    actor('shop/reset', { userId: id, revision: from, requestId }, status);
+  const first = await reset('first-transaction');
+  assert.equal(first.progress.meta.coins, preReset.progress.meta.coins);
+  assert.deepEqual(first.progress.scores, preReset.progress.scores);
+  assert.equal(first.progress.best, preReset.progress.best);
+  assert.deepEqual(first.progress.meta.lastPayout, preReset.progress.meta.lastPayout);
+  assert.deepEqual(await a('leaderboard'), board);
+  assert.deepEqual(await b('session'), first);
+  assert.deepEqual(await reset('first-transaction'), first);
+  assert.equal(first.progress.meta.resetUnlocks.length, 4);
+  await b('progress', { userId: id, revision: preReset.revision, progress: preReset.progress }, 409);
+
+  previous = first;
+  const update = (itemId, action, actor = a, revision = previous.revision) =>
+    actor('shop/prestige', { userId: id, revision, itemId, action });
+  await a('shop/prestige', { userId: id, revision: previous.revision, itemId: 'not-an-item', action: 'buy' }, 400);
+  for (const itemId of first.progress.meta.resetUnlocks) {
+    const item = PRESTIGE.find(i => i.id === itemId);
+    const before = previous;
+    previous = await update(itemId, 'buy');
+    assert.equal(previous.progress.meta.coins, before.progress.meta.coins - item.cost);
+    assert.deepEqual(await update(itemId, 'buy', b, before.revision), previous);
+    if (item.kind !== 'upgrade') {
+      previous = await update(itemId, 'equip');
+      assert.equal(previous.progress.meta.resetEquipped[item.kind], item.id);
+    }
+  }
+  const upgrade = PRESTIGE.find(i => i.kind === 'upgrade' && previous.progress.meta.resetOwned.includes(i.id));
+  ticket = await b('runs/start', start());
+  assert.equal(ticket.config.mods[upgrade.stat], upgrade.amount);
+  assert.deepEqual(ticket.config, buildStartConfig(previous.progress.meta));
+  const boostedProof = play(ticket);
+  now += 900000;
+  assert.equal((await b('runs/finish', { userId: id, mode: 'main', ...boostedProof })).accepted, true);
+  const boostedBoard = await b('leaderboard');
+  const second = await reset('second-transaction');
+  assert.equal(second.progress.meta.resetUnlocks.length, 8);
+  assert.equal(second.progress.meta.resetOwned, undefined);
+  assert.equal(second.progress.meta.coins, previous.progress.meta.coins);
+  assert.deepEqual(await b('leaderboard'), boostedBoard);
+  assert.deepEqual(await b('session'), second);
+  previous = second;
+  previous = await update(first.progress.meta.resetUnlocks[0], 'buy');
+  const retry = await reset('first-transaction', previous.revision, b, 409);
+  assert.deepEqual(retry.latest, previous);
+  assert.deepEqual(await a('session'), previous);
+  const legacy = structuredClone(previous.progress);
+  delete legacy.meta.resetUnlocks; delete legacy.meta.resetOwned; delete legacy.meta.resetEquipped;
+  delete legacy.meta.lastReset.unlocks;
+  assert.deepEqual((await b('progress', { userId: id, revision: previous.revision, progress: legacy })).progress, previous.progress);
+});
+
+test('Fresh reset account snapshot wins over a stale local queue on startup', () => {
+  const initial = blankProgress();
+  initial.meta = { ...initial.meta, coins: 18_000, upgrades: { s_hp: 1 } };
+  const resetMeta = resetPurchases(initial.meta, 'current-reset', 0);
+  const fresh = { user: { id: 'alice', login: 'Alice' }, progress: { ...initial, meta: resetMeta, best: 800 }, revision: 2, updatedAt: 2 };
+  const key = 'polygon-siege-queue-v1:alice';
+  const queue = JSON.stringify({ id: 'queued-old', revision: 1, progress: { ...initial, meta: { ...initial.meta, coins: 0 } } });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: name => name === key ? queue : null } });
+  const cloud = new CloudSave(fresh);
+  assert.equal(cloud.progress.meta.coins, 18_000);
+  assert.equal(cloud.progress.best, 800);
+  assert.equal(cloud.snapshotRevision, 2);
+  assert.equal(cloud.snapshot().status, 'conflict');
+  assert.equal(cloud.staleInventory, true);
+});
+
+test('Only unlocked items can be bought; purchase never equips a cosmetic implicitly', () => {
+  const meta = { ...newMeta(), coins: 700 };
+  assert.equal(applyPrestige(meta, 'pr-jade', 'buy', 0), null);
+  const unlocked = { ...meta, resetUnlocks: ['pr-jade'] };
+  assert.equal(applyPrestige(unlocked, 'pr-jade', 'equip', 0), null);
+  const bought = applyPrestige(unlocked, 'pr-jade', 'buy', 0);
+  assert.equal(bought.coins, 50);
+  assert.equal(bought.resetEquipped, undefined);
+  assert.strictEqual(applyPrestige(bought, 'pr-jade', 'buy', 650), bought);
+});
