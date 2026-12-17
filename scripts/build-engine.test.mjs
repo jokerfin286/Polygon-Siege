@@ -4,7 +4,7 @@ import { headlessGame } from '../server/replay.mjs';
 import { BOSS_IDS, UPGRADES } from '../src/game/defs.ts';
 import { WINTER_BOSS } from '../src/game/winterEvent.ts';
 import { buildStartConfig, newMeta } from '../src/game/meta.ts';
-import { buildMainRules, portableMainRules, RunLog } from '../src/ranking/run.ts';
+import { buildMainRules, legacyBuildMainRules, portableMainRules, RunLog, command, radix } from '../src/ranking/run.ts';
 
 const ticket = { runId: 'local-build-mechanics', seed: 1361, rules: buildMainRules };
 const defs = new Map(UPGRADES.map(d => [d.id, d]));
@@ -57,7 +57,7 @@ test('Actual boss death places a physical token; collision collects it; only one
   killAt(g, BOSS_IDS[1], g.px + 200, g.py);
   assert.deepEqual(g.buildTokenDrop, position);
   assert.equal(state().build.token, false);
-  assert.equal(g.replaceBuildCard('dmg'), false);
+  assert.equal(g.replaceBuildCard('dmg', 0), false);
   for (const p of g.pickups) p.active = false;
   g.spawnT = g.bossT = 100;
   g.keys.add('d');
@@ -69,7 +69,7 @@ test('Actual boss death places a physical token; collision collects it; only one
   g.endless = true;
   killAt(g, BOSS_IDS[0], g.px + 90, g.py);
   assert.equal(g.buildTokenDrop, null, 'holding the first token prevents a second drop');
-  assert.equal(g.replaceBuildCard('dmg'), true);
+  assert.equal(g.replaceBuildCard('dmg', 0), true);
   assert.notEqual(g.buildCardId(0), 'dmg');
   const next = killAt(g, BOSS_IDS[0], g.px + 110, g.py);
   assert.deepEqual(g.buildTokenDrop, next, 'an actual repeated Endless boss kill may award another token');
@@ -84,11 +84,22 @@ test('Replacement is deterministic, uses one token, preserves slot order and per
     assert.ok(Math.abs(g.stats.dmg - 1.72) < 1e-10);
     assert.equal(g.replaceBuildCard('not-in-slots'), false);
     g.phase = 'levelup';
-    assert.equal(g.replaceBuildCard('dmg'), false);
+    assert.equal(g.replaceBuildCard('dmg', 0), false);
     g.phase = 'playing';
     assert.equal(state().build.token, true);
-    assert.ok(g.replaceBuildCard('dmg'));
+    const offers = g.buildReplacementChoices('dmg');
+    assert.equal(offers.length, 3);
+    assert.deepEqual(g.buildReplacementChoices('dmg'), offers);
+    assert.equal(new Set(offers.map(c => c.def.id)).size, 3);
+    assert.ok(offers.every(c => c.level === 1 && !cards.includes(c.def.id)));
+    assert.equal(g.owned.dmg, 3);
+    for (const invalid of [-1, 3, 0.5, undefined]) assert.equal(g.replaceBuildCard('dmg', invalid), false);
+    assert.equal(state().build.token, true);
+    const log = new RunLog(ticket);
+    assert.equal(log.replaceBuild(g, 'dmg', 1), true);
+    assert.equal(log.actions[0] % radix, command.chooseReplacement + 1);
     const next = g.buildCardId(0);
+    assert.equal(next, offers[1].def.id);
     assert.notEqual(next, 'dmg');
     assert.ok(!cards.includes(next));
     assert.deepEqual(state().build.slots.map(s => s.id), [next, ...cards.slice(1)]);
@@ -110,14 +121,14 @@ test('Removing a temporary build card cleans up its own summons without removing
   g.dropMine(g.px, g.py, .5, 'bombdrop');
   killAt(g, BOSS_IDS[0], g.px, g.py);
   g.updateBuildTokenDrop();
-  assert.ok(g.replaceBuildCard('mine'));
+  assert.ok(g.replaceBuildCard('mine', 0));
   assert.equal(g.mines.filter(m => m.active && m.source === 'mine').length, 0);
   assert.equal(g.mines.filter(m => m.active && m.source === 'bombdrop').length, 1);
   assert.ok(g.helpers.some(h => h.active && h.kind === 1));
   assert.equal(g.mods.mine, undefined);
   killAt(g, BOSS_IDS[0], g.px, g.py);
   g.updateBuildTokenDrop();
-  assert.ok(g.replaceBuildCard('drone'));
+  assert.ok(g.replaceBuildCard('drone', 0));
   assert.ok(!g.helpers.some(h => h.active && h.kind === 1));
   assert.equal(g.mods.drone, undefined);
 });
@@ -133,7 +144,7 @@ test('Replacement neither offers a card that depends on the outgoing Dash nor le
   assert.ok(eligible.every(c => c.def.req !== 'dash'));
   killAt(g, BOSS_IDS[0], g.px, g.py);
   g.updateBuildTokenDrop();
-  assert.ok(g.replaceBuildCard('dash'));
+  assert.ok(g.replaceBuildCard('dash', 0));
   assert.equal(g.hasDash, false);
   assert.equal(g.dashT, 0);
   assert.equal(g.dashCd, 0);
@@ -249,4 +260,27 @@ test('Keeping a core preserves the equipped build and consumes only the current 
     assert.deepEqual(before(), original);
     assert.equal(g.keepCore(), false);
   }
+});
+
+test('Old build tickets retain one-step swaps; limited pools give only real eligible offers', () => {
+  const [old] = setup({ ...ticket, rules: legacyBuildMainRules });
+  add(old, 'dmg');
+  killAt(old, BOSS_IDS[0], old.px, old.py);
+  old.updateBuildTokenDrop();
+  assert.deepEqual(old.buildReplacementChoices('dmg'), []);
+  assert.equal(old.replaceBuildCard('dmg', 0), false);
+  assert.equal(old.replaceBuildCard('dmg'), true);
+  const [g, state] = setup();
+  add(g, 'dmg');
+  killAt(g, BOSS_IDS[0], g.px, g.py);
+  g.updateBuildTokenDrop();
+  g.pool = g.pool.filter(c => c.def.id === 'rate' && c.level === 1);
+  assert.deepEqual(g.buildReplacementChoices('dmg').map(c => c.def.id), ['rate']);
+  assert.equal(g.replaceBuildCard('dmg', 1), false);
+  assert.equal(state().build.token, true);
+  g.pool = [];
+  assert.deepEqual(g.buildReplacementChoices('dmg'), []);
+  assert.equal(g.replaceBuildCard('dmg', 0), false);
+  assert.equal(g.owned.dmg, 1);
+  assert.equal(state().build.token, true);
 });

@@ -398,11 +398,11 @@ export function PauseScreen({ lang, st, onResume, onRestart, restartDisabled, on
 }) {
   const totalTiers = Object.values(st.owned).reduce((a, b) => a + b, 0);
   return (
-    <div className="absolute inset-0 flex items-center justify-center overflow-hidden bg-[#04070f]/85 px-3 py-4 backdrop-blur-[3px]">
-      <div className="anim-in glass scroll-thin max-h-full w-full max-w-md overflow-y-auto rounded-3xl border border-cyan-400/25 p-5">
+    <div className="game-pause absolute inset-0 flex items-center justify-center overflow-hidden bg-[#04070f]/85 px-3 py-4 backdrop-blur-[3px]">
+      <div className="game-pause-panel anim-in glass scroll-thin max-h-full w-full max-w-md overflow-y-auto rounded-3xl border border-cyan-400/25 p-5">
         <div className="flex items-baseline justify-between">
           <h2 className="font-display text-2xl font-black tracking-widest text-cyan-100">{t(lang, 'paused')}</h2>
-          <span className="font-mono text-[10px] tracking-widest text-slate-500">{t(lang, 'escResume')}</span>
+          <span className="game-pause-key font-mono text-[10px] tracking-widest text-slate-500">{t(lang, 'escResume')}</span>
         </div>
 
         <div className="mt-3 grid grid-cols-4 gap-2">
@@ -427,6 +427,10 @@ export function PauseScreen({ lang, st, onResume, onRestart, restartDisabled, on
             <span className="text-[11px] font-bold text-violet-200">{t(lang, 'rerollStock')}: {st.rerolls}</span>
           </div>
         )}
+
+        {st.build && <div className="build-summary-paused">
+          <BuildSummary lang={lang} build={st.build} />
+        </div>}
 
         <div className="mt-4">
           <div className="flex items-baseline justify-between border-b border-white/10 pb-1">
@@ -574,7 +578,7 @@ export function DashButton({ onPress, ringRef, fillRef }: {
   return (
     <button
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); onPress(); }}
-      className="absolute bottom-[92px] right-4 z-20 flex h-16 w-16 items-center justify-center rounded-full border border-cyan-300/40 bg-black/45 backdrop-blur-sm active:scale-95"
+      className="game-dash absolute bottom-[92px] right-4 z-20 flex h-16 w-16 items-center justify-center rounded-full border border-cyan-300/40 bg-black/45 backdrop-blur-sm active:scale-95"
       aria-label="Dash"
     >
       <div ref={fillRef} className="absolute inset-0 rounded-full bg-cyan-400/15" style={{ transform: 'scale(0)', transition: 'transform 120ms linear' }} />

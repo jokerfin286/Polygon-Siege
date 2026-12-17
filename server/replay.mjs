@@ -1,5 +1,5 @@
 import { Game } from '../src/game/engine.ts';
-import { adminTestRules, decodeAdminTestAction, buildMainRules, buildSlotLimit, portableMainRules, hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
+import { adminTestRules, decodeAdminTestAction, buildMainRules, legacyBuildMainRules, isBuildMainRules, buildOfferSize, buildSlotLimit, portableMainRules, hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
 import { WINTER_CRYSTAL_GOAL } from '../src/game/winterEvent.ts';
 
 const noop = () => {};
@@ -37,9 +37,14 @@ function apply(game, code, adminAllowed, tick, rules) {
   else if (code === command.keepCore) return game.keepCore();
   else if (code === command.endless && game.phase === 'clear') game.continueEndless();
   else if (code >= command.replaceBuild && code < command.replaceBuild + buildSlotLimit) {
-    if (rules !== buildMainRules || game.phase !== 'playing') return false;
+    if (rules !== legacyBuildMainRules || game.phase !== 'playing') return false;
     const id = game.buildCardId(code - command.replaceBuild);
     return id !== undefined && game.replaceBuildCard(id);
+  } else if (code >= command.chooseReplacement && code < command.chooseReplacement + buildSlotLimit * buildOfferSize) {
+    if (rules !== buildMainRules || game.phase !== 'playing') return false;
+    const offset = code - command.chooseReplacement;
+    const id = game.buildCardId(Math.floor(offset / buildOfferSize));
+    return id !== undefined && game.replaceBuildCard(id, offset % buildOfferSize);
   } else {
     if (!adminAllowed) return false;
     const action = decodeAdminTestAction(code);
@@ -61,7 +66,7 @@ export function replayWinter(ticket, config, proof, modifier) {
 // from the proof body. The replay still checks every tick and exact outcome.
 export function replayAdminAware(ticket, config, proof, adminAllowed, adminRules = adminTestRules) {
   const enabled = adminAllowed === true && adminRules === adminTestRules &&
-    (ticket.rules === portableMainRules || ticket.rules === buildMainRules);
+    (ticket.rules === portableMainRules || isBuildMainRules(ticket.rules));
   return simulate(ticket, config, proof, false, undefined, undefined, enabled, true);
 }
 

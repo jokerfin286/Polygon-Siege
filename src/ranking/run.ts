@@ -6,14 +6,17 @@ import type { RunResult } from '../game/storage.ts';
 // Bump when changing game rules, RNG, simulation or action encoding.
 export const legacyMainRules = 1;
 export const portableMainRules = 2;
-export const buildMainRules = 3;
+export const legacyBuildMainRules = 3;
+export const buildMainRules = 4;
+export const isBuildMainRules = (version: number | undefined) => version === legacyBuildMainRules || version === buildMainRules;
+export const buildOfferSize = 3;
 export const buildSlotLimit = 6;
 export const rules = portableMainRules;
 export const hz = 60;
 export const maxTicks = 12 * 3600 * hz;
 export const maxInputs = 300_000;
 export const radix = 4096;
-export const command = { dash: 4000, pick: 4001, reroll: 4004, endless: 4005, replaceBuild: 4052, keepCore: 4058 } as const;
+export const command = { dash: 4000, pick: 4001, reroll: 4004, endless: 4005, replaceBuild: 4052, keepCore: 4058, chooseReplacement: 4060 } as const;
 
 // A server-issued capability is never read from a submitted proof. Version 1
 // below reserves an independent action namespace, leaving ordinary codes intact.
@@ -126,12 +129,13 @@ export class RunLog {
     return false;
   }
 
-  replaceBuild(g: Game, id: string): boolean {
+  replaceBuild(g: Game, id: string, choice?: number): boolean {
     let index = 0;
     while (index < buildSlotLimit && g.buildCardId(index) !== id) index++;
     if (index >= buildSlotLimit || this.full || this.actions.length >= maxInputs) return false;
-    if (!g.replaceBuildCard(id)) return false;
-    this.record(command.replaceBuild + index);
+    if (!g.replaceBuildCard(id, choice)) return false;
+    this.record(choice === undefined ? command.replaceBuild + index
+      : command.chooseReplacement + index * buildOfferSize + choice);
     return true;
   }
 

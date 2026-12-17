@@ -739,11 +739,15 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     setBuildOpen(false);
   }, [clearAdminInput]);
 
-  const replaceBuild = useCallback((id: string) => {
+  const previewBuild = useCallback((id: string) => {
+    return buildOpenRef.current ? gameRef.current?.buildReplacementChoices(id) ?? [] : [];
+  }, []);
+
+  const replaceBuild = useCallback((id: string, choice: number) => {
     const g = gameRef.current;
     if (!buildOpenRef.current || g?.phase !== 'playing') return false;
     const run = log.current;
-    const changed = run ? run.replaceBuild(g, id) : g.replaceBuildCard(id);
+    const changed = run ? run.replaceBuild(g, id, choice) : g.replaceBuildCard(id, choice);
     if (changed) closeBuild();
     return changed;
   }, [closeBuild]);
@@ -928,7 +932,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {st.phase === 'playing' && st.build && <BuildHud lang={lang} build={st.build} open={buildOpen}
         triggerRef={buildTrigger} onOpen={openBuild} />}
       {buildOpen && st.phase === 'playing' && st.build && <BuildReplacementDialog lang={lang} build={st.build}
-        onClose={closeBuild} onReplace={replaceBuild} returnFocus={buildReturnFocus} />}
+        onClose={closeBuild} onPreview={previewBuild} onReplace={replaceBuild} returnFocus={buildReturnFocus} />}
       {st.phase === 'playing' && <DashButton onPress={dash} ringRef={dashRing} fillRef={dashFill} />}
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (

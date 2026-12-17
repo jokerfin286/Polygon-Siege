@@ -3,7 +3,7 @@ import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { hosting } from './hosting.mjs';
 import { replay } from './replay.mjs';
-import { buildMainRules, legacyMainRules, rules } from '../src/ranking/run.ts';
+import { buildMainRules, legacyBuildMainRules, isBuildMainRules, legacyMainRules, rules } from '../src/ranking/run.ts';
 
 const login = process.argv[2]?.normalize('NFKC').toLowerCase();
 if (!login) throw new Error('Usage: node server/review.mjs LOGIN [--rejected]');
@@ -19,11 +19,11 @@ const run = db.prepare(`SELECT r.id,r.seed,r.rules,r.config,r.journal,b.score,b.
     ${buildRows}
   ) b ON r.id=b.run_id
   WHERE p.login_key=? AND r.journal IS NOT NULL AND ${rejected ? "r.status='rejected'" : 'b.run_id IS NOT NULL'}
-  AND (?='all' OR (?='world' AND r.rules=?) OR (?='archive' AND r.rules<>?))
-  ORDER BY r.started DESC LIMIT 1`).get(login, scope, scope, buildMainRules, scope, buildMainRules);
+  AND (?='all' OR (?='world' AND r.rules IN (?,?)) OR (?='archive' AND r.rules NOT IN (?,?)))
+  ORDER BY r.started DESC LIMIT 1`).get(login, scope, scope, legacyBuildMainRules, buildMainRules, scope, legacyBuildMainRules, buildMainRules);
 db.close();
 if (!run) throw new Error('No stored replay for this player');
-if (run.rules !== rules && run.rules !== legacyMainRules && run.rules !== buildMainRules) throw new Error('Use game rules version ' + run.rules);
+if (run.rules !== rules && run.rules !== legacyMainRules && !isBuildMainRules(run.rules)) throw new Error('Use game rules version ' + run.rules);
 const proof = JSON.parse(gunzipSync(run.journal).toString('utf8'));
 let mismatch;
 const result = replay({ runId: run.id, seed: run.seed, rules: run.rules }, JSON.parse(run.config), proof, reason => { mismatch = reason; });

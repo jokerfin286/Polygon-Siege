@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
 import { buildStartConfig } from '../src/game/meta.ts';
-import { adminTestRules, buildMainRules, hz, legacyMainRules, portableMainRules } from '../src/ranking/run.ts';
+import { adminTestRules, buildMainRules, isBuildMainRules, hz, legacyMainRules, portableMainRules } from '../src/ranking/run.ts';
 import { validProof } from './replay.mjs';
 
 const week = 7 * 86400_000;
@@ -83,7 +83,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
   }
   const classic = standings('world_best');
   const build = standings('world_best_build');
-  const standingsFor = ticketRules => ticketRules === buildMainRules ? build : classic;
+  const standingsFor = ticketRules => isBuildMainRules(ticketRules) ? build : classic;
   const getRun = db.prepare(`SELECT m.id,m.started,m.status,m.rules,m.seed,m.config,
     a.run_id IS NOT NULL AS admin_allowed,a.admin_rules,a.used_admin,a.public_test
     FROM main_runs m LEFT JOIN admin_test_runs a ON a.run_id=m.id WHERE m.id=? AND m.player_id=?`);
@@ -124,7 +124,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
   }
   const classicAdmin = adminStandings('classic', 'world_best', 'admin_test_best');
   const buildAdmin = adminStandings('build', 'world_best_build', 'admin_test_best_build');
-  const adminStandingFor = ticketRules => ticketRules === buildMainRules ? buildAdmin : classicAdmin;
+  const adminStandingFor = ticketRules => isBuildMainRules(ticketRules) ? buildAdmin : classicAdmin;
   const adminScope = scope => scope === 'build' ? buildAdmin : scope === 'classic' ? classicAdmin : null;
   const project = row => {
     if (!row) return null;
@@ -133,7 +133,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
   };
   function receipt(id, run) {
     if (run.status === 'reset') return badRun;
-    const onBuildBoard = run.rules === buildMainRules;
+    const onBuildBoard = isBuildMainRules(run.rules);
     const scope = onBuildBoard ? { board: 'build' } : {};
     if (run.used_admin) {
       if (!canAdmin(id)) return badRun;
@@ -205,7 +205,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
     if (!run) return badRun;
     if (run.status !== 'open') return receipt(id, run);
     const age = clock() - run.started;
-    if ((run.rules !== portableMainRules && run.rules !== legacyMainRules && run.rules !== buildMainRules) || age > week || !validProof(data) || data.ticks > (age + 2000) * hz / 1000) return badRun;
+    if ((run.rules !== portableMainRules && run.rules !== legacyMainRules && !isBuildMainRules(run.rules)) || age > week || !validProof(data) || data.ticks > (age + 2000) * hz / 1000) return badRun;
     const pending = active.get(id);
     if (pending?.runId === run.id) return pending.receipt;
     if (active.size >= 2 || pending) return { error: 'busy' };
@@ -251,7 +251,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
         const standing = standingsFor(run.rules);
         const previous = standing.best.get(id);
         const improved = result !== null && isRankingImprovement(result.score, previous?.score);
-        const globalBest = improved ? (run.rules === buildMainRules ? buildBoard(null).top[0] : standing.highest.get()) : null;
+        const globalBest = improved ? (isBuildMainRules(run.rules) ? buildBoard(null).top[0] : standing.highest.get()) : null;
         const worldRecord = improved && isRankingImprovement(result.score, globalBest?.score);
         if (improved) {
           standing.upsert.run(id, runId, result.score, result.level, result.shape, result.ms);

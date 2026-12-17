@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { UPGRADES, WEAPONS } from '../game/defs';
+import type { Choice } from '../game/engine';
 import { t, upgDesc, upgName, type Lang } from '../i18n';
 import './build-mode.css';
 
@@ -11,7 +12,9 @@ const text = {
     title: 'Сборка', empty: 'Пусто', slot: 'Слот', token: 'Жетон замены',
     ready: 'Жетон замены подобран', open: 'Заменить улучшение', close: 'Закрыть',
     dialog: 'Заменить улучшение',
-    instruction: 'Выбери одно улучшение. На его место встанет случайное новое улучшение 1-го ранга. Жетон потратится только после замены.',
+    instruction: 'Выбери, какое улучшение заменить. Старое останется, пока не выберешь новое.',
+    next: 'Показать варианты', choose: 'Выбери новое улучшение', back: 'Назад',
+    replacing: 'На замену', offerInfo: 'Новое улучшение начнётся с 1-го ранга. Нажми на карту, чтобы потратить жетон.',
     frozen: 'Бой на паузе, пока это окно открыто.',
     waiting: 'Сначала получи хотя бы одно улучшение.',
     replace: 'Заменить', cancel: 'Отмена',
@@ -21,13 +24,17 @@ const text = {
     title: 'Build', empty: 'Empty', slot: 'Slot', token: 'Replacement token',
     ready: 'Replacement token picked up', open: 'Replace upgrade', close: 'Close',
     dialog: 'Replace upgrade',
-    instruction: 'Choose one upgrade. A random new rank-one upgrade will take its place. The token is only spent if the replacement succeeds.',
+    instruction: 'Choose an upgrade to replace. It stays until you pick a new one.',
+    next: 'Show options', choose: 'Choose a new upgrade', back: 'Back',
+    replacing: 'Replacing', offerInfo: 'The new upgrade starts at rank one. Select a card to spend the token.',
     frozen: 'Combat is paused while this window is open.',
     waiting: 'Get an upgrade before using the token.',
     replace: 'Replace', cancel: 'Cancel',
     unavailable: 'Could not replace the upgrade. The token was not spent.',
   },
 } as const;
+
+const mobileSwap = { ru: 'Замена', en: 'Swap' } as const;
 
 const UPG_BY_ID = new Map(UPGRADES.map(def => [def.id, def]));
 const maximum = (slot: Slot) => slot.max ?? UPG_BY_ID.get(slot.id)?.max ?? slot.rank;
@@ -101,14 +108,15 @@ export function BuildHud({ lang, build, onOpen, open, triggerRef }: {
       <span className="sr-only" role="status">{x.ready}</span>
       <button ref={triggerRef} type="button" className="build-token" data-build-open disabled={!build.canReplace}
         aria-haspopup="dialog" aria-expanded={open} aria-label={x.open} title={build.canReplace ? x.token : x.waiting} onClick={onOpen}>
-        <TokenIcon /> <span>{x.open}</span>
+        <TokenIcon /> <span className="build-token-full">{x.open}</span>
+        <span className="build-token-short" aria-hidden="true">{mobileSwap[lang]}</span>
       </button>
     </>}
   </div>;
 }
 
-export function BuildReplacementDialog({ lang, build, onClose, onReplace, returnFocus }: {
-  lang: Lang; build: BuildView; onClose: () => void; onReplace: (id: string) => boolean | void;
+export function BuildReplacementDialog({ lang, build, onClose, onPreview, onReplace, returnFocus }: {
+  lang: Lang; build: BuildView; onClose: () => void; onPreview: (id: string) => readonly Choice[]; onReplace: (id: string, choice: number) => boolean;
   returnFocus?: HTMLElement | null | (() => HTMLElement | null);
 }) {
   const x = text[lang];
@@ -117,9 +125,20 @@ export function BuildReplacementDialog({ lang, build, onClose, onReplace, return
   const cancelRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(returnFocus);
   useLayoutEffect(() => { restoreFocus.current = returnFocus; }, [returnFocus]);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const [picked, setPicked] = useState('');
+  const [offers, setOffers] = useState<readonly Choice[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const selected = build.slots.some(slot => slot.id === picked) ? picked : '';
+  const selected = build.slots.find(slot => slot.id === picked);
+  const choose = (index: number) => {
+    if (!offers?.[index] || !selected || !build.canReplace) return;
+    if (!onReplace(selected.id, index)) setFailed(true);
+  };
+  useLayoutEffect(() => {
+    if (!offers) return;
+    if (dialogRef.current) dialogRef.current.scrollTop = 0;
+    headingRef.current?.focus({ preventScroll: true });
+  }, [offers]);
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -140,12 +159,13 @@ export function BuildReplacementDialog({ lang, build, onClose, onReplace, return
     };
   }, []);
 
-  return <dialog ref={dialogRef} className="build-replace" data-build-replace-dialog aria-labelledby={id + '-title'}
+  return <dialog ref={dialogRef} className={offers ? 'build-replace build-replace-offering' : 'build-replace'} data-build-replace-dialog aria-labelledby={id + '-title'}
     aria-describedby={id + '-instructions'}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}
     onKeyDown={event => {
       event.stopPropagation();
       if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+      if (offers && !event.repeat && /^[1-3]$/.test(event.key)) { event.preventDefault(); choose(Number(event.key) - 1); }
     }}
     onKeyUp={event => event.stopPropagation()}
     onPointerDown={event => event.stopPropagation()}
@@ -153,33 +173,55 @@ export function BuildReplacementDialog({ lang, build, onClose, onReplace, return
     onClick={event => event.stopPropagation()}>
     <header>
       <TokenIcon />
-      <h2 id={id + '-title'}>{x.dialog}</h2>
+      <h2 ref={headingRef} tabIndex={-1} id={id + '-title'}>{offers ? x.choose : x.dialog}</h2>
       <button type="button" className="build-cancel build-x" aria-label={x.close} onClick={onClose}>×</button>
     </header>
     <div id={id + '-instructions'} className="build-instructions">
-      <p>{x.instruction}</p>
+      <p>{offers ? x.offerInfo : x.instruction}</p>
       <p>{x.frozen}</p>
     </div>
-    <fieldset className="build-targets">
+    {offers && selected ? <>
+      <p className="build-replacing">{x.replacing}: <strong>{name(lang, selected)}</strong></p>
+      <div className="build-offers" data-build-offers>
+        {offers.map(({ def }, index) => (
+          <button type="button" className="build-offer" key={def.id} data-build-offer={def.id}
+            data-rarity={def.rarity} onClick={() => choose(index)}>
+            <span className="build-offer-icon"><UpgradeGlyph slot={{ id: def.id, rank: 1 }} /></span>
+            <span className="build-offer-info">
+              <small>{t(lang, 'rarity_' + def.rarity)} · {t(lang, 'lv')} 1/{def.max}</small>
+              <strong>{upgName(lang, def.id, def.name)}</strong>
+              <span>{buildUpgradeDescription(lang, def.id, def.desc)}</span>
+            </span>
+            <kbd aria-hidden="true">{index + 1}</kbd>
+          </button>
+        ))}
+      </div>
+    </> : <fieldset className="build-targets">
       <legend className="sr-only">{x.slot}</legend>
-      {build.slots.map((slot, index) => <label key={slot.id} className="build-target" data-selected={slot.id === selected}>
-        <input type="radio" name={id} value={slot.id} checked={slot.id === selected} data-build-target={slot.id}
+      {build.slots.map((slot, index) => <label key={slot.id} className="build-target" data-selected={slot.id === selected?.id}>
+        <input type="radio" name={id} value={slot.id} checked={slot.id === selected?.id} data-build-target={slot.id}
           onChange={() => { setPicked(slot.id); setFailed(false); }} />
         <UpgradeGlyph slot={slot} />
         <span><strong>{name(lang, slot)}</strong><small>{desc(lang, slot)}</small></span>
         <span className="build-target-rank">{x.slot} {index + 1}<br />{t(lang, 'lv')} {slot.rank}/{maximum(slot)}</span>
       </label>)}
-    </fieldset>
+    </fieldset>}
     {failed && <p className="build-error" role="alert">{x.unavailable}</p>}
     <footer>
+      {offers && <button className="build-cancel build-back" type="button" onClick={() => {
+        setOffers(null); setFailed(false);
+        queueMicrotask(() => dialogRef.current?.querySelector<HTMLElement>('[data-build-confirm]')?.focus());
+      }}>{x.back}</button>}
       <button ref={cancelRef} className="build-cancel" type="button" onClick={onClose}>{x.cancel}</button>
-      <button className="build-confirm" type="button" data-build-confirm disabled={!selected || !build.canReplace}
+      {!offers && <button className="build-confirm" type="button" data-build-confirm disabled={!selected || !build.canReplace}
         onClick={() => {
           if (!selected || !build.canReplace) return;
-          if (onReplace(selected) === false) setFailed(true);
+          const choices = onPreview(selected.id);
+          setFailed(choices.length === 0);
+          if (choices.length) setOffers(choices);
         }}>
-        {x.replace}
-      </button>
+        {x.next}
+      </button>}
     </footer>
   </dialog>;
 }

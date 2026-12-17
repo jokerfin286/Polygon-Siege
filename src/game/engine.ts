@@ -9,7 +9,7 @@ import {
 } from './defs.ts';
 import { FX } from './fx.ts';
 import { winterMath } from './winterMath.ts';
-import { adminTestRules, buildMainRules, buildSlotLimit, portableMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
+import { adminTestRules, buildMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, portableMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
 import { sfx } from './sfx.ts';
 import { savePendingResult, settleResult, type RunResult } from './storage.ts';
 import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
@@ -202,6 +202,9 @@ export class Game {
   mods: Record<string, number> = {};
   owned: Record<string, number> = {};
   private buildMode = false;
+  private choiceReplacement = false;
+  private buildOfferSeed = 0;
+  private buildTokenSerial = 0;
   private buildSlots: string[] = [];
   private buildStartMods: Record<string, number> = {};
   private buildTokenHeld = false;
@@ -443,8 +446,11 @@ export class Game {
   private winterCasts = 0;
 
   reset(ticket?: Ticket, winter = false, modifier?: WinterModifier, enableGuestBuild = false) {
-    this.portableMain = !winter && (ticket?.rules === portableMainRules || ticket?.rules === buildMainRules);
-    this.buildMode = !winter && (ticket ? ticket.rules === buildMainRules : enableGuestBuild);
+    this.portableMain = !winter && (ticket?.rules === portableMainRules || isBuildMainRules(ticket?.rules));
+    this.buildMode = !winter && (ticket ? isBuildMainRules(ticket.rules) : enableGuestBuild);
+    this.choiceReplacement = this.buildMode && (!ticket || ticket.rules === buildMainRules);
+    this.buildOfferSeed = ticket?.seed ?? (this.choiceReplacement ? Math.floor(Math.random() * 0x100000000) : 0);
+    this.buildTokenSerial = 0;
     this.buildSlots = [];
     this.buildTokenHeld = false;
     this.buildTokenDrop = null;
@@ -700,14 +706,41 @@ export class Game {
   // Stable slot ordinals let replay encode the clicked slot, not a chosen random result.
   buildCardId(slot: number): string | undefined { return this.buildSlots[slot]; }
 
-  replaceBuildCard(id: string): boolean {
+  buildReplacementChoices(id: string): Choice[] {
+    const slot = this.buildSlots.indexOf(id);
+    if (!this.choiceReplacement || this.phase !== 'playing' || !this.buildTokenHeld || slot < 0) return [];
+    const candidates = this.availableChoices(id);
+    const picked: Choice[] = [];
+    // A separate deterministic draw leaves combat RNG alone. Reopening or
+    // going back cannot reroll an unchanged build with the same token.
+    let seed = this.buildOfferSeed ^ Math.imul(this.buildTokenSerial, 0x85ebca6b) ^ Math.imul(slot + 1, 0xc2b2ae35);
+    while (candidates.length && picked.length < buildOfferSize) {
+      let n = seed = (seed + 0x6d2b79f5) | 0;
+      n = Math.imul(n ^ n >>> 15, n | 1);
+      n ^= n + Math.imul(n ^ n >>> 7, n | 61);
+      const sample = ((n ^ n >>> 14) >>> 0) / 4294967296;
+      picked.push(candidates.splice(Math.floor(sample * candidates.length), 1)[0]);
+    }
+    return picked;
+  }
+
+  replaceBuildCard(id: string, choice?: number): boolean {
     if (!this.buildMode || this.phase !== 'playing' || !this.buildTokenHeld) return false;
     const slot = this.buildSlots.indexOf(id);
     const outgoing = buildDefinitions.get(id);
     if (slot < 0 || !outgoing) return false;
-    const candidates = this.availableChoices(id);
-    if (!candidates.length) return false;
-    const next = candidates[Math.floor(this.random() * candidates.length)].def;
+    let next: UpgDef;
+    if (this.choiceReplacement) {
+      if (choice === undefined || !Number.isInteger(choice) || choice < 0 || choice >= buildOfferSize) return false;
+      const selected = this.buildReplacementChoices(id)[choice];
+      if (!selected) return false;
+      next = selected.def;
+    } else {
+      if (choice !== undefined) return false;
+      const candidates = this.availableChoices(id);
+      if (!candidates.length) return false;
+      next = candidates[Math.floor(this.random() * candidates.length)].def;
+    }
     this.buildTokenHeld = false;
     this.buildSlots.splice(slot, 1);
     delete this.owned[id];
@@ -2273,6 +2306,7 @@ export class Game {
     const drop = this.buildTokenDrop;
     if (!drop || (this.px - drop.x) ** 2 + (this.py - drop.y) ** 2 > (this.pr + BUILD_TOKEN_RADIUS) ** 2) return;
     this.buildTokenHeld = true;
+    this.buildTokenSerial++;
     this.buildTokenDrop = null;
     this.fx.ring(drop.x, drop.y, 8, 41, 0.35, 3, '#a78bfa');
     this.push();

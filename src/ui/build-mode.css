@@ -131,3 +131,87 @@
   .build-hud .build-slot-name { display: none; } /* Slot aria-label retains the full name and rank. */
   .build-token { max-width: 100%; }
 }
+
+/* The second step uses the same rarity and rank cues as a level-up. */
+.build-replace-offering { width: min(810px, calc(100vw - 24px)); }
+.build-replacing { margin-bottom: 8px; color: #c9bcf6; font-size: 13px; overflow-wrap: anywhere; }
+.build-offers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.build-replace .build-offer {
+  --offer-accent: #d3deed;
+  position: relative; display: flex; flex-direction: column; align-items: flex-start;
+  gap: 8px; min-width: 0; min-height: 132px; padding: 12px; text-align: left;
+  border-color: color-mix(in srgb, var(--offer-accent) 48%, #253552);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--offer-accent) 12%, #162039), #0c1527);
+  color: #edf5ff;
+}
+.build-replace .build-offer[data-rarity="1"] { --offer-accent: #83e7ff; }
+.build-replace .build-offer[data-rarity="2"] { --offer-accent: #cab0ff; }
+.build-replace .build-offer[data-rarity="3"] { --offer-accent: #ffce86; }
+.build-replace .build-offer:hover { border-color: var(--offer-accent); }
+.build-offer-icon {
+  display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 9px;
+  color: var(--offer-accent); background: #070d1d99; border: 1px solid currentColor;
+}
+.build-offer-icon .build-slot-glyph { color: inherit; font-size: 19px; }
+.build-offer-info { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.build-offer-info small { font-size: 10px; font-weight: 750; color: var(--offer-accent); }
+.build-offer-info strong { font-size: 15px; line-height: 1.15; }
+.build-offer-info > span { color: #c5d3e6; font-size: 12px; line-height: 1.35; }
+.build-offer kbd { position: absolute; top: 12px; right: 12px; color: #a7bdd4; font-size: 11px; }
+.build-replace .build-back { margin-inline-end: auto; }
+@media (max-width: 580px) {
+  .build-offers { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .build-replace .build-offer { flex-direction: row; align-items: center; min-height: 62px; padding: 8px; }
+  .build-offer-icon { width: 34px; height: 34px; }
+}
+@media (pointer: coarse) { .build-offer kbd { display: none; } }
+@media (max-height: 430px) and (pointer: coarse) {
+  .build-replace { max-height: calc(100dvh - 16px); }
+  .build-replace .build-offer { min-height: 108px; }
+}
+
+.build-token-short, .build-summary-paused { display: none; }
+
+/* Touch phones (including landscape) and narrow browser viewports share the
+   same controls. Keep the token beside the dash, outside the weapon strip
+   and the left-hand movement area. */
+@media (max-width: 600px), (pointer: coarse) and (max-width: 1120px) {
+  :root {
+    --battle-controls-right: max(16px, env(safe-area-inset-right, 0px));
+    --battle-controls-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    --battle-dash-size: 56px;
+  }
+  .game-dash.game-dash {
+    right: var(--battle-controls-right);
+    bottom: var(--battle-controls-bottom);
+    width: var(--battle-dash-size);
+    height: var(--battle-dash-size);
+  }
+  .build-hud {
+    inset: auto calc(var(--battle-controls-right) + var(--battle-dash-size) + 10px)
+      calc(var(--battle-controls-bottom) + 6px) auto;
+    width: max-content;
+  }
+  .build-hud .build-summary, .build-token-full, .build-summary-inline, .game-pause-key { display: none; }
+  .build-token-short { display: inline; }
+  .build-hud .build-token { max-width: none; padding-inline: 9px; }
+  .game-pause {
+    padding: max(10px, env(safe-area-inset-top, 0px))
+      max(10px, env(safe-area-inset-right, 0px))
+      max(10px, env(safe-area-inset-bottom, 0px))
+      max(10px, env(safe-area-inset-left, 0px));
+  }
+  .game-pause-panel { padding: clamp(12px, 4vw, 18px); overscroll-behavior: contain; }
+  .build-summary-paused {
+    display: block;
+    margin-top: 12px;
+    padding: 10px;
+    border: 1px solid #7698bd66;
+    border-radius: 12px;
+    background: #101b2c;
+  }
+  .build-summary-paused .build-heading { margin-bottom: 7px; color: #e3f0ff; font-size: 13px; }
+  .build-summary-paused .build-slots { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .build-summary-paused .build-slots li { min-height: 34px; padding: 4px; gap: 4px; }
+  .build-summary-paused .build-slot-name { font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
+}
