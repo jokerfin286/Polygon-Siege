@@ -226,8 +226,8 @@ export function HighScores({ lang, scores, highlight = -1 }: { lang: Lang; score
 
 /* ------------------------------------------------------- */
 
-export function LevelUpScreen({ lang, st, onPick, onReroll, onQuit }: {
-  lang: Lang; st: PublicState; onPick: (k: string) => void; onReroll: () => void; onQuit: () => void;
+export function LevelUpScreen({ lang, st, onPick, onKeepCore, onReroll, onQuit }: {
+  lang: Lang; st: PublicState; onPick: (k: string) => void; onKeepCore: () => void; onReroll: () => void; onQuit: () => void;
 }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -291,6 +291,15 @@ export function LevelUpScreen({ lang, st, onPick, onReroll, onQuit }: {
           );
         })}
       </div>
+      {st.choices.some(c => c.def.kind === 'shape') && (
+        <button
+          type="button"
+          onClick={onKeepCore}
+          className="mt-4 min-h-11 shrink-0 rounded-xl border border-cyan-300/35 bg-cyan-400/10 px-5 py-2 text-sm font-bold text-cyan-100 transition hover:bg-cyan-400/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+        >
+          {t(lang, 'keepCore')}
+        </button>
+      )}
       <button
         onClick={onReroll}
         disabled={st.rerolls <= 0}

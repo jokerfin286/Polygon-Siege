@@ -688,14 +688,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (pointer !== null && canvas?.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
   }, []);
 
-  const pick = useCallback((k: string) => {
-    const g = gameRef.current;
+  const afterLevelChoice = useCallback((g: Game) => {
     const run = log.current;
-    if (!g || g.phase !== 'levelup') return;
-    const index = g.choices.findIndex(c => c.key === k);
-    if (index < 0) return;
-    run?.record(command.pick + index);
-    g.pick(k);
     if (!run || adminUpgradeRun.current !== run.runId) return;
     const nextPhase = g.phase as PublicState['phase'];
     if (nextPhase === 'levelup') return; // Finish a queued chain first.
@@ -705,8 +699,23 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     overlayRef.current = true;
     setAdminFocusRoll(true);
     setAdminOpen(true);
-    g.pause(); // Same callback as pick: no gameplay frame can advance.
+    g.pause(); // No gameplay frame can advance before the admin panel reopens.
   }, [clearAdminInput, cloud]);
+  const pick = useCallback((key: string) => {
+    const g = gameRef.current;
+    if (!g || g.phase !== 'levelup') return;
+    const index = g.choices.findIndex(c => c.key === key);
+    if (index < 0) return;
+    log.current?.record(command.pick + index);
+    g.pick(key);
+    afterLevelChoice(g);
+  }, [afterLevelChoice]);
+  const keepCore = useCallback(() => {
+    const g = gameRef.current;
+    if (!g?.keepCore()) return;
+    log.current?.record(command.keepCore);
+    afterLevelChoice(g);
+  }, [afterLevelChoice]);
   const reroll = useCallback(() => {
     const g = gameRef.current;
     if (g?.phase === 'levelup' && g.rerolls > 0) { log.current?.record(command.reroll); g.reroll(); }
@@ -956,7 +965,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         <ShopModal lang={lang} meta={meta} signedIn={!!cloud} onReset={resetShop} onPrestige={updatePrestige} onAppearance={updateAppearance} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
       )}
       {st.phase === 'clear' && <CampaignClearScreen lang={lang} st={st} onContinue={continueEndless} onQuit={quit} />}
-      {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onReroll={reroll} onQuit={quit} />}
+      {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onKeepCore={keepCore} onReroll={reroll} onQuit={quit} />}
       {adminPanel}
       {st.phase === 'paused' && !guideOpen && !adminOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
       {adminMenuOpen && st.phase === 'menu' && adminAccount?.enabled && <AdminMenu lang={lang} eligible balance={meta.coins}

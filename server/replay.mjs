@@ -34,6 +34,7 @@ function apply(game, code, adminAllowed, tick, rules) {
     if (!choice) return false;
     game.pick(choice.key);
   } else if (code === command.reroll && game.phase === 'levelup' && game.rerolls > 0) game.reroll();
+  else if (code === command.keepCore) return game.keepCore();
   else if (code === command.endless && game.phase === 'clear') game.continueEndless();
   else if (code >= command.replaceBuild && code < command.replaceBuild + buildSlotLimit) {
     if (rules !== buildMainRules || game.phase !== 'playing') return false;

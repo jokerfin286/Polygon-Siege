@@ -797,8 +797,19 @@ export class Game {
     const c = this.choices.find((x) => x.key === key);
     if (!c) return;
     this.applyUpgrade(c.def);
-    this.choices = [];
     sfx.buy();
+    this.finishLevelChoice();
+  }
+
+  keepCore(): boolean {
+    if (this.phase !== 'levelup' || !this.choices.some(c => c.def.kind === 'shape')) return false;
+    sfx.select();
+    this.finishLevelChoice();
+    return true;
+  }
+
+  private finishLevelChoice() {
+    this.choices = [];
     if (this.pendingLevels > 0 && this.availableChoices().length > 0) {
       this.pendingLevels--;
       this.rollChoices();

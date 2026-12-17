@@ -10,20 +10,28 @@ import { createApi } from '../server/api.mjs';
 import { headlessGame, replay } from '../server/replay.mjs';
 import { buildStartConfig } from '../src/game/meta.ts';
 import { blankProgress } from '../src/account/progress.ts';
-import { buildMainRules, rules, RunLog, command } from '../src/ranking/run.ts';
+import { buildMainRules, rules, RunLog, command, radix } from '../src/ranking/run.ts';
 
-function play(ticket) {
+function play(ticket, keepCore = false) {
   const game = headlessGame();
   const log = new RunLog(ticket);
-  let result;
+  let result, skipped = false;
   game.onResult = outcome => { result = outcome; };
   game.applyMeta(ticket.config);
   game.reset(ticket);
   for (let frame = 0; frame < 36000 && !result; frame++) {
     if (game.phase === 'levelup') {
       assert.ok(game.choices.length > 0);
-      log.record(command.pick);
-      game.pick(game.choices[0].key);
+      if (keepCore && !skipped && game.choices.some(c => c.def.kind === 'shape')) {
+        const previous = game.shapeId;
+        assert.equal(game.keepCore(), true);
+        log.record(command.keepCore);
+        assert.equal(game.shapeId, previous);
+        skipped = true;
+      } else {
+        log.record(command.pick);
+        game.pick(game.choices[0].key);
+      }
     }
     if (game.phase === 'clear') game.leaveRun();
     if (frame % 120 === 40) {
@@ -34,8 +42,14 @@ function play(ticket) {
     log.frame(game, 1 / 60);
   }
   assert.ok(result?.score > 0);
+  if (keepCore && !skipped) return null;
   const proof = log.proof(result);
   assert.deepEqual(replay(ticket, ticket.config, proof), proof.outcome);
+  if (keepCore) {
+    // Declining the offer only works at that exact point in the simulation.
+    assert.ok(proof.actions.some(action => action % radix === command.keepCore));
+    assert.equal(replay(ticket, ticket.config, { ...proof, actions: [command.keepCore, ...proof.actions] }), null);
+  }
   return proof;
 }
 
@@ -85,7 +99,7 @@ test('Issued v2 and v3 tickets verify independently, including old ticket finish
   assert.equal(archived.rules, rules);
   assert.equal(candidate.rules, buildMainRules);
   assert.equal(candidate.adminAllowed, undefined);
-  const [oldProof, archivedProof, newProof] = [existing, archived, candidate].map(play);
+  const [oldProof, archivedProof, newProof] = [existing, archived, candidate].map(ticket => play(ticket));
   now += 1_000_000;
   const publish = proof => player('runs/finish', { userId: user.id, mode: 'main', ...proof });
   const accepted = await publish(oldProof);
@@ -109,4 +123,12 @@ test('Issued v2 and v3 tickets verify independently, including old ticket finish
   assert.equal((await player('leaderboard')).mine.score, Math.max(oldProof.outcome.score, archivedProof.outcome.score));
   assert.deepEqual(await player('leaderboard', { board: 'build' }), newSnapshot);
   assert.deepEqual(await publish(newProof), newResult, 'retries read only their own partition');
+});
+
+test('A natural ranked run can keep its core and replay with exact results', () => {
+  const progress = blankProgress();
+  progress.meta.upgrades = { s_hp: 8, s_dmg: 8, s_regen: 6, s_rate: 6, s_armor: 5, s_xp: 6, s_pickup: 5 };
+  const config = buildStartConfig(progress.meta);
+  const ticket = { runId: 'keep-core-ranked', seed: 1, rules: buildMainRules, config };
+  assert.ok(play(ticket, true), 'a real core offer was declined');
 });

@@ -110,6 +110,7 @@ const EN: Dict = {
   // level up
   levelN: 'LEVEL {n}',
   evolve: 'EVOLVE',
+  keepCore: 'Keep current core',
   reroll: '⟳ REROLL',
   rerollEmpty: 'NO REROLLS — BUY IN ARMORY',
   kind_stat: 'UPGRADE',
@@ -291,6 +292,7 @@ const RU: Dict = {
 
   levelN: 'УРОВЕНЬ {n}',
   evolve: 'ЭВОЛЮЦИЯ',
+  keepCore: 'Оставить текущее ядро',
   reroll: '⟳ ПЕРЕБРОС',
   rerollEmpty: 'НЕТ ЖЕТОНОВ — КУПИ В АРСЕНАЛЕ',
   kind_stat: 'УЛУЧШЕНИЕ',

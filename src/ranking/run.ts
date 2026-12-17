@@ -13,7 +13,7 @@ export const hz = 60;
 export const maxTicks = 12 * 3600 * hz;
 export const maxInputs = 300_000;
 export const radix = 4096;
-export const command = { dash: 4000, pick: 4001, reroll: 4004, endless: 4005, replaceBuild: 4052 } as const;
+export const command = { dash: 4000, pick: 4001, reroll: 4004, endless: 4005, replaceBuild: 4052, keepCore: 4058 } as const;
 
 // A server-issued capability is never read from a submitted proof. Version 1
 // below reserves an independent action namespace, leaving ordinary codes intact.

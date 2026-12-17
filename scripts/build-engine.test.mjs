@@ -203,3 +203,37 @@ test('Mine Layer rank four lays more mines on the same route only under build ru
 function closeEnough(value, expected) {
   return Math.abs(value - expected) < 1 / 60 + 1e-8;
 }
+
+test('Keeping a core preserves the equipped build and consumes only the current offer', () => {
+  for (const winter of [false, true]) {
+    const [g] = setup(ticket, winter);
+    add(g, 'shape_square', 'hp', 'wslot', 'w_laser');
+    const before = () => ({
+      shape: g.shapeId, weapons: [...g.weapons], owned: { ...g.owned },
+      hp: g.hp, rerolls: g.rerolls, points: g.score, slots: [...g.buildSlots],
+    });
+    const original = before();
+    assert.equal(g.keepCore(), false);
+    g.phase = 'levelup';
+    g.choices = g.availableChoices().filter(c => c.def.kind !== 'shape').slice(0, 3);
+    const regular = g.choices;
+    assert.equal(g.keepCore(), false);
+    assert.equal(g.choices, regular);
+    const core = g.availableChoices().find(c => c.def.kind === 'shape');
+    assert.ok(core);
+    g.choices = [core, ...regular.slice(0, 2)];
+    g.pendingLevels = 1;
+    g.level = 8;
+    assert.equal(g.keepCore(), true);
+    assert.equal(g.phase, 'levelup', 'another earned reward is still offered');
+    assert.equal(g.pendingLevels, 0);
+    assert.ok(g.choices.length > 0);
+    assert.deepEqual(before(), original);
+    g.choices = [core];
+    assert.equal(g.keepCore(), true);
+    assert.equal(g.phase, 'playing');
+    assert.deepEqual(g.choices, []);
+    assert.deepEqual(before(), original);
+    assert.equal(g.keepCore(), false);
+  }
+});
