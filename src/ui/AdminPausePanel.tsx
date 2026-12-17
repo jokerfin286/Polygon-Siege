@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { Lang } from '../i18n';
 import './admin-pause.css';
 
@@ -17,31 +17,65 @@ type Props = {
   onFinishTest: () => void;
   finishDisabled?: boolean;
   message?: string;
+  onClose: () => void;
+  returnFocus?: HTMLElement | null;
 };
 
 const copy = {
-  ru: { header: 'Панель тестирования', notice: 'Использование тестовых настроек исключает забег из обычного мирового рейтинга.',
+  ru: { header: 'Панель тестирования', close: 'Закрыть панель тестирования',
+    notice: 'Настройки действуют в текущем забеге. Публикацию можно изменить до завершения.',
     active: 'Тестовый забег', immortal: 'Бессмертие', oneHit: 'Убивать с одного удара',
     multiplier: 'Множитель очков', boss: 'Босс', random: 'Случайный босс', spawn: 'Вызвать босса',
     roll: 'Случайное улучшение бесплатно', visibility: 'Публикация тестового забега',
-    private: 'Админский · не публикуется', public: 'Обычный · с пометкой «Тест»', finish: 'Завершить тестовый забег',
-    separate: 'По умолчанию не публикуется. Тестовый результат не заменяет подтверждённый рекорд.' },
-  en: { header: 'Testing controls', notice: 'Using testing controls excludes this run from the regular world leaderboard.',
+    private: 'Админский · не публикуется', public: 'Обычный · публикуется', finish: 'Завершить тестовый забег',
+    separate: 'По умолчанию результат не публикуется.' },
+  en: { header: 'Testing controls', close: 'Close testing controls',
+    notice: 'Settings apply to this run. You can change visibility until the run ends.',
     active: 'Test run', immortal: 'Invulnerability', oneHit: 'One-hit defeat',
     multiplier: 'Score multiplier', boss: 'Boss', random: 'Random boss', spawn: 'Spawn boss',
     roll: 'Roll a free upgrade', visibility: 'Test run visibility',
-    private: 'Admin · private', public: 'Normal · marked as test', finish: 'Finish test run',
-    separate: 'Private by default. Test results never replace verified records.' },
+    private: 'Admin · private', public: 'Normal · published', finish: 'Finish test run',
+    separate: 'This run is private by default.' },
 } as const;
 
-export function AdminPausePanel({ lang, eligible, state, bosses, onChange, onSpawnBoss, onRollUpgrade, onFinishTest, finishDisabled, message, busy }: Props) {
+export function AdminPausePanel({ lang, eligible, state, bosses, onChange, onSpawnBoss, onRollUpgrade, onFinishTest, finishDisabled, message, busy, onClose, returnFocus }: Props) {
   const x = copy[lang];
   const id = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const [selected, setSelected] = useState('');
   const boss = bosses.some(entry => entry.id === selected) ? selected : '';
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!eligible || !dialog) return;
+    const previouslyFocused = document.activeElement;
+    if (!dialog.open) dialog.showModal();
+    closeRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (dialog.open) dialog.close();
+      const target = returnFocus ?? previouslyFocused;
+      if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true });
+    };
+  }, [eligible, returnFocus]);
   if (!eligible) return null;
-  return <details className="ps-admin-pause">
-    <summary>{x.header}{state.usedAdmin && <span className="ps-admin-pause-tag" role="status">{x.active}</span>}</summary>
+  return <dialog ref={dialogRef} className="ps-admin-pause" aria-labelledby={id + '-title'}
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}
+    onKeyDown={event => {
+      event.stopPropagation();
+      if (event.key === 'Escape' && !(event.target instanceof HTMLSelectElement)) {
+        event.preventDefault();
+        onClose();
+      }
+    }}
+    onKeyUp={event => event.stopPropagation()}
+    onPointerDown={event => event.stopPropagation()}
+    onPointerUp={event => event.stopPropagation()}
+    onClick={event => event.stopPropagation()}>
+    <header className="ps-admin-pause-head">
+      <h2 id={id + '-title'}>{x.header}</h2>
+      <button ref={closeRef} type="button" className="ps-admin-pause-close" aria-label={x.close} onClick={onClose}>×</button>
+    </header>
+    {state.usedAdmin && <span className="ps-admin-pause-tag" role="status">{x.active}</span>}
     <p>{x.notice}</p>
     <fieldset disabled={busy}>
       <legend className="sr-only">{x.header}</legend>
@@ -83,5 +117,5 @@ export function AdminPausePanel({ lang, eligible, state, bosses, onChange, onSpa
       {state.usedAdmin && <button type="button" className="ps-admin-pause-roll" disabled={finishDisabled} onClick={onFinishTest}>{x.finish}</button>}
     </fieldset>
     <p role="status" className="ps-admin-pause-feedback">{message}</p>
-  </details>;
+  </dialog>;
 }

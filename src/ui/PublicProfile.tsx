@@ -2,7 +2,6 @@ import { useId, useLayoutEffect, useRef } from 'react';
 import type { PublicProfileDetails } from '../account/public-profile';
 import { ProfileAwards } from '../ProfileAwards';
 import { TitleText } from '../TitleText';
-import { TestRunBadge } from './TestRunBadge';
 import { SHAPES } from '../game/defs';
 import { shapeName, type Lang } from '../i18n';
 import './public-profile.css';
@@ -14,7 +13,6 @@ export type PublicProfileEntry = {
   shape: string;
   level: number;
   ms: number;
-  test?: true;
 };
 
 type Props = {
@@ -40,8 +38,7 @@ const copy = {
     runs: 'Лучшие опубликованные забеги', runsNote: 'Из личной истории игрока, не подтверждение рейтинга.',
     runsEmpty: 'Нет опубликованных забегов.', columns: ['Дата', 'Очки', 'Форма', 'Ур.', 'Время'],
     admin: 'Админ', creator: 'Создатель', beta: 'Beta', winter: 'Хранитель зимы',
-    testRank: 'Место в списке', testScore: 'Тестовый результат',
-    rank: 'Место в мире', score: 'Подтверждённый рекорд', shape: 'Форма', level: 'Уровень', duration: 'Время забега',
+    rank: 'Место в мире', score: 'Очки в рейтинге', shape: 'Форма', level: 'Уровень', duration: 'Время забега',
   },
   en: {
     title: 'Public profile', close: 'Close public profile', done: 'Done',
@@ -51,8 +48,7 @@ const copy = {
     runs: 'Best shared runs', runsNote: 'From the player’s personal history, not verified leaderboard results.',
     runsEmpty: 'No shared runs.', columns: ['Date', 'Score', 'Shape', 'Lv.', 'Time'],
     admin: 'Admin', creator: 'Creator', beta: 'Beta', winter: 'Winter Guardian',
-    testRank: 'List position', testScore: 'Test score',
-    rank: 'World rank', score: 'Verified best score', shape: 'Shape', level: 'Level', duration: 'Run time',
+    rank: 'World rank', score: 'Leaderboard score', shape: 'Shape', level: 'Level', duration: 'Run time',
   },
 } as const;
 
@@ -167,7 +163,7 @@ export function PublicProfile({
     </div>
 
     {entry ? <>
-      <h3 className="ps-public-profile-name"><TitleText variant={nameVariant}><bdi>{entry.name}</bdi></TitleText>{entry.test === true && <span className="ms-2"><TestRunBadge lang={lang} /></span>}</h3>
+      <h3 className="ps-public-profile-name"><TitleText variant={nameVariant}><bdi>{entry.name}</bdi></TitleText></h3>
       {title && <p className="ps-public-profile-title">
         {title === 'winter' ? <>
           <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round">
@@ -176,8 +172,8 @@ export function PublicProfile({
         </> : <TitleText variant={title}>{c[title]}</TitleText>}
       </p>}
       <dl className="ps-public-profile-metrics">
-        <div><dt>{entry.test === true ? c.testRank : c.rank}</dt><dd>{Number.isFinite(entry.rank) ? '#' + format(entry.rank) : '—'}</dd></div>
-        <div><dt>{entry.test === true ? c.testScore : c.score}</dt><dd>{format(entry.score)}</dd></div>
+        <div><dt>{c.rank}</dt><dd>{Number.isFinite(entry.rank) ? '#' + format(entry.rank) : '—'}</dd></div>
+        <div><dt>{c.score}</dt><dd>{format(entry.score)}</dd></div>
       </dl>
       <dl className="ps-public-profile-run">
         <div><dt>{c.shape}</dt><dd style={{ color: form?.color }}>{form ? shapeName(lang, entry.shape, form.name) : '—'}</dd></div>

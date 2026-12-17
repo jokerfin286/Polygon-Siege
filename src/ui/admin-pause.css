@@ -1,21 +1,54 @@
 .ps-admin-pause {
-  margin-block: 1rem;
-  padding: .6rem .75rem;
-  border: 1px solid #554b76;
-  border-radius: .75rem;
+  position: fixed;
+  inset: max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)) auto auto;
+  box-sizing: border-box;
+  inline-size: min(25rem, calc(100vw - 1.5rem));
+  max-block-size: calc(100dvh - 1.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: .7rem .85rem;
+  border: 1px solid #6b5b95;
+  border-radius: .9rem;
   background: #100e24;
   color: #e4d8ff;
+  color-scheme: dark;
+  box-shadow: 0 .75rem 2.5rem #05030dd9;
   font-size: .875rem;
   text-align: start;
 }
-.ps-admin-pause summary {
+.ps-admin-pause::backdrop { background: #05051154; }
+.ps-admin-pause-head {
+  position: sticky;
+  inset-block-start: -.7rem;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+  padding-block: .2rem;
+  background: #100e24;
+}
+.ps-admin-pause-head h2 { margin: 0; font-size: 1.06rem; font-weight: 750; }
+.ps-admin-pause .ps-admin-pause-close {
+  flex: none;
+  min-inline-size: 44px;
   min-block-size: 44px;
-  padding-block: .6rem;
-  cursor: pointer;
-  font-weight: 750;
+  padding: 0;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+@media (max-width: 480px) {
+  .ps-admin-pause {
+    inset: auto max(.5rem, env(safe-area-inset-right)) max(.5rem, env(safe-area-inset-bottom)) max(.5rem, env(safe-area-inset-left));
+    inline-size: auto;
+    max-inline-size: none;
+    max-block-size: min(82dvh, calc(100dvh - 1rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
 }
 .ps-admin-pause-tag {
-  margin-inline-start: .55rem;
+  display: inline-block;
   padding: .15rem .4rem;
   border: 1px solid #b797e9;
   border-radius: 999px;
@@ -47,7 +80,7 @@
 .ps-admin-pause button:not(:disabled) { cursor: pointer; }
 .ps-admin-pause select:disabled,.ps-admin-pause button:disabled { opacity: .7; }
 .ps-admin-pause input[type="checkbox"] { inline-size: 1rem; block-size: 1rem; flex: none; accent-color: #bf9cf3; }
-.ps-admin-pause :is(summary, select, button, input):focus-visible { outline: 2px solid #dac1ff; outline-offset: 3px; }
+.ps-admin-pause :is(select, button, input):focus-visible { outline: 2px solid #dac1ff; outline-offset: 3px; }
 .ps-admin-pause-boss { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .55rem; }
 .ps-admin-pause-boss label { flex: 1 1 12rem; }
 .ps-admin-pause-boss select { flex: 1; }

@@ -78,6 +78,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const currentRankedRun = useRef<string | null>(null);
   const [rankStatus, setRankStatus] = useState<RankStatus | null>(null);
   const [adminActionFailed, setAdminActionFailed] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const adminButton = useRef<HTMLButtonElement>(null);
   const [menuWorldRecord, setMenuWorldRecord] = useState(false);
   const [boardRevision, setBoardRevision] = useState(0);
   const [submissions] = useState(() => cloud ? new Submissions(cloud.user.id, (status, runId) => {
@@ -161,7 +163,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [guideOpen, setGuideOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const overlayRef = useRef(false);
-  overlayRef.current = choosingMode || shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
+  overlayRef.current = adminOpen || choosingMode || shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
   const [lang, setLang] = useState<Lang>(() => loadLang());
   const metaRef = useRef<Meta>(meta);
   metaRef.current = meta;
@@ -318,8 +320,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
     /* ---- keyboard ---- */
     const kd = (e: KeyboardEvent) => {
-      if (overlayRef.current || (g.phase === 'paused' && e.target instanceof Element &&
-          e.target.closest('.ps-admin-pause'))) return;
+      if (overlayRef.current || (e.target instanceof Element && e.target.closest('[data-admin-hud]'))) return;
       const physical: Record<string, string> = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd', KeyP: 'p', KeyM: 'm' };
       const k = physical[e.code] || e.key.toLowerCase();
       if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
@@ -456,6 +457,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     setHighlight(-1);
     setRecovered(null);
     setAdminActionFailed(false);
+    setAdminOpen(false);
     setWinterRun(winter);
     setWinterWon(false);
     setWinterClaim(null);
@@ -549,10 +551,36 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   }, []);
   const dash = useCallback(() => { gameRef.current?.tryDash(); }, []);
 
+  const clearAdminInput = useCallback(() => {
+    const g = gameRef.current;
+    if (g) { g.keys.clear(); g.touchActive = false; g.wantDash = false; }
+    const pointer = ptrId.current;
+    ptrId.current = null;
+    const canvas = canvasRef.current;
+    if (pointer !== null && canvas?.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+  }, []);
+
+  const openAdmin = useCallback(() => {
+    const g = gameRef.current;
+    if (!g?.adminAllowed || g.winterMode || g.phase !== 'playing' || !cloud || !log.current || overlayRef.current) return;
+    clearAdminInput();
+    overlayRef.current = true;
+    setAdminActionFailed(false);
+    setAdminOpen(true);
+    g.pause();
+  }, [clearAdminInput, cloud]);
+
+  const closeAdmin = useCallback(() => {
+    clearAdminInput();
+    setAdminOpen(false);
+    const g = gameRef.current;
+    if (g?.phase === 'paused' && !document.hidden) g.resume();
+  }, [clearAdminInput]);
+
   const runAdminAction = useCallback((action: AdminTestAction) => {
     const g = gameRef.current;
     const run = log.current;
-    if (!g?.adminAllowed || !run || g.phase !== 'paused' || g.winterMode || !cloud) return;
+    if (!adminOpen || !g?.adminAllowed || !run || g.phase !== 'paused' || g.winterMode || !cloud) return;
     const wasTest = g.usedAdminTest;
     const ok = run.adminAction(g, action);
     if (ok && !wasTest && g.usedAdminTest) {
@@ -562,7 +590,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       submissions?.forgetCheckpoint(run.runId);
     }
     setAdminActionFailed(!ok);
-  }, [cloud, submissions]);
+    if (ok && g.phase !== 'paused') setAdminOpen(false);
+  }, [adminOpen, cloud, submissions]);
 
   const changeAdminState = (patch: Partial<Omit<AdminPauseState, 'usedAdmin'>>) => {
     if (patch.immortal !== undefined) runAdminAction({ kind: 'immortality', enabled: patch.immortal });
@@ -580,8 +609,9 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const inGame = st.phase !== 'menu';
   const adminGame = gameRef.current;
   const adminTestResult = adminGame?.usedAdminTest === true;
-  const adminPanel = st.phase === 'paused' && !winterRun && !!cloud && adminGame?.adminAllowed && log.current
-    ? <AdminPausePanel lang={lang} eligible state={{
+  const adminHud = st.phase === 'playing' && !winterRun && !!cloud && adminGame?.adminAllowed === true;
+  const adminPanel = adminOpen && st.phase === 'paused' && !winterRun && !!cloud && adminGame?.adminAllowed && log.current
+    ? <AdminPausePanel lang={lang} eligible onClose={closeAdmin} returnFocus={adminButton.current} state={{
         immortal: adminGame.adminImmortality, oneHit: adminGame.adminOneHit, multiplier: adminGame.adminScoreMultiplier,
         publishTest: adminGame.publicAdminTest, usedAdmin: adminGame.usedAdminTest,
       }} bosses={adminGame.adminBossAvailable ? BOSS_IDS.map(id => ({ id, label: enemyName(lang, id, ENEMIES[id].name) })) : []}
@@ -610,6 +640,17 @@ function GameShell({ cloud, onSwitch, unreachable }: {
           >
             {muted ? '🔇' : '🔊'}
           </button>
+          {(adminHud || (adminOpen && st.phase === 'paused')) && <button
+            type="button" ref={adminButton} data-admin-hud onClick={openAdmin}
+            className="flex h-11 min-w-11 items-center gap-1.5 rounded-xl border border-cyan-300/40 bg-slate-950/85 px-2.5 text-xs font-bold text-cyan-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
+            aria-label={lang === 'ru' ? 'Панель тестирования' : 'Testing controls'}
+            aria-haspopup="dialog" aria-expanded={adminOpen}
+          >
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+              <path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6" />
+            </svg>
+            <span>{lang === 'ru' ? 'Админ' : 'Admin'}</span>
+          </button>}
           {st.phase === 'playing' && <button
             onClick={pause}
             className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/12 bg-black/45 text-sm text-slate-300 backdrop-blur-sm active:scale-95"
@@ -665,7 +706,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       )}
       {st.phase === 'clear' && <CampaignClearScreen lang={lang} st={st} onContinue={continueEndless} onQuit={quit} />}
       {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onReroll={reroll} onQuit={quit} />}
-      {st.phase === 'paused' && !guideOpen && <PauseScreen lang={lang} st={st} adminPanel={adminPanel} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
+      {adminPanel}
+      {st.phase === 'paused' && !guideOpen && !adminOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
       {settingsOpen && <Settings lang={lang} muted={muted} shakeEnabled={shakeEnabled} cloud={available ? cloud : null} onMute={toggleMute}
         onShake={changeShake} onLang={changeLang} onClose={() => setSettingsOpen(false)} />}
       {guideOpen && <FieldGuide lang={lang} onClose={closeGuide} />}

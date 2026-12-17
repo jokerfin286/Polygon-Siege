@@ -44,7 +44,7 @@ function play(ticket, options) {
   return proof;
 }
 
-test('Admin test publication is entitled, explicit, atomic, isolated and marked in the same World board', async t => {
+test('Admin test publication is entitled, explicit, atomic, isolated, and uses the ordinary World row schema', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'ps-admin-ranking-'));
   const database = join(dir, 'test.sqlite');
   let backend, now = Date.now();
@@ -125,7 +125,7 @@ test('Admin test publication is entitled, explicit, atomic, isolated and marked 
   const board = await guest('leaderboard');
   assert.equal(board.top.length, 1);
   assert.deepEqual(board.top[0], { rank: 1, name: creator.login, score: publicRun.outcome.score,
-    shape: publicRun.outcome.shape, level: publicRun.outcome.level, ms: publicRun.outcome.ms, test: true });
+    shape: publicRun.outcome.shape, level: publicRun.outcome.level, ms: publicRun.outcome.ms });
   assert.deepEqual((await writer('leaderboard')).mine, board.top[0]);
   assert.deepEqual((await writer('session')).progress, primary.progress);
 
@@ -150,7 +150,10 @@ test('Admin test publication is entitled, explicit, atomic, isolated and marked 
   assert.equal((await submit(pendingTest)).accepted, false);
   assert.equal((await submit(publicRun, writer, 400)).error, 'badRun');
   assert.equal((await submit(pendingOrdinary)).accepted, true, 'An already issued ordinary proof remains valid after revocation');
-  assert.equal((await guest('leaderboard')).top.some(row => row.test), false);
+  const finalOrdinaryBest = Math.max(ordinary.outcome.score, pendingOrdinary.outcome.score);
+  const revoked = await guest('leaderboard');
+  assert.equal(revoked.top.length, finalOrdinaryBest > 0 ? 1 : 0);
+  assert.equal(revoked.top[0]?.score ?? 0, finalOrdinaryBest);
   assert.equal(logs.length, 1);
 
   // Model rollback of application code on temporary SQLite only: the v2.4.2
@@ -169,8 +172,7 @@ test('Admin test publication is entitled, explicit, atomic, isolated and marked 
   assert.equal(afterRollback.length, 1);
   // The pending ordinary run was also genuinely played; it may have beaten
   // the earlier test depending on its issued seed. Either way ties stay honest.
-  const finalOrdinaryBest = Math.max(ordinary.outcome.score, pendingOrdinary.outcome.score);
   assert.equal(afterRollback[0].score, Math.max(finalOrdinaryBest, publicRun.outcome.score));
-  assert.equal(afterRollback[0].test === true, publicRun.outcome.score > finalOrdinaryBest);
+  assert.deepEqual(Object.keys(afterRollback[0]).sort(), ['level', 'ms', 'name', 'rank', 'score', 'shape']);
   assert.equal(logs.length, 1);
 });

@@ -380,8 +380,8 @@ function Row({ label, value, color }: { label: string; value: string | number; c
   );
 }
 
-export function PauseScreen({ lang, st, adminPanel, onResume, onRestart, restartDisabled, onQuit, onGuide, onSettings }: {
-  lang: Lang; st: PublicState; adminPanel?: ReactNode; onResume: () => void; onRestart: () => void; restartDisabled?: boolean; onQuit: () => void; onGuide: () => void; onSettings: () => void;
+export function PauseScreen({ lang, st, onResume, onRestart, restartDisabled, onQuit, onGuide, onSettings }: {
+  lang: Lang; st: PublicState; onResume: () => void; onRestart: () => void; restartDisabled?: boolean; onQuit: () => void; onGuide: () => void; onSettings: () => void;
 }) {
   const totalTiers = Object.values(st.owned).reduce((a, b) => a + b, 0);
   return (
@@ -425,7 +425,6 @@ export function PauseScreen({ lang, st, adminPanel, onResume, onRestart, restart
           </div>
         </div>
 
-        {adminPanel}
         <div className="mt-5 space-y-2">
           <button onClick={onResume} className="w-full rounded-xl border border-cyan-300/50 bg-cyan-400/20 py-3 font-display font-bold tracking-widest text-cyan-100 active:scale-[0.98]">{t(lang, 'resume')}</button>
           <div className="grid grid-cols-2 gap-2">

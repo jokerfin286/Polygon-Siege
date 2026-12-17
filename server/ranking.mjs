@@ -92,8 +92,8 @@ export function ranking(db, clock, { canAdmin = () => false, publicTestOwner = (
   const projectedMine = db.prepare(overlay + ` SELECT ${projectedFields} FROM ranked WHERE player_id=:player`);
   const project = row => {
     if (!row) return null;
-    const { is_test, ...entry } = row;
-    return is_test ? { ...entry, test: true } : entry;
+    const { rank, name, score, shape, level, ms } = row;
+    return { rank, name, score, shape, level, ms };
   };
   function receipt(id, run) {
     if (run.used_admin) {
