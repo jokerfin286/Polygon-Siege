@@ -285,7 +285,7 @@ export class CloudSave {
       const item: Queued = this.pending;
       const epoch = this.fullResetId;
       try {
-        const saved = await this.transport.save(this.user.id, item.revision, item.progress);
+        const saved = await this.transport.save(this.user.id, item.revision, item.progress, epoch);
         if (saved.user.id !== this.user.id) throw new AccountError('expired');
         if (epoch !== this.fullResetId || saved.revision < this.revision || !this.pending) return;
         this.revision = saved.revision;
@@ -316,9 +316,17 @@ export class CloudSave {
   // A newer reset is an explicit decision, not a conflict that an offline
   // device may override. Drop only the superseded progress generation.
   private adoptNewReset(saved: Account) {
+    const resetMetadataCleared = !!this.progress?.meta.lastReset && !!saved.progress && !saved.progress.meta.lastReset;
     if (saved.user.id !== this.user.id || this.view.status === 'expired' ||
-        saved.revision <= this.revision || !saved.resetEpoch ||
-        saved.progress?.meta.lastReset?.id !== saved.resetEpoch || saved.resetEpoch === this.fullResetId) return false;
+        saved.revision <= this.revision || !saved.resetEpoch || !saved.progress ||
+        (saved.progress.meta.lastReset && saved.progress.meta.lastReset.id !== saved.resetEpoch) ||
+        (saved.resetEpoch === this.fullResetId && !resetMetadataCleared)) return false;
+    if (resetMetadataCleared && saved.resetEpoch === this.fullResetId && this.pending) {
+      // A collection-only cleanup does not erase unrelated offline progress.
+      // Keep that copy for explicit conflict resolution instead of deleting it.
+      this.notify('conflict', saved);
+      return true;
+    }
     this.fullResetId = saved.resetEpoch;
     if (this.pending) this.removeIfCurrent(this.pending);
     this.pending = null;
@@ -428,7 +436,7 @@ export class CloudSave {
 
   get staleInventory() {
     const latest = this.view.conflict?.progress?.meta;
-    return !!(latest?.lastReset && this.pending && !sameReset(this.pending.progress.meta, latest));
+    return !!(latest && (latest.lastReset || this.view.conflict?.resetEpoch) && this.pending && !sameReset(this.pending.progress.meta, latest));
   }
 
   // A conflict is resolved only by an explicit choice in the profile dialog.

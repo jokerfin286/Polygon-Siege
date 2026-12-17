@@ -56,7 +56,8 @@ export function checkAccount(data: Account): Account {
   if (!data.revision && data.progress === null) return { ...data, cosmetics, betaMedal, profilePublic, admin };
   const progress = readProgress(data.progress);
   if (!progress || (data.resetEpoch !== undefined &&
-      (typeof data.resetEpoch !== 'string' || progress.meta.lastReset?.id !== data.resetEpoch))) throw new AccountError('badSave');
+      (typeof data.resetEpoch !== 'string' || !/^[a-z0-9-]{1,80}$/i.test(data.resetEpoch) ||
+       (progress.meta.lastReset !== undefined && progress.meta.lastReset.id !== data.resetEpoch)))) throw new AccountError('badSave');
   return { ...data, progress, cosmetics, betaMedal, profilePublic, admin };
 }
 
@@ -83,8 +84,8 @@ export const api = {
   async authenticate(mode: 'login' | 'register', credentials: Credentials) {
     return checkAccount(await request(mode, credentials));
   },
-  async save(userId: string, revision: number, progress: Progress) {
-    return checkAccount(await request('progress', { userId, revision, progress, winterChoices: 2, resetEpoch: progress.meta.lastReset?.id ?? null }));
+  async save(userId: string, revision: number, progress: Progress, resetEpoch = progress.meta.lastReset?.id ?? null) {
+    return checkAccount(await request('progress', { userId, revision, progress, winterChoices: 2, resetEpoch }));
   },
   async updateAppearance(userId: string, revision: number, kind: AppearanceKind, itemId: string) {
     return checkAccount(await request('shop/appearance', { userId, revision, kind, itemId }));

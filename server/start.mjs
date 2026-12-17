@@ -12,7 +12,8 @@ if (!page.includes('data-accounts="enabled"')) throw new Error('Build the game f
 const missing = readFileSync(new URL('../dist/404.html', import.meta.url));
 const compressed = gzipSync(page);
 const etag = 'W/"' + createHash('sha256').update(page).digest('hex') + '"';
-const api = createApi({ origin, database, railway });
+const api = createApi({ origin, database, railway,
+  ownerResetMaintenance: railway ? process.env.POLYGON_OWNER_CLEAR_RESET_ONCE : undefined });
 const server = createServer((req, res) => {
   if (origin.startsWith('https://')) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   if (req.url.startsWith('/api/')) return api.handle(req, res);

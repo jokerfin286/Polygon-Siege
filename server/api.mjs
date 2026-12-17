@@ -1,3 +1,4 @@
+import { clearOwnerResetHistory } from './reset-maintenance.mjs';
 import { randomBytes, randomInt, randomUUID, createHash, timingSafeEqual, scrypt } from 'node:crypto';
 import { promisify } from 'node:util';
 import { mkdirSync } from 'node:fs';
@@ -62,7 +63,8 @@ async function parseBody(req, limit = maxSaveBytes) {
 
 export function createApi({ origin, database = process.env.POLYGON_DB || defaultDb, clock = Date.now, railway = false,
   cosmeticOwnerLogin = process.env.POLYGON_COSMETIC_OWNER_LOGIN,
-  betaTesterLogins = process.env.POLYGON_BETA_TESTER_LOGINS }) {
+  betaTesterLogins = process.env.POLYGON_BETA_TESTER_LOGINS,
+  ownerResetMaintenance }) {
   const host = new URL(origin);
   const secure = host.protocol === 'https:';
   if (origin !== host.origin || (!secure && (host.protocol !== 'http:' ||
@@ -164,6 +166,16 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       ...(adminState ? { admin: adminState } : {}),
       ...(mayChooseTitle(row) || isBeta(row) ? { cosmetics: { title: readTitle(row) } } : {}),
       ...(!mayChooseTitle(row) && isBeta(row) ? { betaMedal: true } : {}) };
+  }
+
+  if (ownerResetMaintenance !== undefined) {
+    try {
+      const result = clearOwnerResetHistory(db, { ownerId, ownerKey, setting: ownerResetMaintenance, now: clock() });
+      console.info('Owner reset collection maintenance:', result);
+    } catch {
+      // A refused or rolled-back task must not take the game offline.
+      console.error('Owner reset collection maintenance: failed');
+    }
   }
 
   function registerPlayer(id, login, key, salt, secret, publicProfile) {
@@ -425,7 +437,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     // resurrect the surrendered inventory via ordinary snapshot writes.
     const epoch = resetEpoch.get(id)?.reset_id;
     if ((epoch && data.resetEpoch !== epoch) ||
-        (previous.progress?.meta.lastReset && !sameReset(progress.meta, previous.progress.meta))) {
+        (previous.progress && (epoch || previous.progress.meta.lastReset) && !sameReset(progress.meta, previous.progress.meta))) {
       return send(res, 409, { error: 'conflict', latest: previous });
     }
     // Seasonal ownership is server-only. Older clients preserve choices they

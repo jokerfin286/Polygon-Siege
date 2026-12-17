@@ -436,8 +436,8 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
         <p className="text-sm text-slate-300">{c.conflictInfo}</p>
         <Summary data={cloud.progress!} label={c.local} lang={lang} />
         {cloud.staleInventory && <p className="text-sm text-amber-200">{ru
-          ? 'На другом устройстве уже сбросили покупки. Скачай местную копию для архива и выбери облачное сохранение.'
-          : 'The shop was reset on another device. Export this device’s copy for your records and choose the cloud save.'}</p>}
+          ? 'Арсенал в облаке изменился. Эта копия не может восстановить старые покупки или награды. Скачай её для архива и выбери облачное сохранение.'
+          : 'The cloud Armory has changed. This copy cannot restore old purchases or rewards. Export it for your records and choose the cloud save.'}</p>}
         <button className={secondary} disabled={cloud.staleInventory} onClick={() => void act(() => cloud.chooseDevice())}>{c.keepLocal}</button>
         <Summary data={view.conflict.progress!} label={c.server} lang={lang} />
         <button className={secondary} onClick={() => {
