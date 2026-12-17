@@ -1,4 +1,4 @@
-import { BuildSummary, buildUpgradeDescription } from './BuildMode';
+import { BuildSummary, buildUpgradeDescription, type ReplacementScreenProps } from './BuildMode';
 import { useEffect, type ReactNode } from 'react';
 import { Leaderboard, RankNotice } from './Leaderboard';
 import type { RankStatus } from '../ranking/client';
@@ -226,37 +226,43 @@ export function HighScores({ lang, scores, highlight = -1 }: { lang: Lang; score
 
 /* ------------------------------------------------------- */
 
-export function LevelUpScreen({ lang, st, onPick, onKeepCore, onReroll, onQuit }: {
-  lang: Lang; st: PublicState; onPick: (k: string) => void; onKeepCore: () => void; onReroll: () => void; onQuit: () => void;
+export function LevelUpScreen({ lang, st, onPick, onKeepCore, onReroll, onQuit, replacement }: {
+  lang: Lang; st: PublicState; onPick: (k: string) => void; onKeepCore?: () => void; onReroll?: () => void; onQuit?: () => void; replacement?: ReplacementScreenProps;
 }) {
+  const choices = replacement?.choices ?? st.choices;
   useEffect(() => {
+    if (replacement) return;
     const h = (e: KeyboardEvent) => {
       if (e.repeat) return;
       if (e.key >= '1' && e.key <= '3') {
         const i = parseInt(e.key, 10) - 1;
         if (st.choices[i]) onPick(st.choices[i].key);
       }
-      if ((e.code === 'KeyR' || e.key.toLowerCase() === 'r') && st.rerolls > 0) onReroll();
+      if ((e.code === 'KeyR' || e.key.toLowerCase() === 'r') && st.rerolls > 0) onReroll?.();
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [st.choices, st.rerolls, onPick, onReroll]);
+  }, [st.choices, st.rerolls, onPick, onReroll, replacement]);
 
   return (
-    <div className="scroll-thin absolute inset-0 flex flex-col items-center overflow-y-auto bg-[#04070f]/90 px-3 py-4 backdrop-blur-[3px] sm:justify-center">
+    <div data-level-up-screen className="skills-screen scroll-thin absolute inset-0 flex flex-col items-center overflow-y-auto bg-[#04070f]/90 px-3 py-4 backdrop-blur-[3px] sm:justify-center-safe">
       <div className="anim-slam text-center">
-        <div className="font-display text-[10px] tracking-[0.5em] text-cyan-300/70">{t(lang, 'levelN', { n: st.level })}</div>
-        <h2 className="font-display title-shine text-3xl font-black sm:text-4xl">{t(lang, 'evolve')}</h2>
+        <div className={`font-display text-[10px] text-cyan-300/70 ${replacement ? 'tracking-[0.24em]' : 'tracking-[0.5em]'}`}>{replacement ? replacement.label + ': ' + replacement.target : t(lang, 'levelN', { n: st.level })}</div>
+        <h2 id={replacement?.headingId} tabIndex={replacement ? -1 : undefined} data-level-up-heading
+          className="font-display title-shine text-3xl font-black sm:text-4xl">{t(lang, 'evolve')}</h2>
+        {replacement && <p id={replacement.noteId} className="mt-1 text-[13px] text-slate-300">{replacement.hint}</p>}
       </div>
       {st.build && <div className="build-summary-inline"><BuildSummary lang={lang} build={st.build} /></div>}
-      <div className="mt-4 grid w-full max-w-3xl grid-cols-1 gap-3 sm:grid-cols-3" key={st.choices.map((c) => c.key).join('|')}>
-        {st.choices.map((c, i) => {
+      <div className="mt-4 grid w-full max-w-3xl grid-cols-1 gap-3 sm:grid-cols-3" key={choices.map((c) => c.key).join('|')}>
+        {choices.map((c, i) => {
           const r = RARITY[c.def.rarity];
           const glyphShape = c.def.forShape || (c.def.kind === 'shape' ? c.def.shape : undefined);
           const w = c.def.weapon ? WEAPONS[c.def.weapon] : null;
           return (
             <button
               key={c.key}
+              type="button"
+              data-build-offer={replacement ? c.def.id : undefined}
               onClick={() => onPick(c.key)}
               style={{ animationDelay: `${i * 60}ms` }}
               className={`anim-card group relative flex flex-col overflow-hidden rounded-2xl border ${r.border} bg-gradient-to-b ${r.bg} to-black/60 p-4 text-left shadow-lg ${r.glow} transition active:scale-[0.97] hover:brightness-125`}
@@ -291,6 +297,13 @@ export function LevelUpScreen({ lang, st, onPick, onKeepCore, onReroll, onQuit }
           );
         })}
       </div>
+      {replacement ? <>
+        {replacement.error && <p className="mt-3 text-sm text-rose-200" role="alert">{replacement.error}</p>}
+        <div className="mt-4 flex shrink-0 gap-2">
+          <button type="button" onClick={replacement.onBack} className="min-h-11 rounded-xl border border-violet-400/40 bg-violet-500/15 px-5 text-sm font-bold text-violet-100 hover:bg-violet-500/25">{replacement.back}</button>
+          <button type="button" onClick={replacement.onCancel} className="min-h-11 rounded-xl border border-white/15 bg-white/5 px-5 text-sm text-slate-200 hover:bg-white/10">{replacement.cancel}</button>
+        </div>
+      </> : <>
       {canKeepCore(st.choices) && (
         <button
           type="button"
@@ -317,6 +330,7 @@ export function LevelUpScreen({ lang, st, onPick, onKeepCore, onReroll, onQuit }
         ) : t(lang, 'rerollEmpty')}
       </button>
       {st.endless && <button onClick={onQuit} className="mt-2 rounded-xl border border-white/15 px-5 py-2 text-sm text-cyan-100 hover:bg-white/10">{t(lang, 'cashOut')}</button>}
+      </>}
     </div>
   );
 }

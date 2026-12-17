@@ -932,7 +932,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {st.phase === 'playing' && st.build && <BuildHud lang={lang} build={st.build} open={buildOpen}
         triggerRef={buildTrigger} onOpen={openBuild} />}
       {buildOpen && st.phase === 'playing' && st.build && <BuildReplacementDialog lang={lang} build={st.build}
-        onClose={closeBuild} onPreview={previewBuild} onReplace={replaceBuild} returnFocus={buildReturnFocus} />}
+        onClose={closeBuild} onPreview={previewBuild} onReplace={replaceBuild} returnFocus={buildReturnFocus}
+        renderChoices={replacement => <LevelUpScreen lang={lang} st={st} onPick={replacement.onPick} replacement={replacement} />} />}
       {st.phase === 'playing' && <DashButton onPress={dash} ringRef={dashRing} fillRef={dashFill} />}
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (

@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { UPGRADES, WEAPONS } from '../game/defs';
 import type { Choice } from '../game/engine';
 import { t, upgDesc, upgName, type Lang } from '../i18n';
@@ -13,11 +13,11 @@ const text = {
     ready: 'Жетон замены подобран', open: 'Заменить улучшение', close: 'Закрыть',
     dialog: 'Заменить улучшение',
     instruction: 'Выбери, какое улучшение заменить. Старое останется, пока не выберешь новое.',
-    next: 'Показать варианты', choose: 'Выбери новое улучшение', back: 'Назад',
+    next: 'Показать варианты', back: 'Назад',
     replacing: 'На замену', offerInfo: 'Новое улучшение начнётся с 1-го ранга. Нажми на карту, чтобы потратить жетон.',
     frozen: 'Бой на паузе, пока это окно открыто.',
     waiting: 'Сначала получи хотя бы одно улучшение.',
-    replace: 'Заменить', cancel: 'Отмена',
+    cancel: 'Отмена',
     unavailable: 'Не удалось заменить улучшение. Жетон не потрачен.',
   },
   en: {
@@ -25,11 +25,11 @@ const text = {
     ready: 'Replacement token picked up', open: 'Replace upgrade', close: 'Close',
     dialog: 'Replace upgrade',
     instruction: 'Choose an upgrade to replace. It stays until you pick a new one.',
-    next: 'Show options', choose: 'Choose a new upgrade', back: 'Back',
+    next: 'Show options', back: 'Back',
     replacing: 'Replacing', offerInfo: 'The new upgrade starts at rank one. Select a card to spend the token.',
     frozen: 'Combat is paused while this window is open.',
     waiting: 'Get an upgrade before using the token.',
-    replace: 'Replace', cancel: 'Cancel',
+    cancel: 'Cancel',
     unavailable: 'Could not replace the upgrade. The token was not spent.',
   },
 } as const;
@@ -115,8 +115,14 @@ export function BuildHud({ lang, build, onOpen, open, triggerRef }: {
   </div>;
 }
 
-export function BuildReplacementDialog({ lang, build, onClose, onPreview, onReplace, returnFocus }: {
+export type ReplacementScreenProps = {
+  choices: readonly Choice[]; headingId: string; noteId: string; target: string; label: string;
+  hint: string; error?: string; back: string; cancel: string; onPick: (key: string) => void; onBack: () => void; onCancel: () => void;
+};
+
+export function BuildReplacementDialog({ lang, build, onClose, onPreview, onReplace, renderChoices, returnFocus }: {
   lang: Lang; build: BuildView; onClose: () => void; onPreview: (id: string) => readonly Choice[]; onReplace: (id: string, choice: number) => boolean;
+  renderChoices: (props: ReplacementScreenProps) => ReactNode;
   returnFocus?: HTMLElement | null | (() => HTMLElement | null);
 }) {
   const x = text[lang];
@@ -125,7 +131,6 @@ export function BuildReplacementDialog({ lang, build, onClose, onPreview, onRepl
   const cancelRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(returnFocus);
   useLayoutEffect(() => { restoreFocus.current = returnFocus; }, [returnFocus]);
-  const headingRef = useRef<HTMLHeadingElement>(null);
   const [picked, setPicked] = useState('');
   const [offers, setOffers] = useState<readonly Choice[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -137,7 +142,7 @@ export function BuildReplacementDialog({ lang, build, onClose, onPreview, onRepl
   useLayoutEffect(() => {
     if (!offers) return;
     if (dialogRef.current) dialogRef.current.scrollTop = 0;
-    headingRef.current?.focus({ preventScroll: true });
+    dialogRef.current?.querySelector<HTMLElement>('[data-level-up-heading]')?.focus({ preventScroll: true });
   }, [offers]);
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -159,7 +164,7 @@ export function BuildReplacementDialog({ lang, build, onClose, onPreview, onRepl
     };
   }, []);
 
-  return <dialog ref={dialogRef} className={offers ? 'build-replace build-replace-offering' : 'build-replace'} data-build-replace-dialog aria-labelledby={id + '-title'}
+  return <dialog ref={dialogRef} className={offers ? 'build-replace-levelup' : 'build-replace'} data-build-replace-dialog aria-labelledby={id + '-title'}
     aria-describedby={id + '-instructions'}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}
     onKeyDown={event => {
@@ -171,32 +176,27 @@ export function BuildReplacementDialog({ lang, build, onClose, onPreview, onRepl
     onPointerDown={event => event.stopPropagation()}
     onPointerUp={event => event.stopPropagation()}
     onClick={event => event.stopPropagation()}>
+    {offers && selected ? renderChoices({
+      choices: offers, headingId: id + '-title', noteId: id + '-instructions',
+      target: name(lang, selected), label: x.replacing, hint: x.offerInfo,
+      error: failed ? x.unavailable : undefined,
+      back: x.back, cancel: x.cancel, onCancel: onClose,
+      onPick: key => choose(offers.findIndex(c => c.key === key)),
+      onBack: () => {
+        setOffers(null); setFailed(false);
+        queueMicrotask(() => dialogRef.current?.querySelector<HTMLElement>('[data-build-confirm]')?.focus());
+      },
+    }) : <>
     <header>
       <TokenIcon />
-      <h2 ref={headingRef} tabIndex={-1} id={id + '-title'}>{offers ? x.choose : x.dialog}</h2>
+      <h2 id={id + '-title'}>{x.dialog}</h2>
       <button type="button" className="build-cancel build-x" aria-label={x.close} onClick={onClose}>×</button>
     </header>
     <div id={id + '-instructions'} className="build-instructions">
-      <p>{offers ? x.offerInfo : x.instruction}</p>
+      <p>{x.instruction}</p>
       <p>{x.frozen}</p>
     </div>
-    {offers && selected ? <>
-      <p className="build-replacing">{x.replacing}: <strong>{name(lang, selected)}</strong></p>
-      <div className="build-offers" data-build-offers>
-        {offers.map(({ def }, index) => (
-          <button type="button" className="build-offer" key={def.id} data-build-offer={def.id}
-            data-rarity={def.rarity} onClick={() => choose(index)}>
-            <span className="build-offer-icon"><UpgradeGlyph slot={{ id: def.id, rank: 1 }} /></span>
-            <span className="build-offer-info">
-              <small>{t(lang, 'rarity_' + def.rarity)} · {t(lang, 'lv')} 1/{def.max}</small>
-              <strong>{upgName(lang, def.id, def.name)}</strong>
-              <span>{buildUpgradeDescription(lang, def.id, def.desc)}</span>
-            </span>
-            <kbd aria-hidden="true">{index + 1}</kbd>
-          </button>
-        ))}
-      </div>
-    </> : <fieldset className="build-targets">
+    <fieldset className="build-targets">
       <legend className="sr-only">{x.slot}</legend>
       {build.slots.map((slot, index) => <label key={slot.id} className="build-target" data-selected={slot.id === selected?.id}>
         <input type="radio" name={id} value={slot.id} checked={slot.id === selected?.id} data-build-target={slot.id}
@@ -205,15 +205,11 @@ export function BuildReplacementDialog({ lang, build, onClose, onPreview, onRepl
         <span><strong>{name(lang, slot)}</strong><small>{desc(lang, slot)}</small></span>
         <span className="build-target-rank">{x.slot} {index + 1}<br />{t(lang, 'lv')} {slot.rank}/{maximum(slot)}</span>
       </label>)}
-    </fieldset>}
+    </fieldset>
     {failed && <p className="build-error" role="alert">{x.unavailable}</p>}
     <footer>
-      {offers && <button className="build-cancel build-back" type="button" onClick={() => {
-        setOffers(null); setFailed(false);
-        queueMicrotask(() => dialogRef.current?.querySelector<HTMLElement>('[data-build-confirm]')?.focus());
-      }}>{x.back}</button>}
       <button ref={cancelRef} className="build-cancel" type="button" onClick={onClose}>{x.cancel}</button>
-      {!offers && <button className="build-confirm" type="button" data-build-confirm disabled={!selected || !build.canReplace}
+      <button className="build-confirm" type="button" data-build-confirm disabled={!selected || !build.canReplace}
         onClick={() => {
           if (!selected || !build.canReplace) return;
           const choices = onPreview(selected.id);
@@ -221,7 +217,8 @@ export function BuildReplacementDialog({ lang, build, onClose, onPreview, onRepl
           if (choices.length) setOffers(choices);
         }}>
         {x.next}
-      </button>}
+      </button>
     </footer>
+    </>}
   </dialog>;
 }

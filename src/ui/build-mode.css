@@ -132,42 +132,17 @@
   .build-token { max-width: 100%; }
 }
 
-/* The second step uses the same rarity and rank cues as a level-up. */
-.build-replace-offering { width: min(810px, calc(100vw - 24px)); }
-.build-replacing { margin-bottom: 8px; color: #c9bcf6; font-size: 13px; overflow-wrap: anywhere; }
-.build-offers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.build-replace .build-offer {
-  --offer-accent: #d3deed;
-  position: relative; display: flex; flex-direction: column; align-items: flex-start;
-  gap: 8px; min-width: 0; min-height: 132px; padding: 12px; text-align: left;
-  border-color: color-mix(in srgb, var(--offer-accent) 48%, #253552);
-  background: linear-gradient(145deg, color-mix(in srgb, var(--offer-accent) 12%, #162039), #0c1527);
-  color: #edf5ff;
+/* Keep the real level-up screen inside the native dialog for modal focus and Escape. */
+.build-replace-levelup {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; background: transparent; overflow: hidden;
 }
-.build-replace .build-offer[data-rarity="1"] { --offer-accent: #83e7ff; }
-.build-replace .build-offer[data-rarity="2"] { --offer-accent: #cab0ff; }
-.build-replace .build-offer[data-rarity="3"] { --offer-accent: #ffce86; }
-.build-replace .build-offer:hover { border-color: var(--offer-accent); }
-.build-offer-icon {
-  display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 9px;
-  color: var(--offer-accent); background: #070d1d99; border: 1px solid currentColor;
-}
-.build-offer-icon .build-slot-glyph { color: inherit; font-size: 19px; }
-.build-offer-info { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
-.build-offer-info small { font-size: 10px; font-weight: 750; color: var(--offer-accent); }
-.build-offer-info strong { font-size: 15px; line-height: 1.15; }
-.build-offer-info > span { color: #c5d3e6; font-size: 12px; line-height: 1.35; }
-.build-offer kbd { position: absolute; top: 12px; right: 12px; color: #a7bdd4; font-size: 11px; }
-.build-replace .build-back { margin-inline-end: auto; }
-@media (max-width: 580px) {
-  .build-offers { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  .build-replace .build-offer { flex-direction: row; align-items: center; min-height: 62px; padding: 8px; }
-  .build-offer-icon { width: 34px; height: 34px; }
-}
-@media (pointer: coarse) { .build-offer kbd { display: none; } }
-@media (max-height: 430px) and (pointer: coarse) {
-  .build-replace { max-height: calc(100dvh - 16px); }
-  .build-replace .build-offer { min-height: 108px; }
+.build-replace-levelup::backdrop { background: transparent; }
+.skills-screen {
+  padding-top: max(1rem, env(safe-area-inset-top, 0px));
+  padding-right: max(.75rem, env(safe-area-inset-right, 0px));
+  padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  padding-left: max(.75rem, env(safe-area-inset-left, 0px));
 }
 
 .build-token-short, .build-summary-paused { display: none; }
