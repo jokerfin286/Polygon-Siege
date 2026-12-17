@@ -1,6 +1,6 @@
 import { canReset, sameReset } from '../game/meta.ts';
 import { AccountError, api, codeOf } from './api.ts';
-import { preserveWinter, readProgress, type Account, type AccountCosmetics, type CosmeticTitle, type Progress } from './progress.ts';
+import { preserveWinter, readProgress, type Account, type AccountAdmin, type AccountCosmetics, type CosmeticTitle, type Progress } from './progress.ts';
 
 type Status = 'synced' | 'saving' | 'offline' | 'expired' | 'conflict' | 'badSave';
 export interface SyncView {
@@ -33,6 +33,12 @@ export class CloudSave {
   private isProfilePublic: boolean;
   private cosmeticRequest = 0;
   private cosmeticSaving = false;
+  private accountAdmin: AccountAdmin | undefined;
+  private adminGeneration = 0;
+  private adminSaving = false;
+  private adminCreditInFlight = false;
+  private adminRead: Promise<void> | null = null;
+  private adminRetry: { action: string; requestId: string; revision: number } | null = null;
 
   constructor(account: Account, transport: Pick<typeof api, 'save'> = api) {
     this.user = account.user;
@@ -40,6 +46,7 @@ export class CloudSave {
     this.revision = account.revision;
     this.transport = transport;
     this.progress = account.progress;
+    this.accountAdmin = account.admin;
     this.accountCosmetics = account.cosmetics;
     this.hasBetaMedal = account.betaMedal === true;
     this.isProfilePublic = account.profilePublic === true;
@@ -123,6 +130,103 @@ export class CloudSave {
     } finally { this.cosmeticSaving = false; }
   }
 
+  get admin() { return this.view.status === 'expired' ? undefined : this.accountAdmin; }
+
+  private applyAdmin(account: Account, generation: number, adoptProgress: boolean) {
+    if (account.user.id !== this.user.id) throw new AccountError('expired');
+    if (generation !== this.adminGeneration || this.view.status === 'expired') return;
+    const updated = JSON.stringify(this.accountAdmin) !== JSON.stringify(account.admin);
+    if (updated) this.accountAdmin = account.admin;
+    if (adoptProgress && !this.pending && !this.sending && !this.view.conflict && account.revision > this.revision) {
+      this.progress = account.progress;
+      this.revision = account.revision;
+      this.view = { status: 'synced', updatedAt: account.updatedAt };
+      this.notify('synced');
+    } else if (updated) this.notify(this.view.status, this.view.conflict);
+  }
+
+  refreshAdmin() {
+    if (!this.admin || this.adminSaving) return Promise.resolve();
+    if (!this.adminRead) {
+      const generation = ++this.adminGeneration;
+      this.adminRead = api.session().then(account => this.applyAdmin(account, generation, true))
+        .catch(error => { if (codeOf(error) === 'expired' && generation === this.adminGeneration) this.expire(); })
+        .finally(() => { this.adminRead = null; });
+    }
+    return this.adminRead;
+  }
+
+  async setAdminEnabled(enabled: boolean) {
+    if (!this.admin || this.adminSaving) throw new AccountError('forbidden');
+    const generation = ++this.adminGeneration;
+    this.adminSaving = true;
+    try {
+      const account = await api.setAdminEnabled(this.user.id, enabled);
+      this.applyAdmin(account, generation, true);
+      if (account.admin?.enabled !== enabled) throw new AccountError('unavailable');
+    } catch (error) {
+      if (codeOf(error) === 'expired') this.expire();
+      throw error;
+    } finally { this.adminSaving = false; }
+  }
+
+  async adminCredit(amount: number) {
+    // Drain ordinary progress before taking the revision for this operation.
+    await this.flush();
+    if (this.dirty || this.view.status !== 'synced' || !this.progress) throw new AccountError('conflict');
+    await this.adminOperation('coins:'+amount, true, (requestId, revision) =>
+      api.adminCredit(this.user.id, revision, amount, requestId));
+  }
+
+  async adminRemoveTest(testVersion: string) {
+    await this.adminOperation('test:'+testVersion, false, requestId =>
+      api.adminRemoveTest(this.user.id, testVersion, requestId));
+  }
+
+  private async adminOperation(action: string, credit: boolean,
+    send: (requestId: string, revision: number) => Promise<Account>) {
+    if (!this.admin?.enabled || this.adminSaving) throw new AccountError('adminDisabled');
+    const generation = ++this.adminGeneration;
+    if (this.adminRetry && this.adminRetry.action !== action) throw new AccountError('pendingAdminAction');
+    const request = this.adminRetry ?? {
+      action,
+      requestId: globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),
+      revision: this.revision,
+    };
+    this.adminRetry = request;
+    this.adminSaving = true;
+    this.adminCreditInFlight = credit;
+    try {
+      const submit = () => send(request.requestId, request.revision);
+      const account = await submit().catch(error => {
+        if (codeOf(error) !== 'unavailable') throw error;
+        return submit();
+      });
+      if (account.user.id !== this.user.id || !account.admin) throw new AccountError('expired');
+      this.adminRetry = null;
+      this.applyAdmin(account, generation, true);
+      // A game/account callback may have queued a different local snapshot
+      // while the credit was in flight. Never overwrite that snapshot or save
+      // it blindly over the newly credited result.
+      if (credit && this.pending && account.revision > this.revision) {
+        this.notify('conflict', account);
+        throw new AccountError('conflict', account);
+      }
+    } catch (error) {
+      const code = codeOf(error);
+      if (code !== 'unavailable') this.adminRetry = null;
+      if (code === 'expired') this.expire();
+      if (error instanceof AccountError && error.latest?.user.id === this.user.id) {
+        this.applyAdmin(error.latest, generation, true);
+        if (this.pending && error.latest.revision > this.revision) this.notify('conflict', error.latest);
+      }
+      throw error;
+    } finally {
+      this.adminSaving = this.adminCreditInFlight = false;
+      if (this.pending && !this.view.conflict && this.view.status !== 'expired') void this.flush();
+    }
+  }
+
   private notify(status: Status, conflict?: Account) {
     this.view = { status, updatedAt: this.view.updatedAt, conflict };
     for (const fn of this.listeners) fn();
@@ -153,7 +257,7 @@ export class CloudSave {
   }
 
   flush() {
-    if (!this.pending || this.view.conflict) return Promise.resolve();
+    if (this.adminCreditInFlight || !this.pending || this.view.conflict) return Promise.resolve();
     if (!this.sending) {
       this.sending = this.drain().finally(() => { this.sending = null; });
     }

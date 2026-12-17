@@ -93,6 +93,12 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   assert.equal((await beta('session')).betaMedal, true);
   assert.equal((await start(beta, betaProfile)).adminAllowed, undefined);
   await start(guest, primary, 401);
+  const preference = (enabled, who = writer) =>
+    who('profile/admin/enable', { userId: user.id, enabled });
+  const state = async () => (await writer('profile/admin', { userId: user.id })).admin;
+  assert.equal((await state()).enabled, false);
+  assert.equal((await start()).adminAllowed, undefined);
+  assert.equal((await preference(true)).admin.enabled, true);
 
   const ordinaryTicket = await start();
   assert.equal(ordinaryTicket.adminAllowed, true);
@@ -108,9 +114,12 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
 
   const privateRun = play(await start(), { waitForScore: normalScore + 100 });
   wait(privateRun);
+  assert.equal((await preference(false, mirror)).admin.enabled, false);
+  assert.equal((await start()).adminAllowed, undefined);
   assert.deepEqual(await submit(privateRun), { accepted: true, personalBest: false, worldRecord: false,
     adminTest: true, publicTest: false, testPersonalBest: false, visibleTest: false });
   assert.deepEqual(await guest('leaderboard'), control);
+  assert.equal((await preference(true)).admin.enabled, true);
 
   const logs = [];
   t.mock.method(console, 'info', value => logs.push(JSON.parse(value)));
@@ -175,4 +184,28 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   assert.equal(afterRollback[0].score, Math.max(finalOrdinaryBest, publicRun.outcome.score));
   assert.deepEqual(Object.keys(afterRollback[0]).sort(), ['level', 'ms', 'name', 'rank', 'score', 'shape']);
   assert.equal(logs.length, 1);
+
+  const preview = await state();
+  assert.equal(preview.testScore, publicRun.outcome.score);
+  assert.equal(preview.officialScore, finalOrdinaryBest || null);
+  const replacement = play(await start(), { public: true, waitForScore: publicRun.outcome.score + 200 });
+  wait(replacement);
+  assert.equal((await submit(replacement)).testPersonalBest, true);
+  const current = await state();
+  assert(current.testVersion && current.testVersion !== preview.testVersion);
+  const remove = (testVersion, requestId, caller = writer, status = 200) =>
+    caller('profile/admin/remove-test', { userId: user.id, testVersion, requestId }, status);
+  assert.equal((await remove(preview.testVersion, 'stale-preview', writer, 409)).latest.admin.testVersion, current.testVersion);
+  await preference(false);
+  assert.equal((await remove(current.testVersion, 'remove-off', writer, 403)).error, 'adminDisabled');
+  await preference(true);
+  const removed = await Promise.all([remove(current.testVersion, 'remove-current'),
+    remove(current.testVersion, 'remove-current', mirror)]);
+  assert.deepEqual(removed[0], removed[1]);
+  assert.deepEqual(removed[0].admin, {
+    enabled: true, recent: [{ kind: 'testRemoved', at: now }],
+    testScore: null, officialScore: finalOrdinaryBest || null, testVersion: null,
+  });
+  assert.deepEqual(await guest('leaderboard'), revoked);
+  assert.deepEqual((await writer('session')).progress, primary.progress);
 });

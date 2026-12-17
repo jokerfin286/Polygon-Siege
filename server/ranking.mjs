@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
 import { buildStartConfig } from '../src/game/meta.ts';
@@ -26,7 +26,7 @@ function verify(input) {
   });
 }
 
-export function ranking(db, clock, { canAdmin = () => false, publicTestOwner = () => null } = {}) {
+export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS main_runs (
       id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -68,7 +68,10 @@ export function ranking(db, clock, { canAdmin = () => false, publicTestOwner = (
     VALUES (?,?,?,?,?,?)`);
   const allowAdmin = db.prepare('INSERT INTO admin_test_runs (run_id,admin_rules) VALUES (?,?)');
   const markUsed = db.prepare('UPDATE admin_test_runs SET used_admin=1,public_test=? WHERE run_id=?');
-  const testBest = db.prepare('SELECT run_id,score FROM admin_test_best WHERE player_id=?');
+  const bestFields = 'run_id,score,shape,level,ms';
+  const testBest = db.prepare(`SELECT ${bestFields} FROM admin_test_best WHERE player_id=?`);
+  const officialBest = db.prepare(`SELECT ${bestFields} FROM world_best WHERE player_id=?`);
+  const deleteTestBest = db.prepare('DELETE FROM admin_test_best WHERE player_id=? AND run_id=?');
   const upsertTest = db.prepare(`INSERT INTO admin_test_best (player_id,run_id,score,level,shape,ms) VALUES (?,?,?,?,?,?)
     ON CONFLICT(player_id) DO UPDATE SET run_id=excluded.run_id,score=excluded.score,
     level=excluded.level,shape=excluded.shape,ms=excluded.ms WHERE excluded.score>admin_test_best.score`);
@@ -123,7 +126,7 @@ export function ranking(db, clock, { canAdmin = () => false, publicTestOwner = (
     }
     const ticket = { runId: randomUUID(), seed: randomBytes(4).readUInt32LE(), rules };
     const config = buildStartConfig(account.progress.meta);
-    const adminAllowed = canAdmin(account.user.id);
+    const adminAllowed = canAdmin(account.user.id) && canStartAdmin(account.user.id);
     const args = [ticket.runId, account.user.id, now, rules, ticket.seed, JSON.stringify(config)];
     if (!adminAllowed) issueRun.run(...args);
     else {
@@ -234,5 +237,36 @@ export function ranking(db, clock, { canAdmin = () => false, publicTestOwner = (
       mine: id ? project(projectedMine.get({ ':owner': owner, ':player': id })) : null };
   }
 
-  return { start, finish, board };
+  // The token is private, not an authorization credential. Bind it to the
+  // player and immutable selected test ticket to prevent stale confirmation.
+  const testBestToken = (id, row) => createHash('sha256')
+    .update(JSON.stringify(['admin-test-best-v1', id, row.run_id]))
+    .digest('hex');
+  const publicBestFields = row => {
+    if (!row) return null;
+    const { score, shape, level, ms } = row;
+    return { score, shape, level, ms };
+  };
+
+  function previewAdminTestBest(id) {
+    const row = testBest.get(id);
+    return {
+      record: publicBestFields(row),
+      official: publicBestFields(officialBest.get(id)),
+      visible: Boolean(row && publicTestOwner() === id && canAdmin(id) &&
+        projectedTop.all({ ':owner': id }).some(entry => entry.is_test === 1)),
+      token: row ? testBestToken(id, row) : null,
+    };
+  }
+
+  // The authenticated caller owns the transaction and the idempotency receipt.
+  // Never update world_best, account progress, or any of the original replays.
+  function removeAdminTestBest(id, token) {
+    const row = testBest.get(id);
+    if (!row) return 'absent';
+    if (token !== testBestToken(id, row)) return 'stale';
+    return deleteTestBest.run(id, row.run_id).changes === 1 ? 'deleted' : 'stale';
+  }
+
+  return { start, finish, board, previewAdminTestBest, removeAdminTestBest };
 }

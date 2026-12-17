@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { isIP } from 'node:net';
 import { resetPurchases, sameReset } from '../src/game/meta.ts';
 import { ranking } from './ranking.mjs';
+import { adminTools } from './admin.mjs';
 import { protectWinterProgress, winter } from './winter.mjs';
 import { winterDay, winterModifier, winterOpen } from '../src/game/winterEvent.ts';
 import { awardedCosmeticMedalKinds, projectPublicProfile } from './public-profile.mjs';
@@ -21,6 +22,11 @@ const defaultDb = resolve(appRoot, 'data', 'polygon.sqlite');
 const sessionSeconds = 30 * 24 * 3600;
 const authPaths = new Set(['/api/login', '/api/register']);
 const titlePath = '/api/profile/cosmetic-title';
+const adminPath = '/api/profile/admin';
+const adminEnablePath = adminPath + '/enable';
+const adminCoinsPath = adminPath + '/coins';
+const adminRemovePath = adminPath + '/remove-test';
+const adminPaths = new Set([adminPath, adminEnablePath, adminCoinsPath, adminRemovePath]);
 const visibilityPath = '/api/profile/visibility';
 const publicProfilePath = '/api/profile/public';
 const winterDailyPath = '/api/winter/daily';
@@ -28,7 +34,7 @@ const winterStartPath = '/api/winter/start';
 const winterFinishPath = '/api/winter/finish';
 const cosmeticTitles = new Set(['admin', 'creator', 'beta']);
 const normalizeLogin = value => value.trim().normalize('NFKC');
-const paths = new Set([...authPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset',
+const paths = new Set([...authPaths, ...adminPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset',
   '/api/leaderboard', '/api/runs/start', '/api/runs/finish', titlePath, visibilityPath, publicProfilePath,
   winterDailyPath, winterStartPath, winterFinishPath]);
 
@@ -96,12 +102,19 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     ? betaNames.map(name => findBeta.get(name.toLowerCase(), name)) : [];
   const boundBeta = new Map(betaPlayers.filter(Boolean).map(row => [row.id, row.login]));
   const isBeta = row => !!row && boundBeta.get(row.id) === row.login && boundBeta.has(row.id);
+  const hasAdminGrant = id => {
+    const row = selectUser.get(id);
+    return awardedCosmeticMedalKinds(mayChooseTitle(row), isBeta(row))
+      .some(kind => kind === 'owner-admin' || kind === 'owner-creator');
+  };
+  const admin = adminTools(db, clock, {
+    hasGrant: hasAdminGrant,
+    previewTest: id => ranks.previewAdminTestBest(id),
+    removeTest: (id, version) => ranks.removeAdminTestBest(id, version),
+  });
   const ranks = ranking(db, clock, {
-    canAdmin: id => {
-      const row = selectUser.get(id);
-      return awardedCosmeticMedalKinds(mayChooseTitle(row), isBeta(row))
-        .some(kind => kind === 'owner-admin' || kind === 'owner-creator');
-    },
+    canAdmin: hasAdminGrant,
+    canStartAdmin: id => hasAdminGrant(id) && admin.enabled(id),
     publicTestOwner: () => ownerId,
   });
   // Deploying disabled code does not create even the private table.
@@ -130,9 +143,11 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     (secure ? '; Secure' : '') + (maxAge == null ? '' : '; Max-Age=' + maxAge);
   function account(id) {
     const row = selectUser.get(id);
+    const adminState = admin.state(id);
     return { user: { id, login: row.login }, revision: row.revision, updatedAt: row.updated_at,
       progress: row.progress ? JSON.parse(row.progress) : null,
       profilePublic: !!optedIn.get(id),
+      ...(adminState ? { admin: adminState } : {}),
       ...(mayChooseTitle(row) || isBeta(row) ? { cosmetics: { title: readTitle(row) } } : {}),
       ...(!mayChooseTitle(row) && isBeta(row) ? { betaMedal: true } : {}) };
   }
@@ -273,6 +288,18 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     // The cookie chooses the account. The payload must also match, so an old tab
     // can never submit its pending progress under a newly signed-in account.
     if (data.userId !== id) return fail(401, 'expired');
+    if (adminPaths.has(route)) {
+      if (!hasAdminGrant(id)) return fail(403, 'forbidden');
+      if (route === adminPath) return send(res, 200, account(id));
+      if ((route === adminCoinsPath || route === adminRemovePath) && throttle(route + ':' + id, 20)) {
+        return fail(429, 'rate');
+      }
+      const result = route === adminEnablePath ? admin.setEnabled(id, data) :
+        route === adminCoinsPath ? admin.addCoins(id, data) : admin.removeTestRecord(id, data);
+      if (result.ok) return send(res, 200, account(id));
+      if (result.error === 'conflict') return send(res, 409, { error: 'conflict', latest: account(id) });
+      return fail(['forbidden', 'adminDisabled'].includes(result.error) ? 403 : 400, result.error);
+    }
     if (route === visibilityPath) {
       if (typeof data.public !== 'boolean') return fail(400, 'badVisibility');
       if (data.public) publishProfile.run(id);

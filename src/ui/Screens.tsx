@@ -58,8 +58,8 @@ export function LangToggle({ lang, onChange, className = '' }: { lang: Lang; onC
 
 /* ------------------------------------------------------- */
 
-export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, status, eventCard, menuDecor, onPlay, onShop, onLang, onGuide, onSettings }: {
-  online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode;
+export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, status, eventCard, menuDecor, adminControl, onPlay, onShop, onLang, onGuide, onSettings }: {
+  online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode;
   profile: ReactNode;
   lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
   onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
@@ -122,6 +122,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
           </div>
           <div className="flex flex-wrap justify-center gap-2">
             {profile}
+            {adminControl}
             <button onClick={onGuide} className="rounded-xl border border-cyan-300/25 bg-cyan-300/5 px-4 py-2.5 font-display text-[11px] tracking-wider text-cyan-200 hover:bg-cyan-300/10">
               {t(lang, 'fieldGuide')}
             </button>

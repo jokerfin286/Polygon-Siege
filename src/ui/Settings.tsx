@@ -5,11 +5,17 @@ import { t, type Lang } from '../i18n';
 import { LangToggle } from './Screens';
 import { ProfileVisibilitySetting } from './ProfileVisibilitySetting';
 
+type AdminPanelPreference = {
+  enabled: boolean; pending?: boolean; error?: boolean; nextRun?: boolean;
+  onChange: (enabled: boolean) => void;
+};
+
 interface SettingsProps {
   lang: Lang;
   muted: boolean;
   shakeEnabled: boolean;
   cloud?: CloudSave | null;
+  adminPanel?: AdminPanelPreference;
   onLang: (lang: Lang) => void;
   onMute: () => void;
   onShake: (enabled: boolean) => void;
@@ -31,7 +37,7 @@ function Switch({ label, enabled, onToggle }: { label: string; enabled: boolean;
 const idle = () => () => {};
 const noStatus = () => null;
 
-export function Settings({ lang, muted, shakeEnabled, cloud, onLang, onMute, onShake, onClose }: SettingsProps) {
+export function Settings({ lang, muted, shakeEnabled, cloud, adminPanel, onLang, onMute, onShake, onClose }: SettingsProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const snapshot = cloud?.snapshot ?? noStatus;
   const view = useSyncExternalStore(cloud?.subscribe ?? idle, snapshot, snapshot);
@@ -84,6 +90,24 @@ export function Settings({ lang, muted, shakeEnabled, cloud, onLang, onMute, onS
       {visibilityFailed && <p className="py-2 text-xs text-rose-200" role="alert">
         {ru ? 'Не удалось сохранить видимость профиля.' : 'Could not save profile visibility.'}
       </p>}
+      {adminPanel && <div className="border-b border-white/10">
+        <button type="button" role="switch" aria-checked={adminPanel.enabled} aria-disabled={adminPanel.pending || undefined}
+          onClick={() => { if (!adminPanel.pending) adminPanel.onChange(!adminPanel.enabled); }}
+          className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg py-4 text-left text-sm font-semibold text-slate-100 hover:text-cyan-200 focus-visible:outline-2 focus-visible:outline-cyan-200 aria-disabled:cursor-default aria-disabled:opacity-70">
+          <span>{ru ? 'Админ-панели' : 'Admin panels'}</span>
+          <span aria-hidden="true" className="flex shrink-0 items-center gap-2 text-xs text-cyan-200">
+            {adminPanel.enabled ? (ru ? 'Вкл.' : 'On') : (ru ? 'Выкл.' : 'Off')}
+            <span className={'flex h-6 w-11 items-center rounded-full border p-0.5 ' + (adminPanel.enabled ? 'border-cyan-300/60 bg-cyan-300/25' : 'border-slate-500 bg-slate-800')}>
+              <span className={'h-4 w-4 rounded-full motion-safe:transition-transform ' + (adminPanel.enabled ? 'translate-x-5 bg-cyan-200' : 'bg-slate-400')} />
+            </span>
+          </span>
+        </button>
+        {adminPanel.pending && <p role="status" className="pb-2 text-xs text-slate-300">{ru ? 'Сохраняем настройку…' : 'Saving preference…'}</p>}
+        {adminPanel.enabled && adminPanel.nextRun && <p className="pb-2 text-xs text-slate-300">{ru
+          ? 'Кнопка в бою появится со следующего забега.' : 'The in-battle button will appear on your next run.'}</p>}
+        {!adminPanel.pending && adminPanel.error && <p role="alert" className="pb-2 text-xs text-rose-200">{ru
+          ? 'Не удалось сохранить настройку. Попробуй ещё раз.' : 'Could not save your preference. Try again.'}</p>}
+      </div>}
       <div className="flex items-center justify-between gap-2 py-4">
         <span className="text-sm font-semibold">{t(lang, 'language')}</span>
         <LangToggle lang={lang} onChange={onLang} />

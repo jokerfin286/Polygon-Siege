@@ -1,4 +1,4 @@
-import { isCosmeticTitle, readProgress, type Account, type CosmeticTitle, type Progress } from './progress.ts';
+import { MAX_ADMIN_CREDIT, isCosmeticTitle, readProgress, type Account, type AccountAdmin, type AdminJournalEntry, type CosmeticTitle, type Progress } from './progress.ts';
 
 export class AccountError extends Error {
   code: string;
@@ -21,6 +21,26 @@ export interface Credentials {
   profilePublic?: boolean;
 }
 
+function readAdmin(value: unknown): AccountAdmin | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { enabled, recent, testScore, officialScore, testVersion } = value as AccountAdmin;
+  const validScore = (score: number | null) => score === null || (Number.isSafeInteger(score) && score >= 0);
+  if (typeof enabled !== 'boolean' || !Array.isArray(recent) || recent.length > 12 ||
+      !validScore(testScore) || !validScore(officialScore) ||
+      (testScore === null ? testVersion !== null :
+        typeof testVersion !== 'string' || !/^[a-z0-9._~-]{16,128}$/i.test(testVersion))) return undefined;
+  const entries: AdminJournalEntry[] = [];
+  for (const item of recent) {
+    if (!item || !Number.isSafeInteger(item.at) || item.at < 0 ||
+        (item.kind !== 'coins' && item.kind !== 'testRemoved')) return undefined;
+    if (item.kind === 'coins') {
+      if (!Number.isSafeInteger(item.amount) || item.amount! < 1 || item.amount! > MAX_ADMIN_CREDIT) return undefined;
+      entries.push({ kind: item.kind, at: item.at, amount: item.amount });
+    } else entries.push({ kind: item.kind, at: item.at });
+  }
+  return { enabled, recent: entries, testScore, officialScore, testVersion };
+}
+
 export function checkAccount(data: Account): Account {
   if (!data?.user || typeof data.user.login !== 'string' || typeof data.user.id !== 'string' ||
       !Number.isSafeInteger(data.revision) || data.revision < 0 || !Number.isFinite(data.updatedAt)) {
@@ -30,10 +50,11 @@ export function checkAccount(data: Account): Account {
   const betaMedal: true | undefined = data.betaMedal === true ? true : undefined;
   const cosmetics = title === null || (isCosmeticTitle(title) && (!betaMedal || title === 'beta')) ? { title } : undefined;
   const profilePublic = data.profilePublic === true;
-  if (!data.revision && data.progress === null) return { ...data, cosmetics, betaMedal, profilePublic };
+  const admin = readAdmin(data.admin);
+  if (!data.revision && data.progress === null) return { ...data, cosmetics, betaMedal, profilePublic, admin };
   const progress = readProgress(data.progress);
   if (!progress) throw new AccountError('badSave');
-  return { ...data, progress, cosmetics, betaMedal, profilePublic };
+  return { ...data, progress, cosmetics, betaMedal, profilePublic, admin };
 }
 
 export async function request(path: string, body: object, signal?: AbortSignal) {
@@ -70,6 +91,15 @@ export const api = {
   },
   async setProfileVisibility(userId: string, isPublic: boolean) {
     return checkAccount(await request('profile/visibility', { userId, public: isPublic }));
+  },
+  async setAdminEnabled(userId: string, enabled: boolean) {
+    return checkAccount(await request('profile/admin/enable', { userId, enabled }));
+  },
+  async adminCredit(userId: string, revision: number, amount: number, requestId: string) {
+    return checkAccount(await request('profile/admin/coins', { userId, revision, amount, requestId }));
+  },
+  async adminRemoveTest(userId: string, testVersion: string, requestId: string) {
+    return checkAccount(await request('profile/admin/remove-test', { userId, testVersion, requestId }));
   },
   async logout(userId: string) { await request('logout', { userId }); },
 };

@@ -16,12 +16,23 @@ export const isCosmeticTitle = (value: unknown): value is CosmeticTitle =>
 
 export interface AccountCosmetics { title: CosmeticTitle | null }
 
+export const MAX_ADMIN_CREDIT = 1_000_000;
+export type AdminJournalEntry = { kind: 'coins' | 'testRemoved'; at: number; amount?: number };
+export interface AccountAdmin {
+  enabled: boolean;
+  recent: AdminJournalEntry[];
+  testScore: number | null;
+  officialScore: number | null;
+  testVersion: string | null;
+}
+
 export interface Account {
   user: Player;
   revision: number;
   updatedAt: number;
   progress: Progress | null;
   cosmetics?: AccountCosmetics;
+  admin?: AccountAdmin;
   betaMedal?: true;
   profilePublic?: boolean;
 }

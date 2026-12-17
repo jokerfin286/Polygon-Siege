@@ -3,6 +3,8 @@ import { Game, type PublicState, setBestCache } from './game/engine';
 import { render } from './game/render';
 import { BOSS_IDS, ENEMIES } from './game/defs';
 import { AdminPausePanel, type AdminPauseState } from './ui/AdminPausePanel';
+import { AdminMenu } from './ui/AdminMenu';
+import { MAX_ADMIN_CREDIT } from './account/progress';
 import { sfx } from './game/sfx';
 import {
   loadScores, loadMuted, saveMuted, loadBest, loadShakeEnabled, saveShakeEnabled,
@@ -79,6 +81,14 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [rankStatus, setRankStatus] = useState<RankStatus | null>(null);
   const [adminActionFailed, setAdminActionFailed] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const [adminPreferenceBusy, setAdminPreferenceBusy] = useState(false);
+  const [adminPreferenceError, setAdminPreferenceError] = useState(false);
+  const [adminMenuBusy, setAdminMenuBusy] = useState(false);
+  const [adminMenuMessage, setAdminMenuMessage] = useState<{ text: string; error?: boolean }>();
+  const mainAdminButton = useRef<HTMLButtonElement>(null);
+  const mainAdminReturnFocus = useCallback(() => mainAdminButton.current, []);
+  const adminAccount = useSyncExternalStore(cloud?.subscribe ?? idle, () => cloud?.admin ?? null, noAccountMeta);
   const adminButton = useRef<HTMLButtonElement>(null);
   const adminUpgradeRun = useRef<string | null>(null);
   const adminResultRun = useRef<string | null>(null);
@@ -169,10 +179,24 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [guideOpen, setGuideOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const overlayRef = useRef(false);
-  overlayRef.current = adminOpen || choosingMode || shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
+  overlayRef.current = adminOpen || adminMenuOpen || choosingMode || shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
   const [lang, setLang] = useState<Lang>(() => loadLang());
   const metaRef = useRef<Meta>(meta);
   metaRef.current = meta;
+
+  useEffect(() => {
+    if (!cloud || !adminAccount) return;
+    const sync = () => { if (!document.hidden) void cloud.refreshAdmin(); };
+    sync();
+    const timer = window.setInterval(sync, 5000);
+    window.addEventListener('focus', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [cloud, !!adminAccount]);
 
   const persistMeta = useCallback((next: Meta) => {
     const stored = cloud?.progress ? cloud.change({ ...cloud.progress, meta: next }) : saveMeta(next);
@@ -581,13 +605,13 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     const nextPhase = g.phase as PublicState['phase'];
     if (nextPhase === 'levelup') return; // Finish a queued chain first.
     adminUpgradeRun.current = null;
-    if (nextPhase !== 'playing') return;
+    if (nextPhase !== 'playing' || !cloud?.admin?.enabled) return;
     clearAdminInput();
     overlayRef.current = true;
     setAdminFocusRoll(true);
     setAdminOpen(true);
     g.pause(); // Same callback as pick: no gameplay frame can advance.
-  }, [clearAdminInput]);
+  }, [clearAdminInput, cloud]);
   const reroll = useCallback(() => {
     const g = gameRef.current;
     if (g?.phase === 'levelup' && g.rerolls > 0) { log.current?.record(command.reroll); g.reroll(); }
@@ -596,7 +620,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
   const openAdmin = useCallback(() => {
     const g = gameRef.current;
-    if (!g?.adminAllowed || g.winterMode || g.phase !== 'playing' || !cloud || !log.current || overlayRef.current) return;
+    if (!g?.adminAllowed || g.winterMode || g.phase !== 'playing' || !cloud?.admin?.enabled || !log.current || overlayRef.current) return;
     clearAdminInput();
     overlayRef.current = true;
     setAdminActionFailed(false);
@@ -615,7 +639,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const runAdminAction = useCallback((action: AdminTestAction) => {
     const g = gameRef.current;
     const run = log.current;
-    if (!adminOpen || !g?.adminAllowed || !run || g.phase !== 'paused' || g.winterMode || !cloud) return;
+    if (!adminOpen || !g?.adminAllowed || !run || g.phase !== 'paused' || g.winterMode || !cloud?.admin?.enabled) return;
     const wasTest = g.usedAdminTest;
     const ok = run.adminAction(g, action);
     if (ok && !wasTest && g.usedAdminTest) {
@@ -630,6 +654,60 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       setAdminOpen(false);
     }
   }, [adminOpen, cloud, submissions]);
+
+  useEffect(() => {
+    if (adminAccount?.enabled) return;
+    adminUpgradeRun.current = null;
+    setAdminMenuOpen(false);
+    if (adminOpen) closeAdmin();
+  }, [adminAccount?.enabled, adminOpen, closeAdmin]);
+
+  const openAdminMenu = useCallback(() => {
+    if (!cloud?.admin?.enabled || gameRef.current?.phase !== 'menu' || overlayRef.current) return;
+    overlayRef.current = true;
+    setAdminMenuMessage(undefined);
+    setAdminMenuOpen(true);
+    void cloud.refreshAdmin();
+  }, [cloud]);
+
+  const changeAdminPreference = useCallback(async (enabled: boolean) => {
+    if (!cloud?.admin || adminPreferenceBusy) return;
+    setAdminPreferenceBusy(true);
+    setAdminPreferenceError(false);
+    try { await cloud.setAdminEnabled(enabled); }
+    catch {
+      setAdminPreferenceError(true);
+      await cloud.refreshAdmin();
+    } finally { setAdminPreferenceBusy(false); }
+  }, [cloud, adminPreferenceBusy]);
+
+  const performAdminMenuAction = async (value: number | string) => {
+    if (!cloud?.admin?.enabled || adminMenuBusy) return;
+    const credit = typeof value === 'number';
+    setAdminMenuBusy(true);
+    setAdminMenuMessage(undefined);
+    try {
+      if (credit) await cloud.adminCredit(value);
+      else {
+        await cloud.adminRemoveTest(value);
+        setBoardRevision(n => n + 1);
+      }
+      setAdminMenuMessage({ text: lang === 'ru'
+        ? credit ? 'Монеты начислены.' : 'Тестовый результат удалён.'
+        : credit ? 'Coins credited.' : 'Test score removed.' });
+    } catch (error) {
+      const code = codeOf(error);
+      const ru = lang === 'ru';
+      const text = code === 'conflict'
+        ? credit ? (ru ? 'Сохранение изменилось. Синхронизируй профиль и попробуй снова.' : 'Your save changed. Sync the profile and try again.')
+          : (ru ? 'Результат изменился. Открой подтверждение снова.' : 'The score changed. Open the confirmation again.')
+        : code === 'pendingAdminAction' ? (ru ? 'Сначала повтори прежнее действие с той же суммой или результатом.' : 'Retry the previous action with the same amount or score first.')
+          : (ru ? 'Не удалось подтвердить действие. Проверь журнал; повтор того же запроса не удвоит операцию.'
+            : 'Could not confirm the action. Check the journal; retrying the same request will not duplicate it.');
+      setAdminMenuMessage({ text, error: true });
+      void cloud.refreshAdmin();
+    } finally { setAdminMenuBusy(false); }
+  };
 
   const changeAdminState = (patch: Partial<Omit<AdminPauseState, 'usedAdmin'>>) => {
     if (patch.immortal !== undefined) runAdminAction({ kind: 'immortality', enabled: patch.immortal });
@@ -647,8 +725,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const inGame = st.phase !== 'menu';
   const adminGame = gameRef.current;
   const adminTestResult = adminGame?.usedAdminTest === true;
-  const adminHud = st.phase === 'playing' && !winterRun && !!cloud && adminGame?.adminAllowed === true;
-  const adminPanel = adminOpen && st.phase === 'paused' && !winterRun && !!cloud && adminGame?.adminAllowed && log.current
+  const adminHud = st.phase === 'playing' && !winterRun && adminAccount?.enabled === true && adminGame?.adminAllowed === true;
+  const adminPanel = adminOpen && st.phase === 'paused' && !winterRun && adminAccount?.enabled === true && adminGame?.adminAllowed && log.current
     ? <AdminPausePanel lang={lang} eligible onClose={closeAdmin} returnFocus={getAdminButton}
       focusRoll={adminFocusRoll} selectedBoss={adminSelectedBoss} onSelectedBossChange={setAdminSelectedBoss} state={{
         immortal: adminGame.adminImmortality, oneHit: adminGame.adminOneHit, multiplier: adminGame.adminScoreMultiplier,
@@ -679,7 +757,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
           >
             {muted ? '🔇' : '🔊'}
           </button>
-          {(adminHud || (adminOpen && st.phase === 'paused')) && <button
+          {(adminHud || (adminOpen && adminAccount?.enabled && st.phase === 'paused')) && <button
             type="button" ref={adminButton} data-admin-hud onClick={openAdmin}
             className="flex h-11 min-w-11 items-center gap-1.5 rounded-xl border border-cyan-300/40 bg-slate-950/85 px-2.5 text-xs font-bold text-cyan-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
             aria-label={lang === 'ru' ? 'Панель тестирования' : 'Testing controls'}
@@ -718,6 +796,11 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {st.phase === 'menu' && !shopOpen && !guideOpen && (
         <StartScreen lang={lang} best={best} scores={scores} coins={meta.coins} recovered={recovered}
           online={available} signedIn={!!cloud} publicAppearance={publicAppearance} boardRevision={boardRevision} status={menuWorldRecord ? 'worldRecord' : rankStatus}
+          adminControl={adminAccount?.enabled && <button type="button" ref={mainAdminButton} onClick={openAdminMenu}
+            className="min-h-11 rounded-xl border border-cyan-300/40 bg-cyan-300/10 px-4 py-2.5 text-xs font-bold text-cyan-100 focus-visible:outline focus-visible:outline-cyan-300"
+            aria-haspopup="dialog" aria-expanded={adminMenuOpen}>
+            {lang === 'ru' ? 'Админ' : 'Admin'}
+          </button>}
           menuDecor={<WinterMenuDecor active={winterAvailable} lowGraphics={!shakeEnabled} />}
           eventCard={<WinterMenu lang={lang} owned={winterOwned} collection={winterCollection} goal={WINTER_CRYSTAL_GOAL}
             signedIn={!!cloud} choosing={choosingMode} modifier={shownModifier} dayChanged={dayChanged} serverOpen={serverWinter?.open}
@@ -747,7 +830,17 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onReroll={reroll} onQuit={quit} />}
       {adminPanel}
       {st.phase === 'paused' && !guideOpen && !adminOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
+      {adminMenuOpen && st.phase === 'menu' && adminAccount?.enabled && <AdminMenu lang={lang} eligible balance={meta.coins}
+        maxCredit={cloud?.progress ? Math.min(MAX_ADMIN_CREDIT, Number.MAX_SAFE_INTEGER - meta.coins) : 0}
+        testScore={adminAccount.testScore} restoredScore={adminAccount.officialScore} testVersion={adminAccount.testVersion}
+        journal={adminAccount.recent} busy={adminMenuBusy} message={adminMenuMessage}
+        onCredit={amount => { void performAdminMenuAction(amount); }}
+        onRemoveTest={version => { void performAdminMenuAction(version); }}
+        returnFocus={mainAdminReturnFocus} onClose={() => setAdminMenuOpen(false)} />}
       {settingsOpen && <Settings lang={lang} muted={muted} shakeEnabled={shakeEnabled} cloud={available ? cloud : null} onMute={toggleMute}
+        adminPanel={adminAccount ? { enabled: adminAccount.enabled, pending: adminPreferenceBusy, error: adminPreferenceError,
+          nextRun: inGame && !winterRun && adminGame?.adminAllowed === false,
+          onChange: enabled => { void changeAdminPreference(enabled); } } : undefined}
         onShake={changeShake} onLang={changeLang} onClose={() => setSettingsOpen(false)} />}
       {guideOpen && <FieldGuide lang={lang} onClose={closeGuide} />}
       {st.phase === 'dead' && (winterRun
