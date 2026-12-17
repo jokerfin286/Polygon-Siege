@@ -134,8 +134,10 @@ test('Removing a temporary build card cleans up its own summons without removing
 });
 
 test('Replacement neither offers a card that depends on the outgoing Dash nor leaves Dash active', () => {
-  const [g] = setup();
+  const [g, state] = setup();
+  assert.equal(!!state().owned.dash, false);
   add(g, 'dash');
+  assert.equal(!!state().owned.dash, true);
   g.dashT = 0.1;
   g.dashCd = 0.8;
   assert.ok(g.availableChoices().some(c => c.def.id === 'dashWake'));
@@ -146,6 +148,7 @@ test('Replacement neither offers a card that depends on the outgoing Dash nor le
   g.updateBuildTokenDrop();
   assert.ok(g.replaceBuildCard('dash', 0));
   assert.equal(g.hasDash, false);
+  assert.equal(!!state().owned.dash, false);
   assert.equal(g.dashT, 0);
   assert.equal(g.dashCd, 0);
 });
