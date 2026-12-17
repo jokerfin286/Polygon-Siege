@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import type { Lang } from '../i18n';
 import './admin-pause.css';
 
@@ -18,7 +18,10 @@ type Props = {
   finishDisabled?: boolean;
   message?: string;
   onClose: () => void;
-  returnFocus?: HTMLElement | null;
+  returnFocus?: HTMLElement | null | (() => HTMLElement | null);
+  selectedBoss: string | null;
+  onSelectedBossChange: (id: string | null) => void;
+  focusRoll?: boolean;
 };
 
 const copy = {
@@ -38,25 +41,30 @@ const copy = {
     separate: 'This run is private by default.' },
 } as const;
 
-export function AdminPausePanel({ lang, eligible, state, bosses, onChange, onSpawnBoss, onRollUpgrade, onFinishTest, finishDisabled, message, busy, onClose, returnFocus }: Props) {
+export function AdminPausePanel({ lang, eligible, state, bosses, onChange, onSpawnBoss, onRollUpgrade, onFinishTest, finishDisabled, message, busy, onClose, returnFocus,
+  selectedBoss, onSelectedBossChange, focusRoll }: Props) {
   const x = copy[lang];
   const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const [selected, setSelected] = useState('');
-  const boss = bosses.some(entry => entry.id === selected) ? selected : '';
+  const rollRef = useRef<HTMLButtonElement>(null);
+  const focusOptions = useRef({ returnFocus, focusRoll });
+  useLayoutEffect(() => { focusOptions.current = { returnFocus, focusRoll }; }, [returnFocus, focusRoll]);
+  const boss = bosses.some(entry => entry.id === selectedBoss) ? selectedBoss ?? '' : '';
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!eligible || !dialog) return;
     const previouslyFocused = document.activeElement;
     if (!dialog.open) dialog.showModal();
-    closeRef.current?.focus({ preventScroll: true });
+    const roll = focusOptions.current.focusRoll ? rollRef.current : null;
+    (roll && !roll.matches(':disabled') ? roll : closeRef.current)?.focus({ preventScroll: true });
     return () => {
       if (dialog.open) dialog.close();
-      const target = returnFocus ?? previouslyFocused;
+      const candidate = focusOptions.current.returnFocus;
+      const target = (typeof candidate === 'function' ? candidate() : candidate) ?? previouslyFocused;
       if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true });
     };
-  }, [eligible, returnFocus]);
+  }, [eligible]);
   if (!eligible) return null;
   return <dialog ref={dialogRef} className="ps-admin-pause" aria-labelledby={id + '-title'}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}
@@ -94,14 +102,14 @@ export function AdminPausePanel({ lang, eligible, state, bosses, onChange, onSpa
       </label>
       <div className="ps-admin-pause-boss">
         <label className="ps-admin-pause-field">{x.boss}
-          <select value={boss} disabled={!bosses.length} onChange={event => setSelected(event.currentTarget.value)}>
+          <select value={boss} disabled={!bosses.length} onChange={event => onSelectedBossChange(event.currentTarget.value || null)}>
             <option value="">{x.random}</option>
             {bosses.map(entry => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
           </select>
         </label>
         <button type="button" disabled={!bosses.length} onClick={() => onSpawnBoss(boss || null)}>{x.spawn}</button>
       </div>
-      <button type="button" className="ps-admin-pause-roll" onClick={onRollUpgrade}>{x.roll}</button>
+      <button ref={rollRef} type="button" className="ps-admin-pause-roll" onClick={onRollUpgrade}>{x.roll}</button>
       <fieldset className="ps-admin-pause-visibility" aria-describedby={id} disabled={!state.usedAdmin}>
         <legend>{x.visibility}</legend>
         <label className="ps-admin-pause-toggle">

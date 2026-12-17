@@ -15,8 +15,8 @@ function priority(choice) {
 
 const game = headlessGame();
 const log = new RunLog(ticket);
-let result, checkpoint, continued = 0;
-game.onResult = r => { result = r; };
+let result, checkpoint, continued = 0, finished = 0;
+game.onResult = r => { result = r; finished++; };
 game.onCheckpoint = r => {
   if (game.phase === 'clear') checkpoint = structuredClone(log.proof(r));
   return true;
@@ -34,7 +34,12 @@ for (let frame = 0; frame < 120000 && !result; frame++) {
     game.continueEndless();
     continued++;
   }
-  if (game.endless && game.score > 13_300_000) { game.leaveRun(); break; }
+  if (game.endless && game.phase === 'playing' && game.score > 13_300_000) {
+    game.pause();
+    assert.equal(game.phase, 'paused');
+    game.leaveRun();
+    break;
+  }
   if (frame % 130 === 30) game.tryDash();
   if (frame % 65 === 0) {
     game.keys.clear();
@@ -44,6 +49,9 @@ for (let frame = 0; frame < 120000 && !result; frame++) {
 }
 assert.equal(continued, 1);
 assert.ok(result && checkpoint && result.score > 13_000_000);
+assert.equal(game.phase, 'menu');
+assert.equal(finished, 1);
+assert.ok(result.coins > 0, 'An ordinary Endless exit settles its run');
 const proof = log.proof(result);
 assert.equal(checkpoint.runId, proof.runId);
 assert.ok(proof.outcome.score > checkpoint.outcome.score);

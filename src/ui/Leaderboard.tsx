@@ -35,6 +35,7 @@ function readBoard(value: unknown): Board {
 const labels = {
   ru: {
     worldRecord: 'Новый мировой рекорд!', recordConfirmed: 'Результат подтверждён сервером',
+    adminUnverified: 'Тестовый результат не подтверждён и не опубликован.',
     adminPrivate: 'Тест подтверждён. Не опубликован.',
     adminPublished: 'Сервер подтвердил результат. Он виден в мировом рейтинге.',
     adminKept: 'Тест подтверждён. В таблице остался лучший результат.',
@@ -46,6 +47,7 @@ const labels = {
   },
   en: {
     worldRecord: 'New world record!', recordConfirmed: 'Verified by the server',
+    adminUnverified: 'The test result was not verified or published.',
     adminPrivate: 'Test verified. Not published.',
     adminPublished: 'Server verified. The result is visible on the World leaderboard.',
     adminKept: 'Test verified. The better result remains on the leaderboard.',

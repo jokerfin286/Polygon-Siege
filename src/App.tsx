@@ -80,6 +80,11 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [adminActionFailed, setAdminActionFailed] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const adminButton = useRef<HTMLButtonElement>(null);
+  const adminUpgradeRun = useRef<string | null>(null);
+  const adminResultRun = useRef<string | null>(null);
+  const [adminFocusRoll, setAdminFocusRoll] = useState(false);
+  const [adminSelectedBoss, setAdminSelectedBoss] = useState<string | null>(null);
+  const getAdminButton = useCallback(() => adminButton.current, []);
   const [menuWorldRecord, setMenuWorldRecord] = useState(false);
   const [boardRevision, setBoardRevision] = useState(0);
   const [submissions] = useState(() => cloud ? new Submissions(cloud.user.id, (status, runId) => {
@@ -87,7 +92,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     // Keep that news on the menu without attributing it to the current result.
     if (status === 'worldRecord') setMenuWorldRecord(true);
     if (status === 'best' || status === 'worldRecord' || status === 'adminPublished') setBoardRevision(value => value + 1);
-    if (!currentRankedRun.current || currentRankedRun.current === runId) setRankStatus(status);
+    if (!currentRankedRun.current || currentRankedRun.current === runId)
+      setRankStatus(status === 'rejected' && adminResultRun.current === runId ? 'adminUnverified' : status);
   }) : null);
   const [starting, setStarting] = useState<'waiting' | 'failed' | null>(null);
   const startingWinter = useRef(false);
@@ -209,6 +215,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       return saved;
     };
     g.onResult = result => {
+      adminUpgradeRun.current = null;
       if (g.winterMode) {
         setWinterWon(g.winterWon);
         if (!g.winterWon) return;
@@ -237,12 +244,13 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         return;
       }
       if (g.usedAdminTest) {
+        adminResultRun.current = result.runId;
         setHighlight(-1);
         setRecovered(null);
         if (owner) clearPendingResult(result.runId, owner);
         submissions?.forgetCheckpoint(result.runId);
         const proof = log.current?.proof(result);
-        if (!proof || !submissions) setRankStatus('limit');
+        if (!proof || !submissions) setRankStatus('adminUnverified');
         else submissions.finish(result, proof);
         return;
       }
@@ -448,6 +456,10 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     } : undefined;
     const runTicket = winter ? winterSeed : ticket;
     log.current = runTicket ? new RunLog(runTicket) : null;
+    adminUpgradeRun.current = null;
+    adminResultRun.current = null;
+    setAdminFocusRoll(false);
+    setAdminSelectedBoss(null);
     currentWinterRun.current = winterSeed?.runId ?? null;
     if (!winter) {
       currentRankedRun.current = ticket?.runId ?? null;
@@ -528,7 +540,16 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const pause = useCallback(() => { sfx.select(); gameRef.current?.pause(); }, []);
   const quit = useCallback(() => {
     sfx.select();
-    gameRef.current?.leaveRun();
+    const g = gameRef.current;
+    const run = log.current;
+    adminUpgradeRun.current = null;
+    setAdminOpen(false);
+    if (g?.usedAdminTest && g.phase !== 'dead' && g.phase !== 'menu' && (g.victory || g.endless)) {
+      // The server requires an explicit terminal command for an admin run.
+      // Keep this run's log and receipt identity until onResult queues its proof.
+      if (!run?.adminAction(g, { kind: 'finish' })) setRankStatus('adminUnverified');
+    }
+    g?.leaveRun();
     setWinterRun(false);
     log.current = null;
   }, []);
@@ -539,18 +560,6 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     gameRef.current?.continueEndless();
   }, []);
 
-  const pick = useCallback((k: string) => {
-    const g = gameRef.current;
-    if (!g || g.phase !== 'levelup') return;
-    const index = g.choices.findIndex(c => c.key === k);
-    if (index >= 0) { log.current?.record(command.pick + index); g.pick(k); }
-  }, []);
-  const reroll = useCallback(() => {
-    const g = gameRef.current;
-    if (g?.phase === 'levelup' && g.rerolls > 0) { log.current?.record(command.reroll); g.reroll(); }
-  }, []);
-  const dash = useCallback(() => { gameRef.current?.tryDash(); }, []);
-
   const clearAdminInput = useCallback(() => {
     const g = gameRef.current;
     if (g) { g.keys.clear(); g.touchActive = false; g.wantDash = false; }
@@ -560,12 +569,38 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (pointer !== null && canvas?.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
   }, []);
 
+  const pick = useCallback((k: string) => {
+    const g = gameRef.current;
+    const run = log.current;
+    if (!g || g.phase !== 'levelup') return;
+    const index = g.choices.findIndex(c => c.key === k);
+    if (index < 0) return;
+    run?.record(command.pick + index);
+    g.pick(k);
+    if (!run || adminUpgradeRun.current !== run.runId) return;
+    const nextPhase = g.phase as PublicState['phase'];
+    if (nextPhase === 'levelup') return; // Finish a queued chain first.
+    adminUpgradeRun.current = null;
+    if (nextPhase !== 'playing') return;
+    clearAdminInput();
+    overlayRef.current = true;
+    setAdminFocusRoll(true);
+    setAdminOpen(true);
+    g.pause(); // Same callback as pick: no gameplay frame can advance.
+  }, [clearAdminInput]);
+  const reroll = useCallback(() => {
+    const g = gameRef.current;
+    if (g?.phase === 'levelup' && g.rerolls > 0) { log.current?.record(command.reroll); g.reroll(); }
+  }, []);
+  const dash = useCallback(() => { gameRef.current?.tryDash(); }, []);
+
   const openAdmin = useCallback(() => {
     const g = gameRef.current;
     if (!g?.adminAllowed || g.winterMode || g.phase !== 'playing' || !cloud || !log.current || overlayRef.current) return;
     clearAdminInput();
     overlayRef.current = true;
     setAdminActionFailed(false);
+    setAdminFocusRoll(false);
     setAdminOpen(true);
     g.pause();
   }, [clearAdminInput, cloud]);
@@ -590,7 +625,10 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       submissions?.forgetCheckpoint(run.runId);
     }
     setAdminActionFailed(!ok);
-    if (ok && g.phase !== 'paused') setAdminOpen(false);
+    if (ok && (g.phase as PublicState['phase']) !== 'paused') {
+      adminUpgradeRun.current = action.kind === 'upgrade' && (g.phase as PublicState['phase']) === 'levelup' ? run.runId : null;
+      setAdminOpen(false);
+    }
   }, [adminOpen, cloud, submissions]);
 
   const changeAdminState = (patch: Partial<Omit<AdminPauseState, 'usedAdmin'>>) => {
@@ -611,7 +649,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const adminTestResult = adminGame?.usedAdminTest === true;
   const adminHud = st.phase === 'playing' && !winterRun && !!cloud && adminGame?.adminAllowed === true;
   const adminPanel = adminOpen && st.phase === 'paused' && !winterRun && !!cloud && adminGame?.adminAllowed && log.current
-    ? <AdminPausePanel lang={lang} eligible onClose={closeAdmin} returnFocus={adminButton.current} state={{
+    ? <AdminPausePanel lang={lang} eligible onClose={closeAdmin} returnFocus={getAdminButton}
+      focusRoll={adminFocusRoll} selectedBoss={adminSelectedBoss} onSelectedBossChange={setAdminSelectedBoss} state={{
         immortal: adminGame.adminImmortality, oneHit: adminGame.adminOneHit, multiplier: adminGame.adminScoreMultiplier,
         publishTest: adminGame.publicAdminTest, usedAdmin: adminGame.usedAdminTest,
       }} bosses={adminGame.adminBossAvailable ? BOSS_IDS.map(id => ({ id, label: enemyName(lang, id, ENEMIES[id].name) })) : []}

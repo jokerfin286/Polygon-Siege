@@ -5,7 +5,7 @@ import type { RunResult } from '../game/storage.ts';
 import { adminTestRules, rules, summary, type Proof, type Ticket } from './run.ts';
 
 export type RankStatus = 'pending' | 'worldRecord' | 'best' | 'verified' | 'retry' | 'rejected' | 'limit'
-  | 'adminPrivate' | 'adminPublished' | 'adminKept';
+  | 'adminPrivate' | 'adminPublished' | 'adminKept' | 'adminUnverified';
 
 export interface RankedTicket extends Ticket { config: StartConfig }
 

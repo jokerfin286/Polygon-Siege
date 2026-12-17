@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { headlessGame, replay, replayAdminAware } from '../server/replay.mjs';
+import { getBestCache, setBestCache } from '../src/game/engine.ts';
+import { BOSS_IDS } from '../src/game/defs.ts';
 import { buildStartConfig, newMeta } from '../src/game/meta.ts';
 import { command, adminCommand, adminTestRules, decodeAdminTestAction, encodeAdminTestAction, hz, rules, radix, RunLog, summary } from '../src/ranking/run.ts';
 
@@ -63,4 +65,62 @@ test('A genuine authorized pause, controls, and finish replay exactly with seale
   assert.equal(replay(ticket, config, proof), null, 'The same journal is never accepted as a normal replay');
   assert.equal(replayAdminAware(ticket, config, proof, false, adminTestRules), null);
   assert.equal(replayAdminAware(ticket, config, proof, true, adminTestRules + 1), null);
+});
+
+test('Paused Admin Endless exits require a sealed explicit finish, preserve publication choice and never pay out', () => {
+  const best = getBestCache();
+  setBestCache(123);
+  try {
+    for (const publicTest of [false, true]) {
+      const ticket = { runId: 'admin-endless-' + publicTest, seed: 8, rules, adminAllowed: true, adminRules: adminTestRules };
+      const game = headlessGame();
+      const log = new RunLog(ticket);
+      let result, proof, checkpoints = 0, finishes = 0, startedEndless = false;
+      game.onResult = outcome => { result = outcome; proof = log.proof(outcome); finishes++; };
+      game.onCheckpoint = () => { checkpoints++; return true; };
+      game.applyMeta(config);
+      game.reset(ticket);
+      assert(log.adminAction(game, { kind: 'immortality', enabled: true }));
+      assert(log.adminAction(game, { kind: 'oneHit', enabled: true }));
+      for (let frame = 0; frame < 36000 && !startedEndless; frame++) {
+        if (game.phase === 'levelup') {
+          log.record(command.pick);
+          game.pick(game.choices[0].key);
+        }
+        if (game.phase === 'clear') {
+          log.record(command.endless);
+          game.continueEndless();
+        }
+        if (game.phase !== 'playing') continue;
+        if (game.endless) { startedEndless = true; break; }
+        if (game.adminBossAvailable) assert(log.adminAction(game, { kind: 'boss', index: 'random' }));
+        log.frame(game, 1 / hz);
+      }
+      assert.equal(startedEndless, true, 'Campaign is actually won through recorded test controls');
+      assert.equal(game.bossesCleared, BOSS_IDS.length);
+      log.frame(game, 1 / hz);
+      game.pause();
+      assert.equal(game.phase, 'paused');
+
+      assert.equal(game.publicAdminTest, false);
+      assert(log.adminAction(game, { kind: 'publish', enabled: true }));
+      if (!publicTest) assert(log.adminAction(game, { kind: 'publish', enabled: false }));
+      assert(log.adminAction(game, { kind: 'finish' }));
+      assert(result && proof && result.score > 0);
+      assert.equal(proof.actions.at(-1) % radix, adminCommand.finish);
+      assert.equal(result.coins, 0);
+      assert.equal(game.coinsEarned, 0);
+      assert.equal(getBestCache(), 123);
+      assert.equal(checkpoints, 0);
+      assert.equal(replay(ticket, config, proof), null);
+      assert.equal(replayAdminAware(ticket, config, { ...proof, actions: proof.actions.slice(0, -1) },
+        true, adminTestRules), null, 'Abandoning the test without its terminal control is not a finish');
+      assert.deepEqual(replayAdminAware(ticket, config, proof, true, adminTestRules), {
+        outcome: summary(result), usedAdminTest: true, publicAdminTest: publicTest,
+      });
+      game.leaveRun();
+      assert.equal(game.phase, 'menu');
+      assert.equal(finishes, 1, 'Leaving the finished test result cannot settle it again');
+    }
+  } finally { setBestCache(best); }
 });
