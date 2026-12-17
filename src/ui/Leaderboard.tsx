@@ -2,7 +2,7 @@ import { watchLeaderboard } from './leaderboard-refresh';
 import { useEffect, useId, useRef, useState } from 'react';
 import { request } from '../account/api';
 import { isCosmeticTitle, type CosmeticTitle } from '../account/progress';
-import { usePublicProfileDetails } from '../account/public-profile';
+import { usePublicProfileDetails, type PublicBoard } from '../account/public-profile';
 import { SHAPES } from '../game/defs';
 import type { ScoreRow } from '../game/storage';
 import { shapeName, t, type Lang } from '../i18n';
@@ -12,6 +12,8 @@ import { TitleText } from '../TitleText';
 
 type Entry = PublicProfileEntry & { titleTone?: CosmeticTitle };
 type Board = { top: Entry[]; mine: Entry | null };
+type Tab = 'local' | PublicBoard;
+const tabs = ['local', 'build', 'archive'] as const;
 
 // Project only public board fields and an optional server-approved style.
 function readEntry(value: unknown): Entry {
@@ -125,104 +127,127 @@ interface Props {
   signedIn: boolean;
   publicAppearance: string;
   boardRevision: number;
+  worldRecordScore?: number;
 }
 
-export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, boardRevision }: Props) {
+export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, boardRevision, worldRecordScore }: Props) {
   const ru = lang === 'ru';
-  const [world, setWorld] = useState(false);
-  const [board, setBoard] = useState<Board | null>(null);
+  const [tab, setTab] = useState<Tab>('local');
+  const publicBoard = tab !== 'local' ? tab : null;
+  const [loaded, setLoaded] = useState<{ scope: PublicBoard; revision: number; data: Board } | null>(null);
+  const board = loaded?.scope === publicBoard ? loaded.data : null;
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [reload, setReload] = useState(0);
-  const [selection, setSelection] = useState<{ name: string; opener: HTMLButtonElement } | null>(null);
+  const [choice, setChoice] = useState<{ scope: PublicBoard; name: string; opener: HTMLButtonElement } | null>(null);
+  const selection = choice?.scope === publicBoard ? choice : null;
   const refreshButton = useRef<HTMLButtonElement>(null);
-  const worldButton = useRef<HTMLButtonElement>(null);
+  const activeBoardButton = useRef<HTMLButtonElement>(null);
   const refresh = () => setReload(x => x + 1);
-  const openPublic = (name: string, opener: HTMLButtonElement) => setSelection({ name, opener });
-  const switchBoard = (next: boolean) => {
-    if (world === next) return;
-    setWorld(next);
-    setBoard(null);
-    setSelection(null);
+  const openPublic = (name: string, opener: HTMLButtonElement) => {
+    if (publicBoard) setChoice({ scope: publicBoard, name, opener });
+  };
+  const switchBoard = (next: Tab) => {
+    if (tab === next) return;
+    setTab(next);
+    setLoaded(null);
+    setChoice(null);
     setFailed(false);
     setRefreshing(false);
   };
+  const worldRevision = publicBoard === 'build' ? boardRevision : 0;
   useEffect(() => {
-    if (!world || !online) { setRefreshing(false); return; }
+    if (!publicBoard || !online) { setRefreshing(false); return; }
+    const scope = publicBoard;
     function clearTones() {
       const strip = (row: Entry): Entry => {
         const { titleTone, ...rest } = row;
         return titleTone ? rest : row;
       };
-      setBoard(board => board && (board.mine?.titleTone || board.top.some(row => row.titleTone))
-        ? { top: board.top.map(strip), mine: board.mine ? strip(board.mine) : null } : board);
+      setLoaded(prior => {
+        if (!prior || prior.scope !== scope) return prior;
+        const { top, mine } = prior.data;
+        return mine?.titleTone || top.some(row => row.titleTone)
+          ? { ...prior, data: { top: top.map(strip), mine: mine ? strip(mine) : null } } : prior;
+      });
     }
-    return watchLeaderboard(async signal => readBoard(await request('leaderboard', {}, signal)), {
+    return watchLeaderboard(async signal => readBoard(await request('leaderboard', { board: scope }, signal)), {
       loading: setRefreshing,
       loaded: snapshot => {
         const next = signedIn ? snapshot : { top: snapshot.top, mine: null };
-        setBoard(next);
+        setLoaded({ scope, revision: worldRevision, data: next });
         setFailed(false);
         return !!next.mine?.titleTone || next.top.some(row => !!row.titleTone);
       },
       failed: () => setFailed(true),
       clearTones,
     });
-  }, [world, online, reload, boardRevision, publicAppearance, signedIn]);
+  }, [publicBoard, online, reload, worldRevision, publicAppearance, signedIn]);
 
-  const entries = world ? board?.top : scores.map((s, i) => ({
+  const entries = publicBoard ? board?.top : scores.map((s, i) => ({
     ...s, name: new Date(s.date).toLocaleDateString(lang), rank: i + 1, ms: Math.round(s.time * 1000),
   }));
-  const mine = world && signedIn ? board?.mine : null;
+  const mine = publicBoard && signedIn ? board?.mine : null;
+  const showWorldRecord = publicBoard === 'build' && online && !failed && !refreshing && loaded?.revision === worldRevision &&
+    worldRecordScore !== undefined && mine?.rank === 1 && mine.score === worldRecordScore && board?.top[0]?.score === worldRecordScore;
+  // Do not open or keep extended info for a row outside the active public board.
   const selectedEntry = board?.top.find(row => row.name === selection?.name) ?? null;
-  const profile = usePublicProfileDetails(world && online && !failed ? selection : null, selectedEntry?.name ?? null, reload);
-  const message = !world ? t(lang, 'noRuns')
-    : !online ? (ru ? 'Мировой рейтинг доступен в онлайн-версии игры.' : 'Open the online game for world rankings.')
+  const profile = usePublicProfileDetails(publicBoard && online && !failed ? selection : null, selectedEntry?.name ?? null, reload, publicBoard);
+  const tabLabels = ru ? { local: 'Локально', build: 'Мир', archive: 'Архив' }
+    : { local: 'Local', build: 'World', archive: 'Archive' };
+  const message = !publicBoard ? t(lang, 'noRuns')
+    : !online ? (ru ? 'Рейтинг доступен в онлайн-версии игры.' : 'Open the online game to see rankings.')
     : failed && !board ? (ru ? 'Не удалось загрузить рейтинг. Попробуй обновить.' : 'Could not load scores. Try refreshing.')
     : !board ? (ru ? 'Загрузка…' : 'Loading…')
-    : (ru ? 'В основной игре пока нет подтверждённых рекордов.' : 'No verified main game runs yet.');
+    : publicBoard === 'archive' ? (ru ? 'В архиве пока нет подтверждённых рекордов.' : 'No verified records in the archive yet.')
+    : (ru ? 'В мировом рейтинге пока нет подтверждённых рекордов.' : 'No verified World records yet.');
 
-  return <section aria-label={t(lang, 'highScores')} className="mt-5 overflow-hidden rounded-2xl border border-cyan-300/20 bg-[#050b18]/75">
+  return <section data-leaderboard-board={tab} aria-label={t(lang, 'highScores')} className="mt-5 overflow-hidden rounded-2xl border border-cyan-300/20 bg-[#050b18]/75">
     <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 sm:px-4">
       <div className="flex items-center rounded-xl border border-white/10 bg-black/30 p-1">
-        {[false, true].map(w => <button key={String(w)} ref={w ? worldButton : undefined} aria-pressed={world === w} onClick={() => switchBoard(w)}
-          className={'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition sm:px-5 sm:text-sm ' +
-            (world === w ? 'bg-cyan-300/15 text-cyan-200 ring-1 ring-cyan-300/25' : 'text-slate-400 hover:text-white')}>
-          {w && <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+        {tabs.map(id => <button key={id} type="button" ref={tab === id ? activeBoardButton : undefined} aria-pressed={tab === id} onClick={() => switchBoard(id)}
+          className={'flex min-h-11 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition focus-visible:outline focus-visible:outline-cyan-200 sm:px-5 sm:text-sm ' +
+            (tab === id ? 'bg-cyan-300/15 text-cyan-200 ring-1 ring-cyan-300/25' : 'text-slate-400 hover:text-white')}>
+          {id === 'build' && <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" className="shrink-0">
             <circle cx="10" cy="10" r="8.5"/><ellipse cx="10" cy="10" rx="4" ry="8.5"/><path d="M1 10h18"/>
           </svg>}
-          {w ? (ru ? 'Мир' : 'World') : (ru ? 'Локально' : 'Local')}
+          {tabLabels[id]}
         </button>)}
       </div>
-      {world ? <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
-        <span className="hidden sm:inline">{ru ? 'Основная игра' : 'Main game'} · </span>{ru ? 'Топ-100' : 'Top 100'}
-        {online && <button type="button" ref={refreshButton} aria-busy={refreshing || undefined} aria-label={ru ? 'Обновить' : 'Refresh'} className="h-8 w-8 rounded-lg border border-white/10 text-lg text-cyan-200 hover:bg-white/10" onClick={refresh}>↻</button>}
+      {publicBoard ? <div className="ml-auto flex items-center gap-2 text-xs font-bold text-amber-200">
+        {publicBoard === 'build' && <span className="hidden sm:inline">{ru ? 'Основная игра' : 'Main game'} · </span>}{ru ? 'Топ-100' : 'Top 100'}
+        {online && <button type="button" ref={refreshButton} aria-busy={refreshing || undefined} aria-label={ru ? 'Обновить' : 'Refresh'} className="h-11 w-11 rounded-lg border border-white/10 text-lg text-cyan-200 hover:bg-white/10" onClick={refresh}>↻</button>}
       </div> : <h3 className="text-xs font-bold text-amber-200">{t(lang, 'highScores')}</h3>}
     </div>
-    {world && !!board?.top.length && <p className="px-4 pb-2 text-xs text-slate-300">
+    {showWorldRecord && <RankNotice lang={lang} status="worldRecord" />}
+    {publicBoard === 'archive' && <p className="px-4 pb-2 text-xs font-bold text-violet-200">
+      {ru ? 'Рекорды прежних правил' : 'Records from the previous rules'}
+    </p>}
+    {publicBoard && !!board?.top.length && <p className="px-4 pb-2 text-xs text-slate-300">
       {ru ? 'Нажми на строку игрока, чтобы открыть его публичную карточку.' : 'Select a row to open the player’s public profile.'}
     </p>}
-    {world && failed && board && <p role="status" className="px-4 pb-2 text-xs text-amber-200">
+    {publicBoard && failed && board && <p role="status" className="px-4 pb-2 text-xs text-amber-200">
       {ru ? 'Не удалось обновить рейтинг. Показаны последние загруженные данные.' : 'Could not refresh the leaderboard. Showing the last loaded data.'}
     </p>}
     {entries?.length ? <div className="scroll-thin max-h-[min(42dvh,22rem)] overflow-y-auto">
       <div className={grid + ' sticky top-0 z-10 hidden bg-[#111c2c] py-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 sm:grid'}>
-        <span>#</span><span>{world ? (ru ? 'Игрок' : 'Player') : (ru ? 'Дата' : 'Date')}</span>
+        <span>#</span><span>{publicBoard ? (ru ? 'Игрок' : 'Player') : (ru ? 'Дата' : 'Date')}</span>
         <span className="text-right">{ru ? 'Очки' : 'Score'}</span><span className="pl-3">{ru ? 'Форма' : 'Shape'}</span>
         <span className="text-right">{ru ? 'Ур.' : 'Lvl'}</span><span className="text-right">{ru ? 'Время' : 'Time'}</span>
       </div>
-      {entries.map((row, i) => <Row key={world ? row.name : i} row={row} lang={lang} mine={mine?.name === row.name} onOpen={world ? openPublic : undefined} />)}
+      {entries.map((row, i) => <Row key={publicBoard ? publicBoard + ':' + row.name : i} row={row} lang={lang} mine={mine?.name === row.name} onOpen={publicBoard ? openPublic : undefined} />)}
     </div> : <p role="status" className="px-4 pb-4 pt-2 text-center text-xs text-slate-400">{message}</p>}
-    {world && board && (mine
+    {publicBoard && board && (mine
       ? !board.top.some(row => row.name === mine.name) && <Row row={mine} lang={lang} mine />
       :
       <p className="border-t border-cyan-300/15 bg-cyan-300/5 px-4 py-3 text-xs text-slate-300">
         <b className="text-cyan-200">{ru ? 'Моё место' : 'My rank'} · </b>
-        {signedIn ? (ru ? 'Заверши забег в обычном режиме.' : 'Finish a run in normal mode.')
+        {publicBoard === 'archive' ? (ru ? 'Нет записи в архиве.' : 'No archived record.')
+          : signedIn ? (ru ? 'Заверши забег в обычном режиме.' : 'Finish a run in normal mode.')
           : (ru ? 'Войди в аккаунт для участия в рейтинге основной игры.' : 'Sign in to rank in the main game.')}
       </p>)}
-    {world && online && selection && <PublicProfile lang={lang} entry={selectedEntry}
-      returnFocus={selection.opener} fallbackFocus={refreshButton.current ?? worldButton.current}
-      stale={failed} refreshing={refreshing} {...profile} onRefresh={refresh} onClose={() => setSelection(null)} />}
+    {publicBoard && online && selection && <PublicProfile lang={lang} entry={selectedEntry} board={publicBoard}
+      returnFocus={selection.opener} fallbackFocus={refreshButton.current ?? activeBoardButton.current}
+      stale={failed} refreshing={refreshing} {...profile} onRefresh={refresh} onClose={() => setChoice(null)} />}
   </section>;
 }

@@ -10,7 +10,7 @@ import { createApi } from '../server/api.mjs';
 import { RESET_UNLOCK_TERMS } from '../src/game/prestige.ts';
 import { headlessGame } from '../server/replay.mjs';
 import { blankProgress } from '../src/account/progress.ts';
-import { adminTestRules, command, hz, rules, RunLog } from '../src/ranking/run.ts';
+import { adminTestRules, buildMainRules as rules, portableMainRules, command, hz, RunLog } from '../src/ranking/run.ts';
 
 function play(ticket, options) {
   const g = headlessGame();
@@ -88,6 +88,7 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   const submit = (proof, client = writer, status = 200) => client('runs/finish',
     { userId: user.id, mode: 'main', ...proof }, status);
   const wait = proof => { now += Math.ceil(proof.ticks * 1000 / hz) + 10_000; };
+  const boardFor = (client = guest, scope = 'build') => client('leaderboard', { board: scope });
 
   launch(creator.login, betaCred.login);
   assert.deepEqual((await writer('session')).cosmetics, { title: null });
@@ -109,17 +110,43 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   const official = await submit(ordinary);
   assert.equal(official.accepted, true);
   assert.equal(official.adminTest, undefined);
-  const control = await guest('leaderboard');
+  const control = await boardFor();
   const normalScore = control.top[0]?.score ?? 0;
   assert.equal(normalScore, ordinary.outcome.score);
+
+  // Fixture-only, on temporary SQLite: a portable ticket whose server-issued
+  // capability predates the cutover. It can still finish, but no old starts.
+  await writer('runs/start', { userId: user.id, revision: primary.revision,
+    mode: 'main', rules: portableMainRules }, 400);
+  const archiveTicket = { ...ordinaryTicket, runId: randomUUID(), rules: portableMainRules };
+  const remainingArchive = { ...archiveTicket, runId: randomUUID() };
+  const archivedDb = new DatabaseSync(database);
+  try {
+    const issue = archivedDb.prepare('INSERT INTO main_runs (id, player_id, started, rules, seed, config) VALUES (?,?,?,?,?,?)');
+    const grant = archivedDb.prepare('INSERT INTO admin_test_runs (run_id, admin_rules) VALUES (?,?)');
+    for (const ticket of [archiveTicket, remainingArchive]) {
+      issue.run(ticket.runId, user.id, now, ticket.rules, ticket.seed, JSON.stringify(ticket.config));
+      grant.run(ticket.runId, adminTestRules);
+    }
+  } finally { archivedDb.close(); }
+  const archivedRun = play(archiveTicket, { public: true, waitForScore: normalScore + 100 });
+  wait(archivedRun);
+  const archivedReceipt = await submit(archivedRun);
+  assert.equal(archivedReceipt.accepted, true);
+  assert.equal(archivedReceipt.board, undefined);
+  assert.equal(archivedReceipt.visibleTest, true);
+  const archivedBoard = await boardFor(guest, 'archive');
+  assert.equal(archivedBoard.top[0].score, archivedRun.outcome.score);
+  assert.deepEqual(await boardFor(), control);
+
 
   const privateRun = play(await start(), { waitForScore: normalScore + 100 });
   wait(privateRun);
   assert.equal((await preference(false, mirror)).admin.enabled, false);
   assert.equal((await start()).adminAllowed, undefined);
-  assert.deepEqual(await submit(privateRun), { accepted: true, personalBest: false, worldRecord: false,
+  assert.deepEqual(await submit(privateRun), { board: 'build', accepted: true, personalBest: false, worldRecord: false,
     adminTest: true, publicTest: false, testPersonalBest: false, visibleTest: false });
-  assert.deepEqual(await guest('leaderboard'), control);
+  assert.deepEqual(await boardFor(), control);
   assert.equal((await preference(true)).admin.enabled, true);
 
   const logs = [];
@@ -128,26 +155,28 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   wait(publicRun);
   const receipts = await Promise.all([submit(publicRun), submit(publicRun, mirror)]);
   assert.deepEqual(receipts[0], receipts[1]);
-  assert.deepEqual(receipts[0], { accepted: true, personalBest: false, worldRecord: false,
+  assert.deepEqual(receipts[0], { board: 'build', accepted: true, personalBest: false, worldRecord: false,
     adminTest: true, publicTest: true, testPersonalBest: true, visibleTest: true });
   assert.deepEqual(logs, [{ event: 'admin-test-leaderboard-published', time: now, rules }]);
 
-  const board = await guest('leaderboard');
+  const board = await boardFor();
   assert.equal(board.top.length, 1);
   assert.deepEqual(board.top[0], { rank: 1, name: creator.login, score: publicRun.outcome.score,
     shape: publicRun.outcome.shape, level: publicRun.outcome.level, ms: publicRun.outcome.ms });
-  assert.deepEqual((await writer('leaderboard')).mine, board.top[0]);
+  assert.deepEqual((await boardFor(writer)).mine, board.top[0]);
+  assert.deepEqual(await submit(ordinary), { board: 'build', accepted: true, personalBest: true, worldRecord: false },
+    'A visible test above a previously celebrated normal score suppresses a retried record banner');
   assert.deepEqual((await writer('session')).progress, primary.progress);
 
   const lower = play(await start(), { public: true });
   wait(lower);
   const lowerReceipt = await submit(lower);
-  assert.deepEqual(lowerReceipt, { accepted: true, personalBest: false, worldRecord: false, adminTest: true,
+  assert.deepEqual(lowerReceipt, { board: 'build', accepted: true, personalBest: false, worldRecord: false, adminTest: true,
     publicTest: true, testPersonalBest: false, visibleTest: false });
-  assert.deepEqual(await guest('leaderboard'), board);
+  assert.deepEqual(await boardFor(), board);
 
   launch(creator.login, betaCred.login);
-  assert.deepEqual(await guest('leaderboard'), board);
+  assert.deepEqual(await boardFor(), board);
   assert.deepEqual(await submit(publicRun), receipts[0]);
   assert.equal(logs.length, 1);
 
@@ -156,34 +185,24 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   wait(pendingTest); wait(pendingOrdinary);
   launch('', betaCred.login);
   assert.equal((await start()).adminAllowed, undefined);
-  assert.deepEqual(await guest('leaderboard'), control);
+  assert.deepEqual(await boardFor(), control);
   assert.equal((await submit(pendingTest)).accepted, false);
   assert.equal((await submit(publicRun, writer, 400)).error, 'badRun');
   assert.equal((await submit(pendingOrdinary)).accepted, true, 'An already issued ordinary proof remains valid after revocation');
   const finalOrdinaryBest = Math.max(ordinary.outcome.score, pendingOrdinary.outcome.score);
-  const revoked = await guest('leaderboard');
+  const revoked = await boardFor();
   assert.equal(revoked.top.length, finalOrdinaryBest > 0 ? 1 : 0);
   assert.equal(revoked.top[0]?.score ?? 0, finalOrdinaryBest);
   assert.equal(logs.length, 1);
 
-  // Model rollback of application code on temporary SQLite only: the v2.4.2
-  // cleanup knows only official bests and must not fail on a stored test score.
-  const rollbackDb = new DatabaseSync(database);
-  try {
-    rollbackDb.exec('PRAGMA foreign_keys=ON');
-    rollbackDb.prepare('DELETE FROM main_runs WHERE started<? AND id NOT IN (SELECT run_id FROM world_best)')
-      .run(now + 1);
-    assert.equal(rollbackDb.prepare('SELECT id FROM main_runs WHERE id=?').get(publicRun.runId), undefined);
-    assert.equal(rollbackDb.prepare('SELECT score FROM admin_test_best WHERE run_id=?').get(publicRun.runId).score,
-      publicRun.outcome.score);
-  } finally { rollbackDb.close(); }
+  // The new engine may reopen a database with both kinds of overrides.
+  // Only the owner's authorized projection is restored after re-granting.
   launch(creator.login, betaCred.login);
-  const afterRollback = (await guest('leaderboard')).top;
-  assert.equal(afterRollback.length, 1);
-  // The pending ordinary run was also genuinely played; it may have beaten
-  // the earlier test depending on its issued seed. Either way ties stay honest.
-  assert.equal(afterRollback[0].score, Math.max(finalOrdinaryBest, publicRun.outcome.score));
-  assert.deepEqual(Object.keys(afterRollback[0]).sort(), ['level', 'ms', 'name', 'rank', 'score', 'shape']);
+  const afterRestart = (await boardFor()).top;
+  assert.equal(afterRestart.length, 1);
+  assert.equal(afterRestart[0].score, Math.max(finalOrdinaryBest, publicRun.outcome.score));
+  assert.deepEqual(Object.keys(afterRestart[0]).sort(), ['level', 'ms', 'name', 'rank', 'score', 'shape']);
+  assert.deepEqual(await boardFor(guest, 'archive'), archivedBoard);
   assert.equal(logs.length, 1);
 
   const preview = await state();
@@ -194,8 +213,12 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   assert.equal((await submit(replacement)).testPersonalBest, true);
   const current = await state();
   assert(current.testVersion && current.testVersion !== preview.testVersion);
-  const remove = (testVersion, requestId, caller = writer, status = 200) =>
-    caller('profile/admin/remove-test', { userId: user.id, testVersion, requestId }, status);
+  const remove = (testVersion, requestId, caller = writer, status = 200, board = 'build') =>
+    caller('profile/admin/remove-test', { userId: user.id, testVersion, requestId, board }, status);
+  assert(current.archive.testVersion);
+  assert.notEqual(current.archive.testVersion, current.testVersion);
+  await remove(current.archive.testVersion, 'archive-token-on-build', writer, 409);
+  await remove(current.testVersion, 'build-token-on-archive', writer, 409, 'archive');
   assert.equal((await remove(preview.testVersion, 'stale-preview', writer, 409)).latest.admin.testVersion, current.testVersion);
   await preference(false);
   assert.equal((await remove(current.testVersion, 'remove-off', writer, 403)).error, 'adminDisabled');
@@ -203,14 +226,27 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   const removed = await Promise.all([remove(current.testVersion, 'remove-current'),
     remove(current.testVersion, 'remove-current', mirror)]);
   assert.deepEqual(removed[0], removed[1]);
-  assert.deepEqual(removed[0].admin, {
+  const { enabled, recent, testScore, officialScore, testVersion } = removed[0].admin;
+  assert.deepEqual({ enabled, recent, testScore, officialScore, testVersion }, {
     enabled: true, recent: [{ kind: 'testRemoved', at: now }],
     testScore: null, officialScore: finalOrdinaryBest || null, testVersion: null,
   });
-  assert.deepEqual(await guest('leaderboard'), revoked);
+  assert.deepEqual(await boardFor(), revoked);
+  assert.deepEqual(await boardFor(guest, 'archive'), archivedBoard, 'Build deletion preserves the archived override');
   assert.deepEqual((await writer('session')).progress, primary.progress);
 
-  // The full reset must clear both stores, not merely hide the test projection.
+  // Explicit archival cleanup never touches the current ordinary World row.
+  const archivedGone = await remove(current.archive.testVersion, 'remove-old', writer, 200, 'archive');
+  assert.equal(archivedGone.admin.archive, undefined);
+  assert.deepEqual(await boardFor(guest, 'archive'), { top: [], mine: null });
+  assert.deepEqual(await boardFor(), revoked);
+  assert.equal((await submit(archivedRun)).visibleTest, false, 'a retried receipt does not restore a removed archive item');
+  const lateArchivedProof = play(remainingArchive, { public: true, waitForScore: normalScore + 100 });
+  wait(lateArchivedProof);
+  assert.equal((await submit(lateArchivedProof)).visibleTest, true);
+  assert.equal((await boardFor(guest, 'archive')).top[0].score, lateArchivedProof.outcome.score);
+
+  // The full reset must clear both partitions, not merely hide the projection.
   const secondPublic = play(await start(), { public: true, waitForScore: finalOrdinaryBest + 500 });
   wait(secondPublic);
   assert.equal((await submit(secondPublic)).visibleTest, true);
@@ -221,14 +257,14 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   const reset = (caller = writer, status = 200) => caller('shop/reset', {
     userId: user.id, revision: stocked.revision, requestId: 'wipe-two-ranks', confirmReset: RESET_UNLOCK_TERMS,
   }, status);
-  const beforeWipe = await guest('leaderboard');
+  const beforeWipe = await boardFor();
   const faultDb = new DatabaseSync(database);
   t.mock.method(console, 'error', () => {});
   try {
-    faultDb.exec("CREATE TRIGGER test_fail_wipe BEFORE DELETE ON admin_test_best BEGIN SELECT RAISE(ABORT, 'fixture-wipe-failure'); END");
+    faultDb.exec("CREATE TRIGGER test_fail_wipe BEFORE DELETE ON admin_test_best_build BEGIN SELECT RAISE(ABORT, 'fixture-wipe-failure'); END");
     assert.equal((await reset(writer, 500)).error, 'unavailable');
     assert.deepEqual(await writer('session'), stocked);
-    assert.deepEqual(await guest('leaderboard'), beforeWipe);
+    assert.deepEqual(await boardFor(), beforeWipe);
   } finally {
     faultDb.exec('DROP TRIGGER IF EXISTS test_fail_wipe');
     faultDb.close();
@@ -239,9 +275,10 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   assert.equal(done[0].admin.testScore, null);
   assert.equal(done[0].admin.officialScore, null);
   assert.equal(done[0].admin.enabled, true);
-  assert.deepEqual(done[0].admin.recent, removed[0].admin.recent);
+  assert.deepEqual(done[0].admin.recent, archivedGone.admin.recent);
   assert.equal(done[0].progress.meta.coins, 0);
-  assert.deepEqual(await guest('leaderboard'), { top: [], mine: null });
+  assert.deepEqual(await boardFor(), { top: [], mine: null });
+  assert.deepEqual(await boardFor(guest, 'archive'), { top: [], mine: null });
   assert.equal((await submit(oldPending, writer, 400)).error, 'badRun');
   assert.equal((await submit(secondPublic, writer, 400)).error, 'badRun');
 });

@@ -5,6 +5,8 @@ import { request } from './api';
 
 const MEDALS = new Set<string>(['owner-admin', 'owner-creator', 'owner-beta', 'winter', 'trail', 'common', 'rare', 'epic', 'legendary']);
 
+export type PublicBoard = 'build' | 'archive';
+
 export interface PublicProfileDetails {
   title: 'admin' | 'creator' | 'beta' | 'winter' | null;
   medals: PublicProfileMedal[];
@@ -41,6 +43,7 @@ function readPublicDetails(value: unknown): PublicProfileDetails | null {
 
 interface DetailsState {
   key: object;
+  board: PublicBoard;
   generation: number;
   details: PublicProfileDetails | null;
   error: boolean;
@@ -48,15 +51,16 @@ interface DetailsState {
 
 // Hold extended details only in this open dialog, never in the browser's
 // persistent storage. Recheck visibility even when the leaderboard is idle.
-export function usePublicProfileDetails(key: object | null, name: string | null, generation: number) {
+export function usePublicProfileDetails(key: object | null, name: string | null, generation: number, board: PublicBoard | null) {
   const [loaded, setLoaded] = useState<DetailsState | null>(null);
   useEffect(() => {
-    if (!key || !name) {
+    if (!key || !name || !board) {
       setLoaded(null);
       return;
     }
     const selected = key;
     const playerName = name;
+    const selectedBoard = board;
     let active = true;
     let pending = false;
     let current = 0;
@@ -79,20 +83,20 @@ export function usePublicProfileDetails(key: object | null, name: string | null,
       const controller = new AbortController();
       aborter = controller;
       try {
-        const data = await request('profile/public', { name: playerName }, controller.signal);
+        const data = await request('profile/public', { name: playerName, board: selectedBoard }, controller.signal);
         const details = readPublicDetails(data);
         if (!active || sequence !== current || document.hidden) return;
         window.clearTimeout(expiry);
-        setLoaded({ key: selected, generation, details, error: false });
+        setLoaded({ key: selected, board: selectedBoard, generation, details, error: false });
         // Do not continue to display details if we stop receiving fresh
         // validation, e.g. while a subsequent request stalls.
         if (details) expiry = window.setTimeout(() => {
-          if (active) setLoaded({ key: selected, generation, details: null, error: true });
+          if (active) setLoaded({ key: selected, board: selectedBoard, generation, details: null, error: true });
         }, 8000);
       } catch {
         if (active && sequence === current && !document.hidden) {
           window.clearTimeout(expiry);
-          setLoaded({ key: selected, generation, details: null, error: true });
+          setLoaded({ key: selected, board: selectedBoard, generation, details: null, error: true });
         }
       } finally {
         if (sequence === current) {
@@ -119,8 +123,8 @@ export function usePublicProfileDetails(key: object | null, name: string | null,
       window.removeEventListener('offline', clear);
       window.removeEventListener('online', revalidate);
     };
-  }, [key, name, generation]);
+  }, [key, name, generation, board]);
 
-  const result = key && name && loaded?.key === key && loaded.generation === generation ? loaded : null;
-  return { details: result?.details ?? null, loadingDetails: !!key && !!name && !result, detailsError: result?.error ?? false };
+  const result = key && name && board && loaded?.key === key && loaded.board === board && loaded.generation === generation ? loaded : null;
+  return { details: result?.details ?? null, loadingDetails: !!key && !!name && !!board && !result, detailsError: result?.error ?? false };
 }

@@ -117,8 +117,8 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   };
   const admin = adminTools(db, clock, {
     hasGrant: hasAdminGrant,
-    previewTest: id => ranks.previewAdminTestBest(id),
-    removeTest: (id, version) => ranks.removeAdminTestBest(id, version),
+    previewTest: (id, scope) => ranks.previewAdminTestBest(id, scope),
+    removeTest: (id, version, scope) => ranks.removeAdminTestBest(id, version, scope),
   });
   const ranks = ranking(db, clock, {
     canAdmin: hasAdminGrant,
@@ -193,12 +193,14 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     }
   }
 
-  function publicLeaderboard(id) {
-    if (!selectTitle) return ranks.board(id, true);
+  const ranksFor = (id, scope) => scope === 'build' ? ranks.buildBoard(id, true) : ranks.board(id, true);
+
+  function publicLeaderboard(id, scope) {
+    if (!selectTitle) return ranksFor(id, scope);
     // Keep the eligible, opted-in title and the visible rank window in sync.
     db.exec('BEGIN DEFERRED');
     try {
-      const board = ranks.board(id, true);
+      const board = ranksFor(id, scope);
       const tones = new Map();
       for (const playerId of new Set([ownerId, ...boundBeta.keys()])) {
         if (playerId === null || !optedIn.get(playerId)) continue;
@@ -214,13 +216,15 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   }
 
   function publicProfile(data) {
-    if (typeof data.name !== 'string' || Object.keys(data).length !== 1 || !loginPattern.test(data.name)) return null;
+    if (typeof data.name !== 'string' || !loginPattern.test(data.name) ||
+        Object.keys(data).some(key => key !== 'name' && key !== 'board') ||
+        (data.board !== undefined && data.board !== 'build' && data.board !== 'archive')) return null;
     // Membership is physical top-100, not rank <= 100 (ties can cross the cut).
     // Both membership and opt-in are read from the same SQLite snapshot.
     db.exec('BEGIN DEFERRED');
     let row, owner, title, beta;
     try {
-      if (ranks.board(null).top.some(entry => entry.name === data.name)) {
+      if (ranksFor(null, data.board).top.some(entry => entry.name === data.name)) {
         row = selectPublished.get(data.name.toLowerCase(), data.name);
         if (row) {
           owner = mayChooseTitle(row);
@@ -302,7 +306,10 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     }
     if (route === publicProfilePath) return send(res, 200, { profile: publicProfile(data) });
     const id = currentUser.get(tokenHash, clock())?.player_id;
-    if (route === '/api/leaderboard') return send(res, 200, publicLeaderboard(id));
+    if (route === '/api/leaderboard') {
+      if (data.board !== undefined && data.board !== 'build' && data.board !== 'archive') return fail(400, 'badBoard');
+      return send(res, 200, publicLeaderboard(id, data.board));
+    }
     if (route === '/api/logout') {
       if (id && data.userId !== id) return fail(401, 'expired');
       dropSession.run(tokenHash);

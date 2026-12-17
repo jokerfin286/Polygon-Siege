@@ -1,8 +1,8 @@
 import { codeOf, request } from '../account/api.ts';
 import type { CloudSave } from '../account/sync.ts';
-import { buildStartConfig, PRESTIGE_LOADOUT, type StartConfig } from '../game/meta.ts';
+import { PRESTIGE_LOADOUT, type StartConfig } from '../game/meta.ts';
 import type { RunResult } from '../game/storage.ts';
-import { adminTestRules, rules, summary, type Proof, type Ticket } from './run.ts';
+import { adminTestRules, buildMainRules, summary, type Proof, type Ticket } from './run.ts';
 
 export type RankStatus = 'pending' | 'worldRecord' | 'best' | 'verified' | 'retry' | 'rejected' | 'limit'
   | 'adminPrivate' | 'adminPublished' | 'adminKept' | 'adminUnverified';
@@ -12,18 +12,20 @@ export interface RankedTicket extends Ticket { config: StartConfig }
 export async function startRanked(cloud: CloudSave): Promise<RankedTicket> {
   await cloud.flush();
   if (cloud.dirty || !cloud.progress) throw new Error('Pending profile');
-  // Older backends reply with only the seed and ID. Capture the synced profile
-  // revision and its config together rather than reading mutable UI state later.
   const revision = cloud.snapshotRevision;
-  const fallback = buildStartConfig(cloud.progress.meta, false);
   const ticket = await request('runs/start', {
-    userId: cloud.user.id, mode: 'main', rules, revision, loadout: PRESTIGE_LOADOUT,
+    userId: cloud.user.id, mode: 'main', rules: buildMainRules, revision, loadout: PRESTIGE_LOADOUT,
   });
-  if (ticket?.rules !== rules || typeof ticket?.runId !== 'string' || !ticket.runId || !Number.isInteger(ticket.seed)) {
+  if (ticket?.rules !== buildMainRules || !ticket.config || typeof ticket.runId !== 'string' || !ticket.runId || !Number.isInteger(ticket.seed)) {
     throw new Error('Invalid ticket');
   }
-  return { runId: ticket.runId, seed: ticket.seed, rules: ticket.rules, config: ticket.config ?? fallback,
+  return { runId: ticket.runId, seed: ticket.seed, rules: ticket.rules, config: ticket.config,
     ...(ticket.adminAllowed === true && ticket.adminRules === adminTestRules ? { adminAllowed: true, adminRules: ticket.adminRules } : {}) };
+}
+
+export interface RankReceiptContext {
+  board: 'build' | 'archive';
+  score: number;
 }
 
 // Keep action logs outside the save and its payout queue. An unavailable leaderboard
@@ -35,9 +37,9 @@ export class Submissions {
   private generation: string | null | undefined;
   private readonly queue = new Map<string, Proof>();
   private sending = false;
-  private status: (s: RankStatus, runId: string) => void;
+  private status: (s: RankStatus, runId: string, context?: RankReceiptContext) => void;
 
-  constructor(userId: string, status: (s: RankStatus, runId: string) => void, generation: string | null = null) {
+  constructor(userId: string, status: (s: RankStatus, runId: string, context?: RankReceiptContext) => void, generation: string | null = null) {
     this.userId = userId;
     this.status = status;
     this.useGeneration(generation);
@@ -101,6 +103,7 @@ export class Submissions {
           if (generation !== this.generation) return;
           if (!receipt || typeof receipt.accepted !== 'boolean' ||
               typeof receipt.worldRecord !== 'boolean' || typeof receipt.personalBest !== 'boolean' ||
+              (receipt.board !== undefined && receipt.board !== 'build' && receipt.board !== 'archive') ||
               (!receipt.accepted && (receipt.worldRecord || receipt.personalBest)) ||
               (receipt.adminTest !== undefined && (receipt.adminTest !== true || !receipt.accepted ||
                 receipt.worldRecord || receipt.personalBest || typeof receipt.publicTest !== 'boolean' ||
@@ -110,11 +113,13 @@ export class Submissions {
             this.status('retry', runId);
             return;
           }
+          const board = receipt.board === 'build' ? 'build' : 'archive';
           this.status(!receipt.accepted ? 'rejected'
+            : board === 'archive' ? 'verified'
             : receipt.adminTest ? !receipt.publicTest ? 'adminPrivate'
               : receipt.visibleTest ? 'adminPublished' : 'adminKept'
             : receipt.worldRecord ? 'worldRecord'
-            : receipt.personalBest ? 'best' : 'verified', runId);
+            : receipt.personalBest ? 'best' : 'verified', runId, { board, score: proof.outcome.score });
         } catch (error) {
           if (generation !== this.generation) return;
           if (!['invalid', 'badRun'].includes(codeOf(error))) { this.status('retry', runId); return; }

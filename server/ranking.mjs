@@ -1,8 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
-import { buildStartConfig, PRESTIGE_LOADOUT } from '../src/game/meta.ts';
-import { adminTestRules, hz, legacyMainRules, rules } from '../src/ranking/run.ts';
+import { buildStartConfig } from '../src/game/meta.ts';
+import { adminTestRules, buildMainRules, hz, legacyMainRules, portableMainRules } from '../src/ranking/run.ts';
 import { validProof } from './replay.mjs';
 
 const week = 7 * 86400_000;
@@ -41,6 +41,12 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
       score INTEGER NOT NULL, level INTEGER NOT NULL, shape TEXT NOT NULL, ms INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS best_by_score ON world_best(score DESC);
+    CREATE TABLE IF NOT EXISTS world_best_build (
+      player_id TEXT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+      run_id TEXT UNIQUE NOT NULL REFERENCES main_runs(id),
+      score INTEGER NOT NULL, level INTEGER NOT NULL, shape TEXT NOT NULL, ms INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS build_best_by_score ON world_best_build(score DESC);
     CREATE TABLE IF NOT EXISTS admin_test_runs (
       run_id TEXT PRIMARY KEY NOT NULL REFERENCES main_runs(id) ON DELETE CASCADE,
       admin_rules INTEGER NOT NULL,
@@ -52,15 +58,32 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
       run_id TEXT UNIQUE NOT NULL,
       score INTEGER NOT NULL, level INTEGER NOT NULL, shape TEXT NOT NULL, ms INTEGER NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS admin_test_best_build (
+      player_id TEXT PRIMARY KEY NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      run_id TEXT UNIQUE NOT NULL,
+      score INTEGER NOT NULL, level INTEGER NOT NULL, shape TEXT NOT NULL, ms INTEGER NOT NULL
+    ) STRICT;
   `);
-  const fields = 'p.login AS name, b.score, b.shape, b.level, b.ms';
-  const from = 'FROM world_best b JOIN players p ON p.id=b.player_id';
-  const top = db.prepare(`SELECT RANK() OVER (ORDER BY b.score DESC) AS rank, ${fields}
-    ${from} ORDER BY b.score DESC, p.login_key LIMIT 100`);
-  const mine = db.prepare(`SELECT 1+(SELECT count(*) FROM world_best WHERE score>b.score) AS rank,
-    ${fields} ${from} WHERE b.player_id=?`);
-  const best = db.prepare('SELECT run_id,score FROM world_best WHERE player_id=?');
-  const highest = db.prepare('SELECT score FROM world_best ORDER BY score DESC LIMIT 1');
+  // The ruleset is taken from the immutable server ticket. Each partition
+  // has its own bests/replays, and a query cannot turn one into the other.
+  function standings(table) {
+    const fields = 'p.login AS name, b.score, b.shape, b.level, b.ms';
+    const from = `FROM ${table} b JOIN players p ON p.id=b.player_id`;
+    const top = db.prepare(`SELECT RANK() OVER (ORDER BY b.score DESC) AS rank, ${fields}
+      ${from} ORDER BY b.score DESC, p.login_key LIMIT 100`);
+    const mine = db.prepare(`SELECT 1+(SELECT count(*) FROM ${table} WHERE score>b.score) AS rank,
+      ${fields} ${from} WHERE b.player_id=?`);
+    const best = db.prepare(`SELECT run_id,score FROM ${table} WHERE player_id=?`);
+    const highest = db.prepare(`SELECT score FROM ${table} ORDER BY score DESC LIMIT 1`);
+    const upsert = db.prepare(`INSERT INTO ${table} (player_id,run_id,score,level,shape,ms) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(player_id) DO UPDATE SET run_id=excluded.run_id,score=excluded.score,
+      level=excluded.level,shape=excluded.shape,ms=excluded.ms WHERE excluded.score>${table}.score`);
+    const erase = db.prepare(`DELETE FROM ${table} WHERE player_id=?`);
+    return { top, mine, best, highest, upsert, erase };
+  }
+  const classic = standings('world_best');
+  const build = standings('world_best_build');
+  const standingsFor = ticketRules => ticketRules === buildMainRules ? build : classic;
   const getRun = db.prepare(`SELECT m.id,m.started,m.status,m.rules,m.seed,m.config,
     a.run_id IS NOT NULL AS admin_allowed,a.admin_rules,a.used_admin,a.public_test
     FROM main_runs m LEFT JOIN admin_test_runs a ON a.run_id=m.id WHERE m.id=? AND m.player_id=?`);
@@ -68,31 +91,41 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
     VALUES (?,?,?,?,?,?)`);
   const allowAdmin = db.prepare('INSERT INTO admin_test_runs (run_id,admin_rules) VALUES (?,?)');
   const markUsed = db.prepare('UPDATE admin_test_runs SET used_admin=1,public_test=? WHERE run_id=?');
-  const bestFields = 'run_id,score,shape,level,ms';
-  const testBest = db.prepare(`SELECT ${bestFields} FROM admin_test_best WHERE player_id=?`);
-  const officialBest = db.prepare(`SELECT ${bestFields} FROM world_best WHERE player_id=?`);
-  const deleteTestBest = db.prepare('DELETE FROM admin_test_best WHERE player_id=? AND run_id=?');
-  const upsertTest = db.prepare(`INSERT INTO admin_test_best (player_id,run_id,score,level,shape,ms) VALUES (?,?,?,?,?,?)
-    ON CONFLICT(player_id) DO UPDATE SET run_id=excluded.run_id,score=excluded.score,
-    level=excluded.level,shape=excluded.shape,ms=excluded.ms WHERE excluded.score>admin_test_best.score`);
-  const overlay = `WITH visible_scores AS (
-    SELECT player_id, score, level, shape, ms, 0 AS is_test
-    FROM world_best b WHERE NOT EXISTS (
-      SELECT 1 FROM admin_test_best a WHERE a.player_id=:owner AND a.player_id=b.player_id AND a.score>b.score
-    )
-    UNION ALL
-    SELECT player_id, score, level, shape, ms, 1
-    FROM admin_test_best a WHERE a.player_id=:owner AND NOT EXISTS (
-      SELECT 1 FROM world_best b WHERE b.player_id=a.player_id AND b.score>=a.score
-    )
-  ), ranked AS (
-    SELECT RANK() OVER (ORDER BY s.score DESC) AS rank, p.login AS name, s.score, s.shape, s.level, s.ms,
-      s.is_test, s.player_id, p.login_key
-    FROM visible_scores s JOIN players p ON p.id=s.player_id
-  )`;
-  const projectedFields = 'rank,name,score,shape,level,ms,is_test';
-  const projectedTop = db.prepare(overlay + ` SELECT ${projectedFields} FROM ranked ORDER BY score DESC,login_key LIMIT 100`);
-  const projectedMine = db.prepare(overlay + ` SELECT ${projectedFields} FROM ranked WHERE player_id=:player`);
+  // Table names are fixed at initialization. A run uses only its ticket's
+  // partition, and deleting an override never writes to the official table.
+  function adminStandings(scope, ordinaryTable, testTable) {
+    const bestFields = 'run_id,score,shape,level,ms';
+    const testBest = db.prepare(`SELECT ${bestFields} FROM ${testTable} WHERE player_id=?`);
+    const officialBest = db.prepare(`SELECT ${bestFields} FROM ${ordinaryTable} WHERE player_id=?`);
+    const deleteTestBest = db.prepare(`DELETE FROM ${testTable} WHERE player_id=? AND run_id=?`);
+    const erase = db.prepare(`DELETE FROM ${testTable} WHERE player_id=?`);
+    const upsertTest = db.prepare(`INSERT INTO ${testTable} (player_id,run_id,score,level,shape,ms) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(player_id) DO UPDATE SET run_id=excluded.run_id,score=excluded.score,level=excluded.level,
+      shape=excluded.shape,ms=excluded.ms WHERE excluded.score>${testTable}.score`);
+    const overlay = `WITH visible_scores AS (
+      SELECT player_id, score, level, shape, ms, 0 AS is_test
+      FROM ${ordinaryTable} b WHERE NOT EXISTS (
+        SELECT 1 FROM ${testTable} a WHERE a.player_id=:owner AND a.player_id=b.player_id AND a.score>b.score
+      )
+      UNION ALL
+      SELECT player_id, score, level, shape, ms, 1
+      FROM ${testTable} a WHERE a.player_id=:owner AND NOT EXISTS (
+        SELECT 1 FROM ${ordinaryTable} b WHERE b.player_id=a.player_id AND b.score>=a.score
+      )
+    ), ranked AS (
+      SELECT RANK() OVER (ORDER BY s.score DESC) AS rank, p.login AS name, s.score, s.shape, s.level, s.ms,
+        s.is_test, s.player_id, p.login_key
+      FROM visible_scores s JOIN players p ON p.id=s.player_id
+    )`;
+    const fields = 'rank,name,score,shape,level,ms,is_test';
+    const projectedTop = db.prepare(overlay + ` SELECT ${fields} FROM ranked ORDER BY score DESC,login_key LIMIT 100`);
+    const projectedMine = db.prepare(overlay + ` SELECT ${fields} FROM ranked WHERE player_id=:player`);
+    return { scope, testBest, officialBest, deleteTestBest, erase, upsertTest, projectedTop, projectedMine };
+  }
+  const classicAdmin = adminStandings('classic', 'world_best', 'admin_test_best');
+  const buildAdmin = adminStandings('build', 'world_best_build', 'admin_test_best_build');
+  const adminStandingFor = ticketRules => ticketRules === buildMainRules ? buildAdmin : classicAdmin;
+  const adminScope = scope => scope === 'build' ? buildAdmin : scope === 'classic' ? classicAdmin : null;
   const project = row => {
     if (!row) return null;
     const { rank, name, score, shape, level, ms } = row;
@@ -100,24 +133,36 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
   };
   function receipt(id, run) {
     if (run.status === 'reset') return badRun;
+    const onBuildBoard = run.rules === buildMainRules;
+    const scope = onBuildBoard ? { board: 'build' } : {};
     if (run.used_admin) {
       if (!canAdmin(id)) return badRun;
-      const testPersonalBest = testBest.get(id)?.run_id === run.id;
+      const adminStanding = adminStandingFor(run.rules);
+      const testPersonalBest = adminStanding.testBest.get(id)?.run_id === run.id;
       const visibleTest = testPersonalBest && publicTestOwner() === id &&
-        projectedTop.all({ ':owner': id }).some(row => row.is_test === 1);
-      return { accepted: true, personalBest: false, worldRecord: false,
+        adminStanding.projectedTop.all({ ':owner': id }).some(row => row.is_test === 1);
+      return { ...scope, accepted: true, personalBest: false, worldRecord: false,
         adminTest: true, publicTest: run.public_test === 1, testPersonalBest, visibleTest };
     }
-    return {
-      accepted: run.status === 'accepted', personalBest: best.get(id)?.run_id === run.id,
-      worldRecord: run.status === 'accepted' && JSON.parse(run.config ?? '{}').worldRecord === true,
-    };
+    const best = standingsFor(run.rules).best.get(id);
+    const accepted = run.status === 'accepted';
+    const personalBest = best?.run_id === run.id;
+    let worldRecord = accepted && JSON.parse(run.config ?? '{}').worldRecord === true;
+    if (onBuildBoard && worldRecord) {
+      // A late or retried receipt must not announce an archived or overtaken
+      // run, including one hidden by the owner's newer visible test override.
+      const current = personalBest ? buildBoard(id).mine : null;
+      worldRecord = current?.rank === 1 && current.score === best.score;
+    }
+    return { ...scope, accepted, personalBest, worldRecord };
   }
   const active = new Map();
   let nextCleanup = 0;
 
   function start(account, data) {
-    if (data.mode !== 'main' || data.rules !== rules || !account.progress ||
+    // Classic is read-only for new starts. Previously issued tickets still
+    // finish using their saved rules and write only to their own archive.
+    if (data.mode !== 'main' || data.rules !== buildMainRules || !account.progress ||
         account.revision !== data.revision) return badRun;
     const now = clock();
     const id = account.user.id;
@@ -132,14 +177,18 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
       const cleanup = now >= nextCleanup;
       if (cleanup) {
         // Keep permanent records and their logs; expire superseded tickets.
-        db.prepare(`DELETE FROM main_runs WHERE started<? AND id NOT IN (SELECT run_id FROM world_best) AND id NOT IN (SELECT run_id FROM admin_test_best)`).run(now - week);
+        db.prepare(`DELETE FROM main_runs WHERE started<?
+          AND id NOT IN (SELECT run_id FROM world_best)
+          AND id NOT IN (SELECT run_id FROM world_best_build)
+          AND id NOT IN (SELECT run_id FROM admin_test_best)
+          AND id NOT IN (SELECT run_id FROM admin_test_best_build)`).run(now - week);
       }
-      const ticket = { runId: randomUUID(), seed: randomBytes(4).readUInt32LE(), rules };
-      // A stale tab knows only the previous upgrade effects. Freeze the
-      // confirmed loadout in the ticket; older proofs keep their saved config.
-      const config = buildStartConfig(account.progress.meta, data.loadout === PRESTIGE_LOADOUT);
+      const ticket = { runId: randomUUID(), seed: randomBytes(4).readUInt32LE(), rules: data.rules };
+      // Freeze the current loadout for new tickets. Older proofs always
+      // retain their own already-saved configuration.
+      const config = buildStartConfig(account.progress.meta);
       const adminAllowed = canAdmin(id) && canStartAdmin(id);
-      issueRun.run(ticket.runId, id, now, rules, ticket.seed, JSON.stringify(config));
+      issueRun.run(ticket.runId, id, now, ticket.rules, ticket.seed, JSON.stringify(config));
       if (adminAllowed) allowAdmin.run(ticket.runId, adminTestRules);
       db.exec('COMMIT');
       if (cleanup) nextCleanup = now + 3600_000;
@@ -156,7 +205,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
     if (!run) return badRun;
     if (run.status !== 'open') return receipt(id, run);
     const age = clock() - run.started;
-    if ((run.rules !== rules && run.rules !== legacyMainRules) || age > week || !validProof(data) || data.ticks > (age + 2000) * hz / 1000) return badRun;
+    if ((run.rules !== portableMainRules && run.rules !== legacyMainRules && run.rules !== buildMainRules) || age > week || !validProof(data) || data.ticks > (age + 2000) * hz / 1000) return badRun;
     const pending = active.get(id);
     if (pending?.runId === run.id) return pending.receipt;
     if (active.size >= 2 || pending) return { error: 'busy' };
@@ -187,10 +236,11 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
       const result = usedAdmin && !eligibleTest ? null : verified?.outcome ?? null;
       if (result && usedAdmin) {
         const publicTest = verified.publicAdminTest === true;
-        const previous = publicTest ? testBest.get(id) : null;
+        const adminStanding = adminStandingFor(run.rules);
+        const previous = publicTest ? adminStanding.testBest.get(id) : null;
         const improved = publicTest && isRankingImprovement(result.score, previous?.score);
         if (improved) {
-          upsertTest.run(id, runId, result.score, result.level, result.shape, result.ms);
+          adminStanding.upsertTest.run(id, runId, result.score, result.level, result.shape, result.ms);
           if (previous) db.prepare('UPDATE main_runs SET config=NULL,journal=NULL WHERE id=?').run(previous.run_id);
         }
         markUsed.run(publicTest ? 1 : 0, runId);
@@ -198,15 +248,13 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
           .run(improved ? run.config : null, improved ? journal : null, runId);
         publishedTest = improved;
       } else {
-        const previous = best.get(id);
+        const standing = standingsFor(run.rules);
+        const previous = standing.best.get(id);
         const improved = result !== null && isRankingImprovement(result.score, previous?.score);
-        const globalBest = improved ? highest.get() : null;
+        const globalBest = improved ? (run.rules === buildMainRules ? buildBoard(null).top[0] : standing.highest.get()) : null;
         const worldRecord = improved && isRankingImprovement(result.score, globalBest?.score);
         if (improved) {
-          db.prepare(`INSERT INTO world_best (player_id,run_id,score,level,shape,ms) VALUES (?,?,?,?,?,?)
-            ON CONFLICT(player_id) DO UPDATE SET run_id=excluded.run_id,score=excluded.score,
-            level=excluded.level,shape=excluded.shape,ms=excluded.ms WHERE excluded.score>world_best.score`)
-            .run(id, runId, result.score, result.level, result.shape, result.ms);
+          standing.upsert.run(id, runId, result.score, result.level, result.shape, result.ms);
           // A superseded best no longer needs its replay, but may be retried
           // within the ticket window. Preserve only its world-record flag.
           if (previous) db.prepare(`UPDATE main_runs SET journal=NULL, config=
@@ -237,17 +285,22 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
     return settled;
   }
 
-  function board(id, includeAdminTest = false) {
+  function visibleBoard(standing, adminStanding, id, includeAdminTest) {
     const owner = includeAdminTest ? publicTestOwner() : null;
-    if (!owner || !canAdmin(owner) || !testBest.get(owner)) return { top: top.all(), mine: id ? mine.get(id) ?? null : null };
-    return { top: projectedTop.all({ ':owner': owner }).map(project),
-      mine: id ? project(projectedMine.get({ ':owner': owner, ':player': id })) : null };
+    if (!owner || !canAdmin(owner) || !adminStanding.testBest.get(owner)) {
+      return { top: standing.top.all(), mine: id ? standing.mine.get(id) ?? null : null };
+    }
+    return { top: adminStanding.projectedTop.all({ ':owner': owner }).map(project),
+      mine: id ? project(adminStanding.projectedMine.get({ ':owner': owner, ':player': id })) : null };
   }
+
+  const board = (id, includeAdminTest = false) => visibleBoard(classic, classicAdmin, id, includeAdminTest);
+  const buildBoard = (id, includeAdminTest = true) => visibleBoard(build, buildAdmin, id, includeAdminTest);
 
   // The token is private, not an authorization credential. Bind it to the
   // player and immutable selected test ticket to prevent stale confirmation.
-  const testBestToken = (id, row) => createHash('sha256')
-    .update(JSON.stringify(['admin-test-best-v1', id, row.run_id]))
+  const testBestToken = (scope, id, row) => createHash('sha256')
+    .update(JSON.stringify([scope === 'classic' ? 'admin-test-best-v1' : 'admin-test-best-build-v1', id, row.run_id]))
     .digest('hex');
   const publicBestFields = row => {
     if (!row) return null;
@@ -255,38 +308,42 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
     return { score, shape, level, ms };
   };
 
-  function previewAdminTestBest(id) {
-    const row = testBest.get(id);
+  function previewAdminTestBest(id, scope = 'build') {
+    const adminStanding = adminScope(scope);
+    if (!adminStanding) throw new Error('Unknown admin leaderboard scope');
+    const row = adminStanding.testBest.get(id);
     return {
       record: publicBestFields(row),
-      official: publicBestFields(officialBest.get(id)),
+      official: publicBestFields(adminStanding.officialBest.get(id)),
       visible: Boolean(row && publicTestOwner() === id && canAdmin(id) &&
-        projectedTop.all({ ':owner': id }).some(entry => entry.is_test === 1)),
-      token: row ? testBestToken(id, row) : null,
+        adminStanding.projectedTop.all({ ':owner': id }).some(entry => entry.is_test === 1)),
+      token: row ? testBestToken(scope, id, row) : null,
     };
   }
 
   // The authenticated caller owns the transaction and the idempotency receipt.
   // Never update world_best, account progress, or any of the original replays.
-  function removeAdminTestBest(id, token) {
-    const row = testBest.get(id);
+  function removeAdminTestBest(id, token, scope = 'build') {
+    const adminStanding = adminScope(scope);
+    if (!adminStanding) return 'stale';
+    const row = adminStanding.testBest.get(id);
     if (!row) return 'absent';
-    if (token !== testBestToken(id, row)) return 'stale';
-    return deleteTestBest.run(id, row.run_id).changes === 1 ? 'deleted' : 'stale';
+    if (token !== testBestToken(scope, id, row)) return 'stale';
+    return adminStanding.deleteTestBest.run(id, row.run_id).changes === 1 ? 'deleted' : 'stale';
   }
 
   // Called only inside the authenticated Arsenal reset transaction. Keep
   // winter and other players entirely out of this scope.
-  const eraseOfficial = db.prepare('DELETE FROM world_best WHERE player_id=?');
-  const eraseTest = db.prepare('DELETE FROM admin_test_best WHERE player_id=?');
   const revokeCapability = db.prepare('DELETE FROM admin_test_runs WHERE run_id IN (SELECT id FROM main_runs WHERE player_id=?)');
   const invalidateOld = db.prepare("UPDATE main_runs SET status='reset',config=NULL,journal=NULL WHERE player_id=? AND status!='reset'");
   function clearForReset(id) {
-    eraseOfficial.run(id);
-    eraseTest.run(id);
+    classic.erase.run(id);
+    build.erase.run(id);
+    classicAdmin.erase.run(id);
+    buildAdmin.erase.run(id);
     revokeCapability.run(id);
     invalidateOld.run(id);
   }
 
-  return { start, finish, board, previewAdminTestBest, removeAdminTestBest, clearForReset };
+  return { start, finish, board, buildBoard, previewAdminTestBest, removeAdminTestBest, clearForReset };
 }

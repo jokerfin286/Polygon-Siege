@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { createApi } from '../server/api.mjs';
 import { seedLegacyProgress } from './legacy-progress-fixture.mjs';
 import { headlessGame } from '../server/replay.mjs';
-import { RunLog, command, hz, rules } from '../src/ranking/run.ts';
+import { RunLog, command, hz, buildMainRules } from '../src/ranking/run.ts';
 import { blankProgress } from '../src/account/progress.ts';
 
 function play(ticket) {
@@ -86,14 +86,14 @@ test('Public profile opt-in is owner-only and changes a strict projection of vis
   await reader('login',own);
   restart(own.login);
 
-  const get=(who,name=own.login)=>who('profile/public',{name});
+  const get=(who,name=own.login)=>who('profile/public',{name,board:'build'});
   const visibility=(who,userId,value,status=200)=>who('profile/visibility',{userId,public:value},status);
   assert.deepEqual(await get(guest),{profile:null});
   await visibility(guest,a.user.id,true,401);
   await visibility(outsider,a.user.id,true,401);
   await visibility(writer,x.user.id,true,401);
   await visibility(writer,a.user.id,'true',400);
-  const start={userId:a.user.id,mode:'main',rules,revision:saved.revision};
+  const start={userId:a.user.id,mode:'main',rules:buildMainRules,revision:saved.revision};
   for(let tries=0;tries<3;tries++) {
     const ticket=await writer('runs/start',start);
     const proof=play(ticket);
@@ -102,7 +102,7 @@ test('Public profile opt-in is owner-only and changes a strict projection of vis
     assert.equal(receipt.accepted,true);
     if(receipt.personalBest) break;
   }
-  const board=await guest('leaderboard');
+  const board=await guest('leaderboard',{board:'build'});
   assert.equal(board.top[0]?.name,own.login,'A real locally verified run is needed for top-100');
   assert.deepEqual(await get(writer),{profile:null});
   assert.deepEqual(await get(outsider),{profile:null});
@@ -118,6 +118,8 @@ test('Public profile opt-in is owner-only and changes a strict projection of vis
   assert.deepEqual(await get(outsider),exposed);
   assert.deepEqual(Object.keys(exposed).sort(),['profile']);
   assert.deepEqual(Object.keys(exposed.profile).sort(),['medals','runs','title']);
+  assert.deepEqual(await get(guest, own.login), exposed);
+  assert.deepEqual(await guest('profile/public',{name:own.login,board:'archive'}), {profile:null});
   assert.equal(exposed.profile.title,'winter');
   assert(exposed.profile.medals.some(m=>m.kind==='winter'));
   assert(exposed.profile.medals.some(m=>m.kind==='trail'));
@@ -137,7 +139,7 @@ test('Public profile opt-in is owner-only and changes a strict projection of vis
   assert.equal((await visibility(reader,a.user.id,false)).profilePublic,false);
   assert.equal((await writer('session')).profilePublic,false);
   assert.deepEqual(await get(guest),{profile:null});
-  assert.deepEqual(await guest('leaderboard'),board,'Revocation must not remove the compact leaderboard data');
+  assert.deepEqual(await guest('leaderboard',{board:'build'}),board,'Revocation must not remove the compact leaderboard data');
   saved=await writer('session');
   assert.equal(saved.progress.meta.coins,987654);
   assert.equal(saved.progress.meta.winterTitle,true);

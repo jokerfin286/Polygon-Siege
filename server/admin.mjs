@@ -43,13 +43,19 @@ export function adminTools(db, clock, { hasGrant, previewTest, removeTest }) {
   function enabled(id) { return !!enabledRow.get(id); }
   function state(id) {
     if (!hasGrant(id)) return undefined;
-    const preview = previewTest(id);
+    const preview = previewTest(id, 'build');
+    const archive = previewTest(id, 'classic');
     return {
       enabled: enabled(id),
       recent: latest.all(id).map(({ kind, at, amount }) => kind === 'coins' ? { kind, at, amount } : { kind, at }),
       testScore: preview.record?.score ?? null,
       officialScore: preview.official?.score ?? null,
       testVersion: preview.token ?? null,
+      ...(archive.token ? { archive: {
+        testScore: archive.record?.score ?? null,
+        officialScore: archive.official?.score ?? null,
+        testVersion: archive.token,
+      } } : {}),
     };
   }
   function transaction(work) {
@@ -93,16 +99,17 @@ export function adminTools(db, clock, { hasGrant, previewTest, removeTest }) {
       return done;
     });
   }
-  function removeTestRecord(id, { requestId, testVersion }) {
+  function removeTestRecord(id, { requestId, testVersion, board = 'build' }) {
     if (!hasGrant(id)) return forbidden;
-    if (!isRequestId(requestId) || typeof testVersion !== 'string' || !testVersionPattern.test(testVersion)) return invalid;
+    if ((board !== 'build' && board !== 'archive') || !isRequestId(requestId) || typeof testVersion !== 'string' || !testVersionPattern.test(testVersion)) return invalid;
+    const auditVersion = board === 'archive' ? 'archive.' + testVersion : testVersion;
     return transaction(() => {
       if (!hasGrant(id)) return forbidden;
       const previous = seen.get(id, requestId);
-      if (previous) return previous.kind === 'testRemoved' && previous.test_version === testVersion ? done : conflict;
+      if (previous) return previous.kind === 'testRemoved' && previous.test_version === auditVersion ? done : conflict;
       if (!enabled(id)) return disabled;
-      if (removeTest(id, testVersion) !== 'deleted') return conflict;
-      append.run(id, requestId, 'testRemoved', clock(), null, testVersion);
+      if (removeTest(id, testVersion, board === 'archive' ? 'classic' : 'build') !== 'deleted') return conflict;
+      append.run(id, requestId, 'testRemoved', clock(), null, auditVersion);
       return done;
     });
   }

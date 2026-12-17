@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { createApi } from '../server/api.mjs';
 import { blankProgress } from '../src/account/progress.ts';
 import { headlessGame } from '../server/replay.mjs';
-import { RunLog, command, hz, rules } from '../src/ranking/run.ts';
+import { RunLog, command, hz, buildMainRules } from '../src/ranking/run.ts';
 
 function play(ticket) {
   const game=headlessGame();
@@ -80,12 +80,12 @@ test('Registration visibility is explicit, never overwrites existing accounts, a
   assert.equal((await legacyClosed('login',{...closedCreds,profilePublic:true})).profilePublic,false);
 
   start(ownerCreds.login);
-  const publicProfile=()=>guest('profile/public',{name:ownerCreds.login});
+  const publicProfile=()=>guest('profile/public',{name:ownerCreds.login,board:'build'});
   assert.deepEqual(await publicProfile(),{profile:null},'A new opt-in account not in the top remains absent');
   const initialize=async(device,account)=>device('progress',{userId:account.user.id,revision:0,progress:blankProgress(),winterChoices:1});
   async function ranked(device,account) {
     const saved=await initialize(device,account);
-    const input={userId:account.user.id,revision:saved.revision,mode:'main',rules};
+    const input={userId:account.user.id,revision:saved.revision,mode:'main',rules:buildMainRules};
     for(let i=0;i<3;i++){
       const ticket=await device('runs/start',input);
       const proof=play(ticket);
@@ -99,7 +99,7 @@ test('Registration visibility is explicit, never overwrites existing accounts, a
   await ranked(newOptIn,newOwner);
   await ranked(legacyOpen,beforeOpen);
   const readBoard=async(device=guest)=>{
-    const board=await device('leaderboard');
+    const board=await device('leaderboard',{board:'build'});
     assert.deepEqual(board.top.map(r=>r.name).sort(),[openCreds.login,ownerCreds.login].sort());
     assert(!JSON.stringify(board).includes(newOwner.user.id));
     return board;

@@ -1,3 +1,4 @@
+import type { AdminRankingBoard } from './progress.ts';
 import type { AppearanceKind } from '../game/meta.ts';
 import { legacySafePrestige, type PrestigeAction } from '../game/prestige.ts';
 import { canReset, sameReset } from '../game/meta.ts';
@@ -191,9 +192,9 @@ export class CloudSave {
       api.adminCredit(this.user.id, revision, amount, requestId));
   }
 
-  async adminRemoveTest(testVersion: string) {
-    await this.adminOperation('test:'+testVersion, false, requestId =>
-      api.adminRemoveTest(this.user.id, testVersion, requestId));
+  async adminRemoveTest(testVersion: string, board: AdminRankingBoard = 'build') {
+    await this.adminOperation('test:' + board + ':' + testVersion, false, requestId =>
+      api.adminRemoveTest(this.user.id, testVersion, requestId, board));
   }
 
   private async adminOperation(action: string, credit: boolean,

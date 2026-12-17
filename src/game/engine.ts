@@ -4,12 +4,12 @@ import {
 } from './winterEvent.ts';
 import { POLAR_FORGER, EVIL_SANTA, WINTER_BOSS_MINIONS, winterBossPattern } from './winterBosses.ts';
 import {
-  SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CORE_LEVEL_INTERVAL, buildPool,
+  SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CORE_LEVEL_INTERVAL, UPGRADES, buildPool,
   type EnemyDef, type WeaponId, type UpgDef, type PoolEntry,
 } from './defs.ts';
 import { FX } from './fx.ts';
 import { winterMath } from './winterMath.ts';
-import { adminTestRules, portableMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
+import { adminTestRules, buildMainRules, buildSlotLimit, portableMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
 import { sfx } from './sfx.ts';
 import { savePendingResult, settleResult, type RunResult } from './storage.ts';
 import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
@@ -66,7 +66,7 @@ interface Orbital { active: boolean; angle: number; dist: number; r: number; dmg
 
 interface Helper { active: boolean; x: number; y: number; vx: number; vy: number; cd: number; life: number; dmg: number; kind: number; r: number; rot: number; color: string }
 
-interface Mine { active: boolean; x: number; y: number; t: number; r: number; dmg: number; armed: number }
+interface Mine { active: boolean; x: number; y: number; t: number; r: number; dmg: number; armed: number; source?: 'mine' | 'bombdrop' }
 
 interface Hazard {
   active: boolean; x: number; y: number; r: number;
@@ -75,6 +75,16 @@ interface Hazard {
 
 export const BOSS_CLEAR_BONUS_SCORE = 5000;
 export const BOSS_CLEAR_BONUS_COINS = 100;
+
+const buildDefinitions = new Map(UPGRADES.map(d => [d.id, d]));
+export const BUILD_TOKEN_RADIUS = 13;
+// Weapon Bay controls access to the separate weapon track, not a build slot.
+const isBuildCard = (d: UpgDef) => d.kind !== 'shape' && d.kind !== 'weapon' && d.id !== 'wslot';
+const summonedBy: Readonly<Record<string, number | undefined>> = {
+  turret: 0, drone: 1, companion: 2, laserDrone: 3, frostDrone: 4, fireDrone: 5, shockDrone: 6,
+  healDrone: 7, shieldDrone: 8, sniper: 9, flamethrower: 10, beacon: 11,
+  wolf: 12, golem: 13, prism: 14, tractorDrone: 15, mortarDrone: 16,
+};
 
 export interface PublicState {
   phase: Phase;
@@ -92,6 +102,7 @@ export interface PublicState {
   wave: number;
   combo: number;
   owned: Record<string, number>;
+  build: { limit: number; slots: readonly { id: string; rank: number; max: number }[]; token: boolean; canReplace: boolean } | null;
   paused: boolean;
   coinsEarned: number;
   bonusScore: number;
@@ -190,6 +201,11 @@ export class Game {
   combo = 0; comboT = 0; bestCombo = 0;
   mods: Record<string, number> = {};
   owned: Record<string, number> = {};
+  private buildMode = false;
+  private buildSlots: string[] = [];
+  private buildStartMods: Record<string, number> = {};
+  private buildTokenHeld = false;
+  buildTokenDrop: { x: number; y: number } | null = null;
   pool: PoolEntry[] = buildPool();
   choices: Choice[] = []; rerolls = 0; pendingLevels = 0;
   stats: ReturnType<Game['computeStats']> | null = null;
@@ -285,6 +301,10 @@ export class Game {
       for (const drop of this.winterDrops) {
         drop.x = clamp(drop.x, 22, this.worldW - 22);
         drop.y = clamp(drop.y, 22, this.worldH - 22);
+      }
+      if (this.buildTokenDrop) {
+        this.buildTokenDrop.x = clamp(this.buildTokenDrop.x, 22, this.worldW - 22);
+        this.buildTokenDrop.y = clamp(this.buildTokenDrop.y, 22, this.worldH - 22);
       }
     }
     this.centerCamera();
@@ -422,8 +442,12 @@ export class Game {
   private nextWinterBoss = WINTER_BOSS_TIMES[0] as number;
   private winterCasts = 0;
 
-  reset(ticket?: Ticket, winter = false, modifier?: WinterModifier) {
-    this.portableMain = !winter && ticket?.rules === portableMainRules;
+  reset(ticket?: Ticket, winter = false, modifier?: WinterModifier, enableGuestBuild = false) {
+    this.portableMain = !winter && (ticket?.rules === portableMainRules || ticket?.rules === buildMainRules);
+    this.buildMode = !winter && (ticket ? ticket.rules === buildMainRules : enableGuestBuild);
+    this.buildSlots = [];
+    this.buildTokenHeld = false;
+    this.buildTokenDrop = null;
     this.winterMode = winter;
     this.canUseAdminTest = this.portableMain && ticket?.adminAllowed === true && ticket.adminRules === adminTestRules;
     this.adminTouched = this.adminPublish = this.adminImmortal = this.adminHit = false;
@@ -458,6 +482,7 @@ export class Game {
     this.weapons = ['disc'];
     this.wcd = [0];
     this.mods = { ...this.startMods };
+    if (this.buildMode) this.buildStartMods = { ...this.mods };
     this.owned = {};
     this.coinsEarned = 0;
     this.bonusScore = 0;
@@ -646,17 +671,22 @@ export class Game {
     return this.owned;
   }
 
-  availableChoices(): Choice[] {
+  availableChoices(replacing?: string): Choice[] {
     const lv = this.defLevels();
+    const has = (id: string) => id !== replacing && !!lv[id];
     const out: Choice[] = [];
     for (const p of this.pool) {
       const d = p.def;
       if ((lv[d.id] || 0) !== p.level - 1) continue;
-      if (d.req && !lv[d.req]) continue;
+      if (replacing) {
+        if (p.level !== 1 || !isBuildCard(d)) continue;
+      } else if (this.buildMode && p.level === 1 && isBuildCard(d) && this.buildSlots.length >= buildSlotLimit) continue;
+      if (d.req && !has(d.req)) continue;
       if (d.forShape && d.forShape !== this.shapeId) continue;
-      if (d.id === 'shatter' && !(lv.frost || lv.freeze || lv.frostDrone)) continue;
-      if (d.id === 'toxinCatalyst' && !this.stats!.poison) continue;
-      if (d.id === 'chainReach' && !(lv.shock || lv.chainhit || this.weapons.includes('arc'))) continue;
+      if (d.id === 'shatter' && !(has('frost') || has('freeze') || has('frostDrone'))) continue;
+      if (d.id === 'toxinCatalyst' && (!this.stats!.poison || replacing === 'poison' && !(this.shapeId === 'pentagon' && has('pentagonVenom')) ||
+          replacing === 'pentagonVenom' && !has('poison'))) continue;
+      if (d.id === 'chainReach' && !(has('shock') || has('chainhit') || this.weapons.includes('arc'))) continue;
       if (d.id === 'aux' && this.weapons.length < 2) continue;
       if (d.kind === 'weapon' && d.weapon) {
         if (this.weapons.includes(d.weapon)) continue;
@@ -665,6 +695,62 @@ export class Game {
       out.push(p);
     }
     return out;
+  }
+
+  // Stable slot ordinals let replay encode the clicked slot, not a chosen random result.
+  buildCardId(slot: number): string | undefined { return this.buildSlots[slot]; }
+
+  replaceBuildCard(id: string): boolean {
+    if (!this.buildMode || this.phase !== 'playing' || !this.buildTokenHeld) return false;
+    const slot = this.buildSlots.indexOf(id);
+    const outgoing = buildDefinitions.get(id);
+    if (slot < 0 || !outgoing) return false;
+    const candidates = this.availableChoices(id);
+    if (!candidates.length) return false;
+    const next = candidates[Math.floor(this.random() * candidates.length)].def;
+    this.buildTokenHeld = false;
+    this.buildSlots.splice(slot, 1);
+    delete this.owned[id];
+    this.withdrawBuildCard(outgoing);
+    this.applyUpgrade(next);
+    this.buildSlots.pop();
+    this.buildSlots.splice(slot, 0, next.id);
+    this.fx.ring(this.px, this.py, 12, 72, 0.4, 4, '#a78bfa');
+    sfx.buy();
+    this.push();
+    return true;
+  }
+
+  private withdrawBuildCard(d: UpgDef) {
+    if (d.stat) {
+      // Rebuild only this stat from its permanent baseline and retained cards.
+      // In particular, keep the Armory contribution to a replaced HP/damage card.
+      let amount = this.buildStartMods[d.stat] || 0;
+      for (const [id, rank] of Object.entries(this.owned)) {
+        const def = buildDefinitions.get(id);
+        if (def?.stat === d.stat) amount += rank * (def.per || 0);
+      }
+      if (amount) this.mods[d.stat] = amount;
+      else delete this.mods[d.stat];
+    }
+    if (d.id === 'dash') {
+      this.hasDash = false;
+      this.dashCd = this.dashT = 0;
+    }
+    const kind = summonedBy[d.id];
+    if (kind !== undefined) for (const helper of this.helpers) if (helper.kind === kind) helper.active = false;
+    if (d.id === 'mine' || d.id === 'bombdrop') {
+      for (const mine of this.mines) if (mine.source === d.id) mine.active = false;
+    }
+    if (d.id === 'mine') this.mineT = 0;
+    if (d.id === 'bombdrop') this.bombT = 0;
+    if (d.id === 'turret') this.turretT = 0;
+    if (d.id === 'sniper') this.sniperT = 0;
+    if (d.id === 'flamethrower') this.flameT = 0;
+    if (d.id === 'beacon') this.beaconT = 0;
+    if (d.id === 'panicPulse') this.panicCd = 0;
+    if (d.id === 'interceptor') this.interceptCd = 0;
+    this.recompute();
   }
 
   rollChoices() {
@@ -696,7 +782,7 @@ export class Game {
   onSpendReroll: (() => void) | null = null;
 
   reroll() {
-    if (this.phase !== 'levelup' || this.rerolls <= 0) return;
+    if (this.phase !== 'levelup' || this.rerolls <= 0 || this.buildMode && !this.availableChoices().length) return;
     this.rerolls--;
     this.rerollTokens = this.rerolls;
     if (!this.usedAdminTest) this.onSpendReroll?.();
@@ -729,6 +815,10 @@ export class Game {
     if ((this.owned[d.id] || 0) >= d.max) return;
     if (d.forShape && d.forShape !== this.shapeId) return;
     if (d.kind === 'weapon' && d.weapon && (this.weapons.includes(d.weapon) || this.weapons.length >= this.stats!.wslot)) return;
+    if (this.buildMode && !this.owned[d.id] && isBuildCard(d)) {
+      if (this.buildSlots.length >= buildSlotLimit) return;
+      this.buildSlots.push(d.id);
+    }
     this.owned[d.id] = (this.owned[d.id] || 0) + 1;
     if ((d.kind === 'stat' || d.kind === 'helper') && d.stat) {
       this.mods[d.stat] = (this.mods[d.stat] || 0) + (d.per || 0);
@@ -817,6 +907,7 @@ export class Game {
     this.updateEBullets(dt);
     if (this.phase !== 'playing') return;
     if (this.winterMode) this.updateWinterDrops();
+    else if (this.buildTokenDrop) this.updateBuildTokenDrop();
     this.updatePickups(dt);
     if (this.phase !== 'playing') { this.updateCamera(dt); return; }
     this.updateOrbitals(dt);
@@ -929,7 +1020,7 @@ export class Game {
       this.mineT -= dt;
       const moving = this.math.hypot(this.pvx, this.pvy) > 40;
       if (this.mineT <= 0 && moving) {
-        this.mineT = 0.7;
+        this.mineT = this.buildMode ? 0.7 - 0.06 * Math.max(0, st.mines - 1) : 0.7;
         this.dropMine(this.px, this.py);
       }
     }
@@ -939,7 +1030,7 @@ export class Game {
         this.bombT = 3.4 - st.bombs * 0.5;
         for (let i = 0; i < st.bombs; i++) {
           const a = (i / st.bombs) * Math.PI * 2 + this.elapsed;
-          this.dropMine(this.px + this.math.cos(a) * 46, this.py + this.math.sin(a) * 46, 0.5);
+          this.dropMine(this.px + this.math.cos(a) * 46, this.py + this.math.sin(a) * 46, 0.5, 'bombdrop');
         }
       }
     }
@@ -2053,6 +2144,9 @@ export class Game {
     });
     this.fx.ring(e.x, e.y, e.r * 0.4, e.r * 2.3, 0.28, 3, e.def.color);
     if (e.def.boss) {
+      if (this.buildMode && !this.buildTokenHeld && !this.buildTokenDrop && BOSS_IDS.includes(e.def.id)) {
+        this.buildTokenDrop = { x: e.x, y: e.y };
+      }
       this.fx.addShake(24);
       this.fx.doFlash('#ffffff', 0.5, 0.35);
       this.fx.hitStop = 0.14;
@@ -2164,6 +2258,15 @@ export class Game {
     this.winterDrops.push({ x: clamp(x, 22, this.worldW - 22), y: clamp(y, 22, this.worldH - 22), value });
   }
 
+  private updateBuildTokenDrop() {
+    const drop = this.buildTokenDrop;
+    if (!drop || (this.px - drop.x) ** 2 + (this.py - drop.y) ** 2 > (this.pr + BUILD_TOKEN_RADIUS) ** 2) return;
+    this.buildTokenHeld = true;
+    this.buildTokenDrop = null;
+    this.fx.ring(drop.x, drop.y, 8, 41, 0.35, 3, '#a78bfa');
+    this.push();
+  }
+
   private updateWinterDrops() {
     for (let i = this.winterDrops.length - 1; i >= 0; i--) {
       const crystal = this.winterDrops[i];
@@ -2241,7 +2344,10 @@ export class Game {
     }
     if (this.phase === 'levelup') { this.pendingLevels++; return; }
     this.rollChoices();
-    if (this.choices.length === 0) { this.score += 250 * this.stats!.scoreMul * this.adminMultiplier; return; }
+    if (this.choices.length === 0) {
+      if (!this.buildMode) this.score += 250 * this.stats!.scoreMul * this.adminMultiplier;
+      return;
+    }
     this.phase = 'levelup';
     this.push();
   }
@@ -2640,10 +2746,10 @@ export class Game {
   }
 
 
-  private dropMine(x: number, y: number, delay = 0.35) {
+  private dropMine(x: number, y: number, delay = 0.35, source: Mine['source'] = 'mine') {
     const m = this.freeMine();
     if (!m) return;
-    m.active = true; m.x = x; m.y = y; m.t = 0; m.armed = delay;
+    m.active = true; m.x = x; m.y = y; m.t = 0; m.armed = delay; m.source = source;
     m.r = 52 * this.stats!.aoe; m.dmg = 20 * this.stats!.dmg;
     this.fx.burst(x, y, 4, '#ffd166', { spd: 70, size: 2.4, life: 0.3 });
   }
@@ -2817,6 +2923,12 @@ export class Game {
       wave: this.wave,
       combo: this.combo,
       owned: this.owned,
+      build: this.buildMode ? {
+        limit: buildSlotLimit,
+        slots: this.buildSlots.map(id => ({ id, rank: this.owned[id], max: buildDefinitions.get(id)!.max })),
+        token: this.buildTokenHeld,
+        canReplace: this.phase === 'playing' && this.buildTokenHeld && this.buildSlots.some(id => this.availableChoices(id).length > 0),
+      } : null,
       paused: this.phase === 'paused',
       coinsEarned: this.coinsEarned,
       bonusScore: this.bonusScore,

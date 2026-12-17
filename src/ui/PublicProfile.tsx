@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef } from 'react';
-import type { PublicProfileDetails } from '../account/public-profile';
+import type { PublicBoard, PublicProfileDetails } from '../account/public-profile';
 import { ProfileAwards } from '../ProfileAwards';
 import { TitleText } from '../TitleText';
 import { SHAPES } from '../game/defs';
@@ -18,6 +18,7 @@ export type PublicProfileEntry = {
 type Props = {
   lang: Lang;
   entry: PublicProfileEntry | null;
+  board: PublicBoard;
   onClose: () => void;
   returnFocus?: HTMLElement | null;
   fallbackFocus?: HTMLElement | null;
@@ -38,7 +39,7 @@ const copy = {
     runs: 'Лучшие опубликованные забеги', runsNote: 'Из личной истории игрока, не подтверждение рейтинга.',
     runsEmpty: 'Нет опубликованных забегов.', columns: ['Дата', 'Очки', 'Форма', 'Ур.', 'Время'],
     admin: 'Админ', creator: 'Создатель', beta: 'Beta', winter: 'Хранитель зимы',
-    rank: 'Место в мире', score: 'Очки в рейтинге', shape: 'Форма', level: 'Уровень', duration: 'Время забега',
+    rank: 'Место в мире', archiveRank: 'Место в архиве', score: 'Очки в рейтинге', shape: 'Форма', level: 'Уровень', duration: 'Время забега',
   },
   en: {
     title: 'Public profile', close: 'Close public profile', done: 'Done',
@@ -48,7 +49,7 @@ const copy = {
     runs: 'Best shared runs', runsNote: 'From the player’s personal history, not verified leaderboard results.',
     runsEmpty: 'No shared runs.', columns: ['Date', 'Score', 'Shape', 'Lv.', 'Time'],
     admin: 'Admin', creator: 'Creator', beta: 'Beta', winter: 'Winter Guardian',
-    rank: 'World rank', score: 'Leaderboard score', shape: 'Shape', level: 'Level', duration: 'Run time',
+    rank: 'World rank', archiveRank: 'Archive rank', score: 'Leaderboard score', shape: 'Shape', level: 'Level', duration: 'Run time',
   },
 } as const;
 
@@ -102,7 +103,7 @@ function SharedRuns({ lang, runs, format }: {
 }
 
 export function PublicProfile({
-  lang, entry, onClose, returnFocus, fallbackFocus, stale, onRefresh, refreshing,
+  lang, entry, board, onClose, returnFocus, fallbackFocus, stale, onRefresh, refreshing,
   details, loadingDetails, detailsError,
 }: Props) {
   const titleId = useId();
@@ -138,7 +139,7 @@ export function PublicProfile({
   const nameVariant = !loadingDetails && (title === 'admin' || title === 'creator' || title === 'beta') ? title : undefined;
   const detailsStatus = entry ? detailsError ? c.detailsError : loadingDetails && !shared ? c.detailsLoading : null : null;
 
-  return <dialog ref={dialogRef} className="ps-public-profile" data-expanded={!!shared} data-has-title={!!title} aria-labelledby={titleId} aria-modal="true"
+  return <dialog ref={dialogRef} className="ps-public-profile" data-board={board} data-expanded={!!shared} data-has-title={!!title} aria-labelledby={titleId} aria-modal="true"
     onKeyDown={event => {
       if (event.key === ' ' || event.key === 'Escape') event.stopPropagation();
     }}
@@ -172,7 +173,7 @@ export function PublicProfile({
         </> : <TitleText variant={title}>{c[title]}</TitleText>}
       </p>}
       <dl className="ps-public-profile-metrics">
-        <div><dt>{c.rank}</dt><dd>{Number.isFinite(entry.rank) ? '#' + format(entry.rank) : '—'}</dd></div>
+        <div><dt>{board === 'archive' ? c.archiveRank : c.rank}</dt><dd>{Number.isFinite(entry.rank) ? '#' + format(entry.rank) : '—'}</dd></div>
         <div><dt>{c.score}</dt><dd>{format(entry.score)}</dd></div>
       </dl>
       <dl className="ps-public-profile-run">

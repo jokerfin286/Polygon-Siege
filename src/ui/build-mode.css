@@ -1,0 +1,133 @@
+.build-summary {
+  --build-muted: #a7bdd4;
+  color: #ebf3ff;
+  min-width: 0;
+  text-align: left;
+}
+.build-hud {
+  position: absolute;
+  z-index: 18;
+  left: 14px;
+  top: 76px;
+  width: min(327px, calc(100vw - 28px));
+  display: grid;
+  gap: 5px;
+  justify-items: start;
+  pointer-events: none;
+}
+.build-hud .build-summary { width: 100%; }
+.build-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+  padding-inline: 3px;
+  color: #c6dcf4;
+  font-size: 11px;
+  line-height: 1.15;
+  text-shadow: 0 1px 3px #010613, 0 0 5px #010613;
+}
+.build-heading span, .build-slot-rank, .build-target-rank { font-variant-numeric: tabular-nums; }
+.build-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.build-slots li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) max-content;
+  gap: 3px;
+  align-items: center;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 4px;
+  border: 1px solid #617c984d;
+  border-radius: 6px;
+  background: #070e20b5;
+}
+.build-slots li[data-build-card] { border-color: #9dc9e590; background: #10233ce8; }
+.build-slot-glyph { color: #c2dcf5; font: 700 14px/1 system-ui, sans-serif; text-align: center; }
+.build-slot-name { overflow: hidden; color: var(--build-muted); font: 600 10px/1.15 system-ui, sans-serif; white-space: nowrap; text-overflow: ellipsis; }
+.build-slot-rank { color: #f0f7ff; font: 700 10px/1 system-ui, sans-serif; }
+.build-footnote { margin: 3px 4px 0; color: #d3caee; font-size: 11px; text-shadow: 0 1px 3px #010613; }
+.build-summary-inline { width: min(100%, 400px); margin-top: 9px; }
+.build-token {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 5px 10px;
+  border: 1px solid #ae9bff;
+  border-radius: 8px;
+  background: #271f50f5;
+  color: #f2eaff;
+  font: 700 12px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.build-token:disabled { opacity: .63; cursor: default; }
+.build-token svg, .build-replace header > svg { flex: none; color: #e0d1ff; }
+.build-token:focus-visible, .build-replace button:focus-visible, .build-target:has(input:focus-visible) {
+  outline: 2px solid #a9f4ff;
+  outline-offset: 2px;
+}
+.build-replace {
+  position: fixed;
+  inset: 0;
+  width: min(530px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: clamp(12px, 3vw, 22px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #7864b8;
+  border-radius: 16px;
+  background: #11182a;
+  color: #eef4ff;
+  box-shadow: 0 12px 50px #01040fd9;
+}
+.build-replace::backdrop { background: #040917c7; }
+.build-replace header, .build-replace footer { display: flex; align-items: center; gap: 9px; }
+.build-replace header > h2 { flex: 1; font-size: clamp(16px, 4vw, 22px); font-weight: 750; line-height: 1.2; }
+.build-replace footer { justify-content: flex-end; flex-wrap: wrap; margin-top: 12px; }
+.build-replace button { min-height: 44px; padding: 5px 12px; border: 1px solid #8094b2; border-radius: 9px; font-size: 14px; cursor: pointer; touch-action: manipulation; }
+.build-cancel { background: #1d273b; }
+.build-replace .build-x { min-width: 44px; font-size: 24px; line-height: 1; }
+.build-confirm { background: #493676; border-color: #b6a2ff!important; font-weight: 700; }
+.build-confirm:disabled { opacity: .5; cursor: default; }
+.build-instructions { display: grid; gap: 5px; margin-block: 9px 13px; font-size: 13px; color: #c5d3e6; }
+.build-instructions p + p { color: #adbed4; font-size: 12px; }
+.build-targets { display: grid; gap: 5px; }
+.build-target {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 7px;
+  border: 1px solid #495d79;
+  border-radius: 8px;
+  background: #161f33;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.build-target[data-selected=true] { border-color: #b6a2ff; background: #27224b; }
+.build-target input { accent-color: #bcaaff; }
+.build-target strong { display: block; font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
+.build-target small { display: block; color: #c1cde0; font-size: 11px; line-height: 1.22; overflow-wrap: anywhere; }
+.build-target-rank { color: #d3caee; text-align: right; font-size: 11px; line-height: 1.25; }
+.build-error { margin-top: 6px; color: #ffb8c5; font-size: 13px; }
+@media (max-width: 1048px) {
+  /* Below the canvas score, combo and boss health strip. */
+  .build-hud { top: 134px; }
+}
+@media (max-width: 460px) {
+  .build-hud .build-slots { gap: 3px; }
+  .build-hud .build-slots li { min-height: 22px; padding-block: 2px; }
+}
+@media (max-height: 470px) and (max-width: 460px) {
+  /* Do not cover the centre of an unusually short playfield. */
+  .build-hud { width: min(126px,calc(50vw - 33px)); }
+  .build-hud .build-slots li { grid-template-columns: auto max-content; justify-content: center; padding-inline: 2px; }
+  .build-hud .build-slot-name { display: none; } /* Slot aria-label retains the full name and rank. */
+  .build-token { max-width: 100%; }
+}

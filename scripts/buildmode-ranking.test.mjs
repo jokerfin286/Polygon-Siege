@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { createApi } from '../server/api.mjs';
+import { headlessGame, replay } from '../server/replay.mjs';
+import { buildStartConfig } from '../src/game/meta.ts';
+import { blankProgress } from '../src/account/progress.ts';
+import { buildMainRules, rules, RunLog, command } from '../src/ranking/run.ts';
+
+function play(ticket) {
+  const game = headlessGame();
+  const log = new RunLog(ticket);
+  let result;
+  game.onResult = outcome => { result = outcome; };
+  game.applyMeta(ticket.config);
+  game.reset(ticket);
+  for (let frame = 0; frame < 36000 && !result; frame++) {
+    if (game.phase === 'levelup') {
+      assert.ok(game.choices.length > 0);
+      log.record(command.pick);
+      game.pick(game.choices[0].key);
+    }
+    if (game.phase === 'clear') game.leaveRun();
+    if (frame % 120 === 40) {
+      game.keys.clear();
+      if (frame < 1800) game.keys.add(['d', 's', 'a', 'w'][Math.floor(frame / 120) % 4]);
+    }
+    if (frame % 120 === 92 && frame < 2000) game.tryDash();
+    log.frame(game, 1 / 60);
+  }
+  assert.ok(result?.score > 0);
+  const proof = log.proof(result);
+  assert.deepEqual(replay(ticket, ticket.config, proof), proof.outcome);
+  return proof;
+}
+
+test('Issued v2 and v3 tickets verify independently, including old ticket finished after new result', async t => {
+  let api;
+  let now = Date.now();
+  const server = createServer((req, res) => api.handle(req, res));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const directory = mkdtempSync(join(tmpdir(), 'ps-world-cutover-'));
+  const database = join(directory, 'temporary.sqlite');
+  api = createApi({ origin, database, clock: () => now });
+  const fixtures = new DatabaseSync(database);
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    api.close(); fixtures.close(); rmSync(directory, { recursive: true, force: true });
+  });
+  function client() {
+    let cookie = '';
+    return async (path, data = {}, status = 200) => {
+      const response = await fetch(origin + '/api/' + path, { method: 'POST',
+        headers: { origin, cookie, 'Content-Type': 'application/json', 'X-Polygon': '1' },
+        body: JSON.stringify(data) });
+      const set = response.headers.get('set-cookie');
+      if (set) cookie = set.split(';')[0];
+      const body = await response.json();
+      assert.equal(response.status, status, path + ' ' + JSON.stringify(body));
+      return body;
+    };
+  }
+  const guest = client(), player = client();
+  const { user } = await player('register', { login: 'NormalRulesTest', password: randomUUID(), profilePublic: true });
+  const progress = blankProgress();
+  progress.meta.upgrades.s_hp = 1;
+  const { revision } = await player('progress', { userId: user.id, progress, revision: 0 });
+  const start = { userId: user.id, revision, mode: 'main' };
+  await player('runs/start', { ...start, rules }, 400);
+  const oldConfig = buildStartConfig(progress.meta);
+  const issue = fixtures.prepare('INSERT INTO main_runs (id,player_id,started,rules,seed,config) VALUES (?,?,?,?,?,?)');
+  function oldTicket(seed) {
+    const runId = randomUUID();
+    issue.run(runId, user.id, now, rules, seed, JSON.stringify(oldConfig));
+    return { runId, seed, rules, config: oldConfig };
+  }
+  const existing = oldTicket(11), archived = oldTicket(42);
+  const candidate = await player('runs/start', { ...start, rules: buildMainRules });
+  assert.equal(archived.rules, rules);
+  assert.equal(candidate.rules, buildMainRules);
+  assert.equal(candidate.adminAllowed, undefined);
+  const [oldProof, archivedProof, newProof] = [existing, archived, candidate].map(play);
+  now += 1_000_000;
+  const publish = proof => player('runs/finish', { userId: user.id, mode: 'main', ...proof });
+  const accepted = await publish(oldProof);
+  assert.equal(accepted.accepted, true);
+  const oldSnapshot = await player('leaderboard');
+  assert.equal(oldSnapshot.mine.score, oldProof.outcome.score);
+  assert.deepEqual(await player('leaderboard', { board: 'archive' }), oldSnapshot);
+  assert.deepEqual(await player('leaderboard', { board: 'build' }), { top: [], mine: null });
+  const profile = board => guest('profile/public', { board, name: user.login });
+  assert.ok((await profile('archive')).profile);
+  assert.equal((await profile('build')).profile, null);
+  const newResult = await publish(newProof);
+  assert.deepEqual(newResult, { board: 'build', accepted: true, personalBest: true, worldRecord: true });
+  assert.deepEqual(await player('leaderboard'), oldSnapshot);
+  const newSnapshot = await player('leaderboard', { board: 'build' });
+  assert.equal(newSnapshot.mine.score, newProof.outcome.score);
+  assert.deepEqual(await profile('build'), await profile('archive'));
+  assert.deepEqual(Object.keys((await profile('build')).profile).sort(), ['medals','runs','title']);
+  assert.deepEqual(await guest('leaderboard', { board: 'build' }), { top: newSnapshot.top, mine: null });
+  assert.equal((await publish(archivedProof)).accepted, true);
+  assert.equal((await player('leaderboard')).mine.score, Math.max(oldProof.outcome.score, archivedProof.outcome.score));
+  assert.deepEqual(await player('leaderboard', { board: 'build' }), newSnapshot);
+  assert.deepEqual(await publish(newProof), newResult, 'retries read only their own partition');
+});

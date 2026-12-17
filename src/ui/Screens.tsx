@@ -1,3 +1,4 @@
+import { BuildSummary, buildUpgradeDescription } from './BuildMode';
 import { useEffect, type ReactNode } from 'react';
 import { Leaderboard, RankNotice } from './Leaderboard';
 import type { RankStatus } from '../ranking/client';
@@ -58,8 +59,8 @@ export function LangToggle({ lang, onChange, className = '' }: { lang: Lang; onC
 
 /* ------------------------------------------------------- */
 
-export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, status, eventCard, menuDecor, adminControl, onPlay, onShop, onLang, onGuide, onSettings }: {
-  online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode;
+export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, onPlay, onShop, onLang, onGuide, onSettings }: {
+  online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; worldRecordScore?: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode;
   profile: ReactNode;
   lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
   onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
@@ -79,7 +80,6 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
       {menuDecor}
       <div className="glass scroll-thin anim-in max-h-full w-full max-w-4xl overflow-y-auto rounded-3xl border border-cyan-400/20 p-5 shadow-[0_0_80px_rgba(56,245,224,0.12)] sm:p-8">
         {eventCard}
-        {status === 'worldRecord' && <RankNotice lang={lang} status={status} />}
         <div className="text-center">
           <div className="mb-1 font-display text-[10px] tracking-[0.35em] text-cyan-300/70">
             {t(lang, 'tagline', { n: TOTAL_TIERS })}
@@ -139,7 +139,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
         </div>
 
         {status !== 'worldRecord' && <RankNotice lang={lang} status={status} />}
-        <Leaderboard lang={lang} scores={scores} online={online} signedIn={signedIn} publicAppearance={publicAppearance} boardRevision={boardRevision} />
+        <Leaderboard lang={lang} scores={scores} online={online} signedIn={signedIn} publicAppearance={publicAppearance} boardRevision={boardRevision} worldRecordScore={worldRecordScore} />
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <div className="rounded-2xl border border-white/10 bg-black/25 p-4">
             <h3 className="font-display text-xs tracking-[0.25em] text-cyan-300/80">{t(lang, 'yourCores')}</h3>
@@ -248,6 +248,7 @@ export function LevelUpScreen({ lang, st, onPick, onReroll, onQuit }: {
         <div className="font-display text-[10px] tracking-[0.5em] text-cyan-300/70">{t(lang, 'levelN', { n: st.level })}</div>
         <h2 className="font-display title-shine text-3xl font-black sm:text-4xl">{t(lang, 'evolve')}</h2>
       </div>
+      {st.build && <div className="build-summary-inline"><BuildSummary lang={lang} build={st.build} /></div>}
       <div className="mt-4 grid w-full max-w-3xl grid-cols-1 gap-3 sm:grid-cols-3" key={st.choices.map((c) => c.key).join('|')}>
         {st.choices.map((c, i) => {
           const r = RARITY[c.def.rarity];
@@ -279,7 +280,9 @@ export function LevelUpScreen({ lang, st, onPick, onReroll, onQuit }: {
               </div>
               <div className="mt-2.5 font-display text-[9px] tracking-[0.16em] text-slate-400">{t(lang, c.def.forShape ? 'kind_mastery' : 'kind_' + c.def.kind)}</div>
               <h3 className="font-display text-lg font-bold leading-tight text-white">{upgName(lang, c.def.id, c.def.name)}</h3>
-              <p className="mt-1 flex-1 text-[13px] leading-snug text-slate-300/90">{upgDesc(lang, c.def.id, c.def.desc)}</p>
+              <p className="mt-1 flex-1 text-[13px] leading-snug text-slate-300/90">
+                {st.build ? buildUpgradeDescription(lang, c.def.id, c.def.desc) : upgDesc(lang, c.def.id, c.def.desc)}
+              </p>
               <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2 text-[10px] text-slate-500">
                 <span>{t(lang, 'lv')} {c.level}/{c.def.max}</span>
                 <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-slate-300">[{i + 1}]</span>

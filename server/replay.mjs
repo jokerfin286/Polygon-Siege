@@ -1,5 +1,5 @@
 import { Game } from '../src/game/engine.ts';
-import { adminTestRules, decodeAdminTestAction, portableMainRules, hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
+import { adminTestRules, decodeAdminTestAction, buildMainRules, buildSlotLimit, portableMainRules, hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
 import { WINTER_CRYSTAL_GOAL } from '../src/game/winterEvent.ts';
 
 const noop = () => {};
@@ -26,7 +26,7 @@ export function validProof({ ticks, actions, outcome }) {
     ['score','level','ms','kills'].every(k => Number.isSafeInteger(outcome[k]) && outcome[k] >= 0);
 }
 
-function apply(game, code, adminAllowed, tick) {
+function apply(game, code, adminAllowed, tick, rules) {
   if (code < 63 * 63 && game.phase === 'playing') game.rankedMove = move(code, game.usesPortableMath);
   else if (code === command.dash && game.phase === 'playing') game.tryDash();
   else if (code >= command.pick && code < command.reroll && game.phase === 'levelup') {
@@ -35,7 +35,11 @@ function apply(game, code, adminAllowed, tick) {
     game.pick(choice.key);
   } else if (code === command.reroll && game.phase === 'levelup' && game.rerolls > 0) game.reroll();
   else if (code === command.endless && game.phase === 'clear') game.continueEndless();
-  else {
+  else if (code >= command.replaceBuild && code < command.replaceBuild + buildSlotLimit) {
+    if (rules !== buildMainRules || game.phase !== 'playing') return false;
+    const id = game.buildCardId(code - command.replaceBuild);
+    return id !== undefined && game.replaceBuildCard(id);
+  } else {
     if (!adminAllowed) return false;
     const action = decodeAdminTestAction(code);
     return action !== null && (action.kind !== 'finish' || (tick > 0 && game.usedAdminTest)) && game.applyAdminTestAction(action);
@@ -56,7 +60,7 @@ export function replayWinter(ticket, config, proof, modifier) {
 // from the proof body. The replay still checks every tick and exact outcome.
 export function replayAdminAware(ticket, config, proof, adminAllowed, adminRules = adminTestRules) {
   const enabled = adminAllowed === true && adminRules === adminTestRules &&
-    ticket.rules === portableMainRules;
+    (ticket.rules === portableMainRules || ticket.rules === buildMainRules);
   return simulate(ticket, config, proof, false, undefined, undefined, enabled, true);
 }
 
@@ -75,7 +79,7 @@ function simulate(ticket, config, proof, winter, modifier, onMismatch, adminAllo
   let i = 0, at = Math.floor(actions[0] / radix);
   for (let tick = 0; tick <= ticks; tick++) {
     while (i < actions.length && at === tick) {
-      if (!apply(game, actions[i++] % radix, adminAllowed, tick)) return fail('unexpected-action', tick);
+      if (!apply(game, actions[i++] % radix, adminAllowed, tick, ticket.rules)) return fail('unexpected-action', tick);
       if (i < actions.length) at += Math.floor(actions[i] / radix);
     }
     if (tick === ticks) break;

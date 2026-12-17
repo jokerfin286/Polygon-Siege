@@ -1,3 +1,4 @@
+import { buildUpgradeNote } from './BuildMode';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ENEMIES, EXPANSION_UPGRADES, SHAPES, SHAPE_ORDER, UPGRADES, shapeVertices, type EnemyDef, type UpgDef } from '../game/defs';
 import { t, enemyName, enemyTactic, shapeName, upgName, upgDesc, type Lang } from '../i18n';
@@ -81,7 +82,8 @@ export function FieldGuide({ lang, onClose }: { lang: Lang; onClose: () => void 
         color: enemy.color, sides: enemy.sides, enemy,
       })).filter((entry) => `${entry.name} ${entry.desc}`.toLocaleLowerCase().includes(search));
     }
-    return EXPANSION_UPGRADES.filter((u) => Boolean(u.forShape) === (tab === 'masteries'))
+    const catalog = tab === 'upgrades' ? [...UPGRADES.filter(u => u.id === 'mine'), ...EXPANSION_UPGRADES] : EXPANSION_UPGRADES;
+    return catalog.filter((u) => Boolean(u.forShape) === (tab === 'masteries'))
       .filter((u) => shape === 'all' || !u.forShape || u.forShape === shape)
       .map((upgrade) => ({
         id: upgrade.id, name: upgName(lang, upgrade.id, upgrade.name), desc: upgDesc(lang, upgrade.id, upgrade.desc),
@@ -141,6 +143,7 @@ export function FieldGuide({ lang, onClose }: { lang: Lang; onClose: () => void 
               </div>
             </div>
             <p className="mt-3 text-sm leading-relaxed text-slate-300">{active.desc}</p>
+            {active.id === 'mine' && <p className="mt-2 text-xs leading-relaxed text-cyan-200">{buildUpgradeNote(lang, active.id)}</p>}
             {active.upgrade && <>
               <p className="mt-3 text-xs text-slate-500">{t(lang, 'guideTiers', { n: active.upgrade.max })} / {t(lang, 'rarity_' + active.upgrade.rarity)}</p>
               <p className="mt-2 text-xs" style={{ color: active.color }}>{t(lang, active.upgrade.forShape ? 'guideShapeOnly' : 'guideEveryShape')}</p>

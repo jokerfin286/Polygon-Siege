@@ -14,7 +14,7 @@ import { projectPublicProfile } from '../server/public-profile.mjs';
 import { buildStartConfig, newMeta, PRESTIGE_LOADOUT } from '../src/game/meta.ts';
 import { blankProgress } from '../src/account/progress.ts';
 import { migrationRoute, importProgress, pages, transferUrl } from '../src/account/migration.ts';
-import { RunLog, command, radix, legacyMainRules, rules } from '../src/ranking/run.ts';
+import { RunLog, command, radix, buildMainRules, legacyMainRules, rules } from '../src/ranking/run.ts';
 import { startRanked, Submissions } from '../src/ranking/client.ts';
 import { CloudSave } from '../src/account/sync.ts';
 
@@ -92,8 +92,8 @@ test('Main game only, two devices, lost receipt, lower score, private data and r
   old.best = 13_000_000;
   old.meta.rerollStock = 1;
   await first('progress', { userId: user.id, progress: old, revision: 0 });
-  assert.deepEqual(await first('leaderboard'), { top: [], mine: null });
-  const start = { userId: user.id, revision: 1, mode: 'main', rules };
+  assert.deepEqual(await first('leaderboard', { board: 'build' }), { top: [], mine: null });
+  const start = { userId: user.id, revision: 1, mode: 'main', rules: buildMainRules };
   await guest('runs/start', start, 401);
   await first('runs/start', { ...start, mode: 'holiday' }, 400);
   await first('runs/start', { ...start, revision: 0 }, 400);
@@ -108,24 +108,24 @@ test('Main game only, two devices, lost receipt, lower score, private data and r
   await second('runs/finish', { ...runs[0], mode: 'holiday' }, 400);
   const [best, duplicate] = await Promise.all([first('runs/finish', runs[0]), second('runs/finish', runs[0])]);
   assert.deepEqual(best, duplicate);
-  assert.deepEqual(best, { accepted: true, personalBest: true, worldRecord: true });
+  assert.deepEqual(best, { board: 'build', accepted: true, personalBest: true, worldRecord: true });
   assert.deepEqual(await second('runs/finish', runs[0]), best);
-  assert.deepEqual(await second('runs/finish', runs[1]), { accepted: true, personalBest: false, worldRecord: false });
+  assert.deepEqual(await second('runs/finish', runs[1]), { board: 'build', accepted: true, personalBest: false, worldRecord: false });
   const third = await first('runs/start', start);
   const forged = play(third).proof;
   forged.outcome.score += 999;
   now += 900_000;
-  assert.deepEqual(await first('runs/finish', { ...start, ...forged }), { accepted: false, personalBest: false, worldRecord: false });
-  const board = await second('leaderboard');
+  assert.deepEqual(await first('runs/finish', { ...start, ...forged }), { board: 'build', accepted: false, personalBest: false, worldRecord: false });
+  const board = await second('leaderboard', { board: 'build' });
   assert.equal(board.top.length, 1);
   const { score, shape, level, ms } = runs[0].outcome;
   assert.deepEqual(board.mine, { name: credentials.login, score, shape, level, ms, rank: 1 });
   assert.deepEqual(board.top[0], board.mine);
   assert.deepEqual(Object.keys(board.top[0]).sort(), ['level', 'ms', 'name', 'rank', 'score', 'shape']);
-  const peek = { userId: user.id, login: user.login };
+  const peek = { board: 'build', userId: user.id, login: user.login };
   assert.deepEqual(await guest('leaderboard', peek), { top: board.top, mine: null });
   assert.deepEqual(await other('leaderboard', peek), { top: board.top, mine: null });
-  assert.deepEqual(await second('leaderboard', { userId: otherUser.id, login: otherUser.login }), board);
+  assert.deepEqual(await second('leaderboard', { board: 'build', userId: otherUser.id, login: otherUser.login }), board);
   assert.equal((await first('session')).progress.best, old.best);
   const check = spawnSync(process.execPath, ['server/review.mjs', credentials.login], {
     encoding: 'utf8', env: { ...process.env, POLYGON_DB: database, RAILWAY_PROJECT_ID: '', RAILWAY_SERVICE_ID: '' },
@@ -143,9 +143,7 @@ test('Only a strictly higher verified result sets a world record; an earned rece
   addPlayer.run('b', 'PilotB', 'pilotb');
   let now = Date.now();
   const ranks = ranking(db, () => now);
-  const start = { mode: 'main', rules, revision: 1 };
-  const progress = blankProgress();
-  progress.meta.rerollStock = 1;
+  const issueLegacy = db.prepare('INSERT INTO main_runs (id,player_id,started,rules,seed,config) VALUES (?,?,?,?,?,?)');
   const samples = [11, 42, 99, 333, 809].map(seed => {
     const { result } = play({ runId: randomUUID(), seed, rules });
     return { seed, score: result.score };
@@ -153,10 +151,9 @@ test('Only a strictly higher verified result sets a world record; an earned rece
   const low = samples[0], mid = samples.find(n => n.score > low.score), high = samples.at(-1);
   assert.ok(mid && high.score > mid.score);
   function proof(id, seed) {
-    const ticket = ranks.start({ user: { id }, revision: 1, progress }, start);
-    // Fix only the seed in this isolated test, then play and replay normally.
-    db.prepare('UPDATE main_runs SET seed=? WHERE id=?').run(seed, ticket.runId);
-    return { mode: 'main', ...play({ ...ticket, seed }).proof };
+    const ticket = { runId: randomUUID(), seed, rules };
+    issueLegacy.run(ticket.runId, id, now, rules, seed, JSON.stringify(config));
+    return { mode: 'main', ...play(ticket).proof };
   }
   const first = proof('a', low.seed), tie = proof('b', low.seed);
   const better = proof('b', mid.seed), highest = proof('a', high.seed);
@@ -199,7 +196,8 @@ test('An already issued v1 ticket still finishes under its original rules', asyn
     { accepted: true, personalBest: true, worldRecord: true });
   assert.equal(ranks.board('legacy').mine.score, proof.outcome.score);
   assert.deepEqual(ranks.start(account, { mode: 'main', rules: legacyMainRules, revision: 1 }), { error: 'badRun' });
-  assert.equal(ranks.start(account, { mode: 'main', rules, revision: 1 }).rules, rules);
+  assert.deepEqual(ranks.start(account, { mode: 'main', rules, revision: 1 }), { error: 'badRun' });
+  assert.equal(ranks.start(account, { mode: 'main', rules: buildMainRules, revision: 1 }).rules, buildMainRules);
 });
 
 test('Shared places, exactly 100 entries and pinned own place below the cut', () => {
@@ -266,7 +264,7 @@ test('A checkpoint and a queued finish survive a reload and retry only for the s
     const body = JSON.parse(init.body);
     assert.deepEqual(body, { ...proof, mode: 'main', userId: 'one' });
     calls++;
-    return Response.json({ accepted: true, personalBest: true, worldRecord: false });
+    return Response.json({ board: 'build', accepted: true, personalBest: true, worldRecord: false });
   };
   await player('two').retry();
   assert.equal(calls, 0);
@@ -285,12 +283,13 @@ test('Client distinguishes world record receipts and keeps every status tied to 
   const original = globalThis.fetch;
   t.after(() => { globalThis.fetch = original; delete globalThis.localStorage; });
   const receipts = [
-    { accepted: true, personalBest: false, worldRecord: true },
-    { accepted: true, personalBest: true, worldRecord: false },
-    { accepted: true, personalBest: false, worldRecord: false },
-    { accepted: false, personalBest: false, worldRecord: false },
+    { board: 'build', accepted: true, personalBest: true, worldRecord: true },
+    { board: 'build', accepted: true, personalBest: true, worldRecord: false },
+    { board: 'build', accepted: true, personalBest: false, worldRecord: false },
+    { board: 'build', accepted: false, personalBest: false, worldRecord: false },
+    { accepted: true, personalBest: true, worldRecord: true },
   ];
-  const expected = ['worldRecord', 'best', 'verified', 'rejected'];
+  const expected = ['worldRecord', 'best', 'verified', 'rejected', 'verified'];
   const runIds = receipts.map(() => randomUUID());
   runIds.forEach((runId, i) => values.set('polygon-siege-finish-v1:player:' + runId, JSON.stringify({
     runId, ticks: 100 + i, actions: [], outcome: { score: 100 + i },
@@ -312,7 +311,7 @@ test('Ranked start flushes queued progress and binds the immutable server loadou
   const user = { id: 'ranked-player', login: 'Racer' };
   const blank = blankProgress();
   const paid = { ...blank, meta: { ...blank.meta, upgrades: { s_hp: 2 }, rerollStock: 1 } };
-  const ticket = { runId: randomUUID(), seed: 11, rules };
+  const ticket = { runId: randomUUID(), seed: 11, rules: buildMainRules };
   const account = { user, revision: 1, updatedAt: 0, progress: blank };
   let release;
   const wait = new Promise(resolve => { release = resolve; });
@@ -330,7 +329,7 @@ test('Ranked start flushes queued progress and binds the immutable server loadou
   globalThis.fetch = async (url, init) => {
     requests++;
     assert.equal(url, '/api/runs/start');
-    assert.deepEqual(JSON.parse(init.body), { userId: user.id, mode: 'main', rules, revision: 2, loadout: PRESTIGE_LOADOUT });
+    assert.deepEqual(JSON.parse(init.body), { userId: user.id, mode: 'main', rules: buildMainRules, revision: 2, loadout: PRESTIGE_LOADOUT });
     // The local view may change by the time the start response arrives.
     cloud.progress = blank;
     return Response.json(authoritative ? { ...ticket, config } : ticket);
@@ -345,8 +344,7 @@ test('Ranked start flushes queued progress and binds the immutable server loadou
 
   authoritative = false;
   cloud.progress = paid;
-  const legacy = await startRanked(cloud);
-  assert.deepEqual(legacy, locked);
+  await assert.rejects(startRanked(cloud), /Invalid ticket/);
   assert.equal(requests, 2);
 });
 
@@ -394,7 +392,7 @@ test('Ranking waits for an unambiguous receipt, preserving queued proof across r
   await retry.retry();
   assert.deepEqual(statuses.splice(0), ['pending', 'retry']);
   assert.ok(values.size > 0);
-  receipt = { accepted: true, personalBest: true, worldRecord: true };
+  receipt = { board: 'build', accepted: true, personalBest: true, worldRecord: true };
   await retry.retry();
   assert.deepEqual(statuses, ['pending', 'worldRecord']);
   assert.equal(values.size, 0);

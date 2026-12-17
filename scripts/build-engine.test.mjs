@@ -1,0 +1,205 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { headlessGame } from '../server/replay.mjs';
+import { BOSS_IDS, UPGRADES } from '../src/game/defs.ts';
+import { WINTER_BOSS } from '../src/game/winterEvent.ts';
+import { buildStartConfig, newMeta } from '../src/game/meta.ts';
+import { buildMainRules, portableMainRules, RunLog } from '../src/ranking/run.ts';
+
+const ticket = { runId: 'local-build-mechanics', seed: 1361, rules: buildMainRules };
+const defs = new Map(UPGRADES.map(d => [d.id, d]));
+const cards = ['dmg', 'rate', 'hp', 'spd', 'pspd', 'crit'];
+function setup(run = ticket, winter = false, guestBuild = false, tweaks = {}) {
+  const g = headlessGame();
+  let state;
+  g.onState = v => { state = v; };
+  const config = buildStartConfig(newMeta());
+  g.applyMeta({ ...config, mods: tweaks });
+  g.reset(run, winter, undefined, guestBuild);
+  return [g, () => { g.push(); return state; }];
+}
+function add(g, ...ids) { for (const id of ids) g.applyUpgrade(defs.get(id)); }
+function killAt(g, id, x, y) {
+  const e = g.spawnEnemy(id, x, y, 1);
+  assert.ok(e);
+  g.killEnemy(e); // Local engine fixture: exercise the exact death handler, never a remote run.
+  return { x: e.x, y: e.y };
+}
+
+test('Six distinct cards, ranks remain selectable, shape and weapon stay outside the limit', () => {
+  const [g, state] = setup();
+  add(g, ...cards, 'dmg');
+  assert.equal(g.owned.dmg, 2);
+  assert.deepEqual(state().build.slots.map(s => [s.id, s.rank]), cards.map((id, i) => [id, i === 0 ? 2 : 1]));
+  const available = g.availableChoices();
+  assert.ok(available.some(c => c.def.id === 'dmg' && c.level === 3));
+  assert.ok(available.some(c => c.def.kind === 'shape'));
+  assert.ok(available.some(c => c.def.id === 'wslot'));
+  assert.ok(available.every(c => c.level > 1 || ['shape', 'weapon'].includes(c.def.kind) || c.def.id === 'wslot'));
+  assert.ok(!available.some(c => c.def.kind === 'weapon'));
+  add(g, 'wslot');
+  assert.ok(g.availableChoices().some(c => c.def.kind === 'weapon'));
+  add(g, 'armor', 'w_laser', 'shape_square');
+  assert.equal(g.owned.armor, undefined);
+  assert.equal(g.shapeId, 'square');
+  assert.ok(g.weapons.includes('laser'));
+  assert.equal(state().build.slots.length, 6);
+});
+
+test('Actual boss death places a physical token; collision collects it; only one is retained into Endless', () => {
+  const [g, state] = setup();
+  const log = new RunLog(ticket);
+  add(g, 'dmg');
+  killAt(g, 'ecircle', g.px + 80, g.py);
+  assert.equal(g.buildTokenDrop, null);
+  const position = killAt(g, BOSS_IDS[0], g.px + 110, g.py);
+  assert.deepEqual(g.buildTokenDrop, position);
+  killAt(g, BOSS_IDS[1], g.px + 200, g.py);
+  assert.deepEqual(g.buildTokenDrop, position);
+  assert.equal(state().build.token, false);
+  assert.equal(g.replaceBuildCard('dmg'), false);
+  for (const p of g.pickups) p.active = false;
+  g.spawnT = g.bossT = 100;
+  g.keys.add('d');
+  for (let i = 0; i < 80 && g.buildTokenDrop; i++) log.frame(g, 1 / 60);
+  g.keys.clear();
+  assert.equal(g.buildTokenDrop, null);
+  assert.equal(state().build.token, true);
+  assert.equal(state().build.canReplace, true);
+  g.endless = true;
+  killAt(g, BOSS_IDS[0], g.px + 90, g.py);
+  assert.equal(g.buildTokenDrop, null, 'holding the first token prevents a second drop');
+  assert.equal(g.replaceBuildCard('dmg'), true);
+  assert.notEqual(g.buildCardId(0), 'dmg');
+  const next = killAt(g, BOSS_IDS[0], g.px + 110, g.py);
+  assert.deepEqual(g.buildTokenDrop, next, 'an actual repeated Endless boss kill may award another token');
+});
+
+test('Replacement is deterministic, uses one token, preserves slot order and permanent Armory stats', () => {
+  const make = () => {
+    const [g, state] = setup(ticket, false, false, { dmg: .24 });
+    add(g, ...cards, 'dmg', 'dmg');
+    killAt(g, BOSS_IDS[0], g.px, g.py);
+    g.updateBuildTokenDrop();
+    assert.ok(Math.abs(g.stats.dmg - 1.72) < 1e-10);
+    assert.equal(g.replaceBuildCard('not-in-slots'), false);
+    g.phase = 'levelup';
+    assert.equal(g.replaceBuildCard('dmg'), false);
+    g.phase = 'playing';
+    assert.equal(state().build.token, true);
+    assert.ok(g.replaceBuildCard('dmg'));
+    const next = g.buildCardId(0);
+    assert.notEqual(next, 'dmg');
+    assert.ok(!cards.includes(next));
+    assert.deepEqual(state().build.slots.map(s => s.id), [next, ...cards.slice(1)]);
+    assert.equal(g.owned[next], 1);
+    assert.equal(g.owned.dmg, undefined);
+    assert.equal(g.mods.dmg, .24);
+    assert.equal(g.stats.dmg, 1.24);
+    assert.equal(g.replaceBuildCard(next), false);
+    return next;
+  };
+  assert.equal(make(), make());
+});
+
+test('Removing a temporary build card cleans up its own summons without removing another card’s objects', () => {
+  const [g] = setup();
+  add(g, 'mine', 'bombdrop', 'drone');
+  g.updateHelpers(1 / 60);
+  g.dropMine(g.px, g.py);
+  g.dropMine(g.px, g.py, .5, 'bombdrop');
+  killAt(g, BOSS_IDS[0], g.px, g.py);
+  g.updateBuildTokenDrop();
+  assert.ok(g.replaceBuildCard('mine'));
+  assert.equal(g.mines.filter(m => m.active && m.source === 'mine').length, 0);
+  assert.equal(g.mines.filter(m => m.active && m.source === 'bombdrop').length, 1);
+  assert.ok(g.helpers.some(h => h.active && h.kind === 1));
+  assert.equal(g.mods.mine, undefined);
+  killAt(g, BOSS_IDS[0], g.px, g.py);
+  g.updateBuildTokenDrop();
+  assert.ok(g.replaceBuildCard('drone'));
+  assert.ok(!g.helpers.some(h => h.active && h.kind === 1));
+  assert.equal(g.mods.drone, undefined);
+});
+
+test('Replacement neither offers a card that depends on the outgoing Dash nor leaves Dash active', () => {
+  const [g] = setup();
+  add(g, 'dash');
+  g.dashT = 0.1;
+  g.dashCd = 0.8;
+  assert.ok(g.availableChoices().some(c => c.def.id === 'dashWake'));
+  const eligible = g.availableChoices('dash');
+  assert.ok(eligible.length);
+  assert.ok(eligible.every(c => c.def.req !== 'dash'));
+  killAt(g, BOSS_IDS[0], g.px, g.py);
+  g.updateBuildTokenDrop();
+  assert.ok(g.replaceBuildCard('dash'));
+  assert.equal(g.hasDash, false);
+  assert.equal(g.dashT, 0);
+  assert.equal(g.dashCd, 0);
+});
+
+test('Maxed full build and a depleted choice pool do not trap the game on an empty level', () => {
+  const [g] = setup();
+  add(g, ...cards);
+  g.pool = g.pool.filter(c => c.def.id === 'dmg' && c.level === 2);
+  g.pendingLevels = 2;
+  g.phase = 'levelup';
+  g.rollChoices();
+  g.pick('dmg:2');
+  assert.equal(g.phase, 'playing');
+  assert.equal(g.pendingLevels, 0);
+  assert.equal(g.choices.length, 0);
+  assert.equal(g.score, 0);
+});
+
+test('Old ranked, winter and unselected guest runs have no build state; explicit ordinary guest works', () => {
+  for (const [runTicket, winter, guestFlag] of [[{ ...ticket, rules: portableMainRules }, false, false], [ticket, true, true], [null, false, false]]) {
+    const [g, state] = setup(runTicket, winter, guestFlag);
+    add(g, ...cards, 'armor');
+    assert.equal(g.owned.armor, 1);
+    assert.equal(state().build, null);
+    killAt(g, winter ? WINTER_BOSS.id : BOSS_IDS[0], g.px, g.py);
+    assert.equal(g.buildTokenDrop, null);
+  }
+  const [guest, state] = setup(null, false, true);
+  add(guest, ...cards, 'armor');
+  assert.equal(guest.owned.armor, undefined);
+  assert.equal(state().build.limit, 6);
+});
+
+test('An empty level earns no synthetic score with build rules; classic still gets its historical bonus', () => {
+  for (const [rules, extra] of [[buildMainRules, 0], [portableMainRules, 250]]) {
+    const [g] = setup({ ...ticket, rules });
+    g.pool = [];
+    g.levelUp();
+    assert.equal(g.phase, 'playing');
+    assert.equal(g.score, extra);
+  }
+});
+
+test('Mine Layer rank four lays more mines on the same route only under build rules', () => {
+  const follow = (rules, rank) => {
+    const run = { ...ticket, rules };
+    const [g] = setup(run);
+    const log = new RunLog(run);
+    g.spawnT = g.bossT = 100;
+    add(g, ...Array(rank).fill('mine'));
+    const times = [];
+    const drop = g.dropMine.bind(g);
+    g.dropMine = (...args) => { times.push(g.elapsed); drop(...args); };
+    g.keys.add('d');
+    for (let i = 0; i < 180; i++) log.frame(g, 1 / 60);
+    return times;
+  };
+  const old1 = follow(portableMainRules, 1), old4 = follow(portableMainRules, 4);
+  const next1 = follow(buildMainRules, 1), next4 = follow(buildMainRules, 4);
+  assert.deepEqual(old1, old4);
+  assert.deepEqual(old1, next1, 'rank one stays the same');
+  assert.ok(next4.length > next1.length);
+  assert.ok(closeEnough(next1[1] - next1[0], .7));
+  assert.ok(closeEnough(next4[1] - next4[0], .52));
+});
+function closeEnough(value, expected) {
+  return Math.abs(value - expected) < 1 / 60 + 1e-8;
+}

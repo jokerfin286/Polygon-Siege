@@ -1,6 +1,6 @@
 import type { AppearanceKind } from '../game/meta.ts';
 import { RESET_UNLOCK_TERMS, type PrestigeAction } from '../game/prestige.ts';
-import { MAX_ADMIN_CREDIT, isCosmeticTitle, readProgress, type Account, type AccountAdmin, type AdminJournalEntry, type CosmeticTitle, type Progress } from './progress.ts';
+import { MAX_ADMIN_CREDIT, isCosmeticTitle, readProgress, type Account, type AccountAdmin, type AdminRankRecord, type AdminRankingBoard, type AdminJournalEntry, type CosmeticTitle, type Progress } from './progress.ts';
 
 export class AccountError extends Error {
   code: string;
@@ -23,14 +23,22 @@ export interface Credentials {
   profilePublic?: boolean;
 }
 
-function readAdmin(value: unknown): AccountAdmin | undefined {
+function readRankRecord(value: unknown): AdminRankRecord | undefined {
   if (!value || typeof value !== 'object') return undefined;
-  const { enabled, recent, testScore, officialScore, testVersion } = value as AccountAdmin;
+  const { testScore, officialScore, testVersion } = value as AdminRankRecord;
   const validScore = (score: number | null) => score === null || (Number.isSafeInteger(score) && score >= 0);
-  if (typeof enabled !== 'boolean' || !Array.isArray(recent) || recent.length > 12 ||
-      !validScore(testScore) || !validScore(officialScore) ||
+  if (!validScore(testScore) || !validScore(officialScore) ||
       (testScore === null ? testVersion !== null :
         typeof testVersion !== 'string' || !/^[a-z0-9._~-]{16,128}$/i.test(testVersion))) return undefined;
+  return { testScore, officialScore, testVersion };
+}
+
+function readAdmin(value: unknown): AccountAdmin | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { enabled, recent, archive: rawArchive } = value as AccountAdmin;
+  const scores = readRankRecord(value);
+  const archive = readRankRecord(rawArchive);
+  if (!scores || typeof enabled !== 'boolean' || !Array.isArray(recent) || recent.length > 12) return undefined;
   const entries: AdminJournalEntry[] = [];
   for (const item of recent) {
     if (!item || !Number.isSafeInteger(item.at) || item.at < 0 ||
@@ -40,7 +48,7 @@ function readAdmin(value: unknown): AccountAdmin | undefined {
       entries.push({ kind: item.kind, at: item.at, amount: item.amount });
     } else entries.push({ kind: item.kind, at: item.at });
   }
-  return { enabled, recent: entries, testScore, officialScore, testVersion };
+  return { enabled, recent: entries, ...scores, ...(archive?.testVersion ? { archive } : {}) };
 }
 
 export function checkAccount(data: Account): Account {
@@ -108,8 +116,10 @@ export const api = {
   async adminCredit(userId: string, revision: number, amount: number, requestId: string) {
     return checkAccount(await request('profile/admin/coins', { userId, revision, amount, requestId }));
   },
-  async adminRemoveTest(userId: string, testVersion: string, requestId: string) {
-    return checkAccount(await request('profile/admin/remove-test', { userId, testVersion, requestId }));
+  async adminRemoveTest(userId: string, testVersion: string, requestId: string, board: AdminRankingBoard = 'build') {
+    return checkAccount(await request('profile/admin/remove-test', {
+      userId, testVersion, requestId, ...(board === 'archive' ? { board } : {}),
+    }));
   },
   async logout(userId: string) { await request('logout', { userId }); },
 };

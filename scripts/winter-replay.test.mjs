@@ -8,7 +8,7 @@ import crypto, { randomUUID } from 'node:crypto';
 import { syncBuiltinESMExports } from 'node:module';
 import { createApi } from '../server/api.mjs';
 import { headlessGame, replayWinter } from '../server/replay.mjs';
-import { RunLog, command, hz, rules } from '../src/ranking/run.ts';
+import { RunLog, command, hz, buildMainRules } from '../src/ranking/run.ts';
 import { blankProgress } from '../src/account/progress.ts';
 import {
   WINTER_OPENS, WINTER_CLOSES, WINTER_RULES, WINTER_REWARDS, WINTER_CRYSTAL_GOAL, WINTER_SECONDS,
@@ -194,7 +194,7 @@ test('Winter replay rewards follow real results, owner, UTC ticket, repeat recei
   assert.deepEqual(await guest('leaderboard'),{top:[],mine:null},'Verified winter runs must not populate ranked main-game records');
   assert.equal(restored.progress.best,saved.progress.best,'Winter runs must not replace the ordinary personal record');
   assert.deepEqual(restored.progress.scores,saved.progress.scores);
-  const main={userId:a.user.id,mode:'main',rules,revision:restored.revision};
+  const main={userId:a.user.id,mode:'main',rules:buildMainRules,revision:restored.revision};
   fixedSeed=null;
   const ordinary=await writer('runs/start',main);
   const normal=play(ordinary,false,false);

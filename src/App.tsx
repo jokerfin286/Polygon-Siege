@@ -6,7 +6,8 @@ import { render } from './game/render';
 import { BOSS_IDS, ENEMIES } from './game/defs';
 import { AdminPausePanel, type AdminPauseState } from './ui/AdminPausePanel';
 import { AdminMenu } from './ui/AdminMenu';
-import { MAX_ADMIN_CREDIT } from './account/progress';
+import { BuildHud, BuildReplacementDialog } from './ui/BuildMode';
+import { MAX_ADMIN_CREDIT, type AdminRankingBoard } from './account/progress';
 import { sfx } from './game/sfx';
 import {
   loadScores, loadMuted, saveMuted, loadBest, loadShakeEnabled, saveShakeEnabled,
@@ -41,6 +42,7 @@ function equipRenderMotifs(g: Game, meta: Meta) {
 }
 
 const INITIAL: PublicState = {
+  build: null,
   winterCrystals: 0, winterCrystalGoal: WINTER_CRYSTAL_GOAL, winterBossDefeated: false,
   winterBossesDefeated: 0, winterBossIndex: 0, winterBossPhase: 0,
   phase: 'menu', score: 0, best: 0, level: 1, kills: 0, time: 0, hp: 100, maxHp: 100,
@@ -91,6 +93,10 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [rankStatus, setRankStatus] = useState<RankStatus | null>(null);
   const [adminActionFailed, setAdminActionFailed] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [buildOpen, setBuildOpen] = useState(false);
+  const buildOpenRef = useRef(false);
+  const buildTrigger = useRef<HTMLButtonElement>(null);
+  const buildReturnFocus = useCallback(() => buildTrigger.current, []);
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const [adminPreferenceBusy, setAdminPreferenceBusy] = useState(false);
   const [adminPreferenceError, setAdminPreferenceError] = useState(false);
@@ -105,13 +111,13 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [adminFocusRoll, setAdminFocusRoll] = useState(false);
   const [adminSelectedBoss, setAdminSelectedBoss] = useState<string | null>(null);
   const getAdminButton = useCallback(() => adminButton.current, []);
-  const [menuWorldRecord, setMenuWorldRecord] = useState(false);
+  const [menuWorldRecord, setMenuWorldRecord] = useState<number>();
   const [boardRevision, setBoardRevision] = useState(0);
-  const [submissions] = useState(() => cloud ? new Submissions(cloud.user.id, (status, runId) => {
+  const [submissions] = useState(() => cloud ? new Submissions(cloud.user.id, (status, runId, context) => {
     // Background retries may confirm a record after a different run has started.
     // Keep that news on the menu without attributing it to the current result.
-    if (status === 'worldRecord') setMenuWorldRecord(true);
-    if (status === 'best' || status === 'worldRecord' || status === 'adminPublished') setBoardRevision(value => value + 1);
+    if (status === 'worldRecord' && context?.board === 'build') setMenuWorldRecord(context.score);
+    if (status === 'best' || status === 'worldRecord' || status === 'adminPublished' || status === 'verified') setBoardRevision(value => value + 1);
     if (!currentRankedRun.current || currentRankedRun.current === runId)
       setRankStatus(status === 'rejected' && adminResultRun.current === runId ? 'adminUnverified' : status);
   }, cloud.resetGeneration) : null);
@@ -188,7 +194,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [guideOpen, setGuideOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const overlayRef = useRef(false);
-  overlayRef.current = adminOpen || adminMenuOpen || choosingMode || shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
+  overlayRef.current = buildOpen || adminOpen || adminMenuOpen || choosingMode || shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
   const [lang, setLang] = useState<Lang>(() => loadLang());
   const metaRef = useRef<Meta>(meta);
   metaRef.current = meta;
@@ -201,7 +207,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     const nextScore = cloud?.progress?.scores ?? loadScores();
     const nextBest = cloud?.progress?.best ?? loadBest();
     setScores(nextScore); setBest(nextBest); setBestCache(nextBest);
-    setRecovered(null); setHighlight(-1); setRankStatus(null); setMenuWorldRecord(false);
+    setRecovered(null); setHighlight(-1); setRankStatus(null); setMenuWorldRecord(undefined);
     setBoardRevision(value => value + 1);
     metaRef.current = latest;
     setMeta(latest);
@@ -375,8 +381,10 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       // the player resumes or leaves the interrupted run.
       if (!failed || g.phase === 'playing' || g.phase === 'menu') {
         try {
-          if (log.current) log.current.frame(g, dt);
-          else g.frame(dt);
+          if (!buildOpenRef.current) {
+            if (log.current) log.current.frame(g, dt);
+            else g.frame(dt);
+          }
           render(g, t / 1000);
           if (failed) { failed = false; setInterrupted(false); }
         } catch (error) {
@@ -407,7 +415,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
     /* ---- keyboard ---- */
     const kd = (e: KeyboardEvent) => {
-      if (overlayRef.current || (e.target instanceof Element && e.target.closest('[data-admin-hud]'))) return;
+      if (overlayRef.current || (e.target instanceof Element && e.target.closest('[data-admin-hud], [data-build-hud]'))) return;
       const physical: Record<string, string> = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd', KeyP: 'p', KeyM: 'm' };
       const k = physical[e.code] || e.key.toLowerCase();
       if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
@@ -432,7 +440,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
     const pd = (e: PointerEvent) => {
-      if (g.phase !== 'playing') return;
+      if (g.phase !== 'playing' || buildOpenRef.current) return;
       if (ptrId.current !== null) return;
       ptrId.current = e.pointerId;
       const p = local(e);
@@ -550,7 +558,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (!winter) {
       currentRankedRun.current = ticket?.runId ?? null;
       setRankStatus(null);
-      setMenuWorldRecord(false);
+      setMenuWorldRecord(undefined);
     }
     setHighlight(-1);
     setRecovered(null);
@@ -564,7 +572,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     setRunModifier(winterSeed?.modifier);
     const loadout = winter ? buildWinterStartConfig() : ticket?.config ?? buildStartConfig(metaRef.current);
     g.applyMeta(withWinterAppearance(loadout, metaRef.current));
-    g.reset(runTicket, winter, winterSeed?.modifier);
+    g.reset(runTicket, winter, winterSeed?.modifier, !winter && !runTicket);
     if (document.hidden) g.pause();
   }, [cloud, winterAvailable, shownDay, shownModifier]);
   const chooseMode = useCallback(() => {
@@ -703,7 +711,37 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     const g = gameRef.current;
     if (g?.phase === 'levelup' && g.rerolls > 0) { log.current?.record(command.reroll); g.reroll(); }
   }, []);
-  const dash = useCallback(() => { gameRef.current?.tryDash(); }, []);
+  const dash = useCallback(() => {
+    if (!buildOpenRef.current) gameRef.current?.tryDash();
+  }, []);
+
+  const openBuild = useCallback(() => {
+    const g = gameRef.current;
+    if (g?.phase !== 'playing' || !st.build?.canReplace || overlayRef.current || buildOpenRef.current) return;
+    clearAdminInput();
+    buildOpenRef.current = true;
+    overlayRef.current = true;
+    setBuildOpen(true);
+  }, [clearAdminInput, st.build?.canReplace]);
+
+  const closeBuild = useCallback(() => {
+    clearAdminInput();
+    buildOpenRef.current = false;
+    setBuildOpen(false);
+  }, [clearAdminInput]);
+
+  const replaceBuild = useCallback((id: string) => {
+    const g = gameRef.current;
+    if (!buildOpenRef.current || g?.phase !== 'playing') return false;
+    const run = log.current;
+    const changed = run ? run.replaceBuild(g, id) : g.replaceBuildCard(id);
+    if (changed) closeBuild();
+    return changed;
+  }, [closeBuild]);
+
+  useEffect(() => {
+    if (buildOpen && (st.phase !== 'playing' || !st.build?.token)) closeBuild();
+  }, [buildOpen, st.phase, st.build?.token, closeBuild]);
 
   const openAdmin = useCallback(() => {
     const g = gameRef.current;
@@ -768,7 +806,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     } finally { setAdminPreferenceBusy(false); }
   }, [cloud, adminPreferenceBusy]);
 
-  const performAdminMenuAction = async (value: number | string) => {
+  const performAdminMenuAction = async (value: number | string, board: AdminRankingBoard = 'build') => {
     if (!cloud?.admin?.enabled || adminMenuBusy) return;
     const credit = typeof value === 'number';
     setAdminMenuBusy(true);
@@ -776,7 +814,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     try {
       if (credit) await cloud.adminCredit(value);
       else {
-        await cloud.adminRemoveTest(value);
+        await cloud.adminRemoveTest(value, board);
         setBoardRevision(n => n + 1);
       }
       setAdminMenuMessage({ text: lang === 'ru'
@@ -878,11 +916,15 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
       {winterRun && st.phase === 'playing' && <div className="pointer-events-none absolute inset-x-0 top-2 z-20 text-center"><WinterTimer lang={lang} elapsed={st.time} crystals={st.winterCrystals} goal={st.winterCrystalGoal}
         modifier={runModifier} bossesDefeated={st.winterBossesDefeated} bossIndex={st.winterBossIndex} phase={st.winterBossPhase} /></div>}
+      {st.phase === 'playing' && st.build && <BuildHud lang={lang} build={st.build} open={buildOpen}
+        triggerRef={buildTrigger} onOpen={openBuild} />}
+      {buildOpen && st.phase === 'playing' && st.build && <BuildReplacementDialog lang={lang} build={st.build}
+        onClose={closeBuild} onReplace={replaceBuild} returnFocus={buildReturnFocus} />}
       {st.phase === 'playing' && <DashButton onPress={dash} ringRef={dashRing} fillRef={dashFill} />}
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (
         <StartScreen lang={lang} best={best} scores={scores} coins={meta.coins} recovered={recovered}
-          online={available} signedIn={!!cloud} publicAppearance={publicAppearance} boardRevision={boardRevision} status={menuWorldRecord ? 'worldRecord' : rankStatus}
+          online={available} signedIn={!!cloud} publicAppearance={publicAppearance} boardRevision={boardRevision} status={rankStatus} worldRecordScore={menuWorldRecord}
           adminControl={adminAccount?.enabled && <button type="button" ref={mainAdminButton} onClick={openAdminMenu}
             className="min-h-11 rounded-xl border border-cyan-300/40 bg-cyan-300/10 px-4 py-2.5 text-xs font-bold text-cyan-100 focus-visible:outline focus-visible:outline-cyan-300"
             aria-haspopup="dialog" aria-expanded={adminMenuOpen}>
@@ -919,10 +961,10 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {st.phase === 'paused' && !guideOpen && !adminOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
       {adminMenuOpen && st.phase === 'menu' && adminAccount?.enabled && <AdminMenu lang={lang} eligible balance={meta.coins}
         maxCredit={cloud?.progress ? Math.min(MAX_ADMIN_CREDIT, Number.MAX_SAFE_INTEGER - meta.coins) : 0}
-        testScore={adminAccount.testScore} restoredScore={adminAccount.officialScore} testVersion={adminAccount.testVersion}
+        testScore={adminAccount.testScore} restoredScore={adminAccount.officialScore} testVersion={adminAccount.testVersion} archive={adminAccount.archive}
         journal={adminAccount.recent} busy={adminMenuBusy} message={adminMenuMessage}
         onCredit={amount => { void performAdminMenuAction(amount); }}
-        onRemoveTest={version => { void performAdminMenuAction(version); }}
+        onRemoveTest={(version, board) => { void performAdminMenuAction(version, board); }}
         returnFocus={mainAdminReturnFocus} onClose={() => setAdminMenuOpen(false)} />}
       {settingsOpen && <Settings lang={lang} muted={muted} shakeEnabled={shakeEnabled} cloud={available ? cloud : null} onMute={toggleMute}
         adminPanel={adminAccount ? { enabled: adminAccount.enabled, pending: adminPreferenceBusy, error: adminPreferenceError,

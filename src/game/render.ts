@@ -69,6 +69,10 @@ export function render(g: Game, tNow: number) {
   drawAuroraTrail(g, ctx);
   ctx.globalCompositeOperation = 'lighter';
   drawPickups(g, ctx);
+  if (g.buildTokenDrop) {
+    const { x, y } = g.buildTokenDrop;
+    drawBuildToken(ctx, x, y, tNow);
+  }
   if (g.winterMode) drawWinterCrystals(g, ctx, tNow);
   drawMines(g, ctx);
   drawHazards(g, ctx);
@@ -493,6 +497,49 @@ function drawWinterCrystals(g: Game, ctx: CanvasRenderingContext2D, t: number) {
     ctx.moveTo(x, y - radius); ctx.lineTo(x, y + radius);
     ctx.stroke();
   }
+  ctx.restore();
+}
+
+/** The anchored module silhouette stays fixed so the pickup's location is legible. */
+function drawBuildToken(ctx: CanvasRenderingContext2D, x: number, y: number, t: number) {
+  const pulse = reduceCosmeticMotion() ? .5 : .5 + .5 * Math.sin(t * 3);
+  ctx.save();
+  ctx.translate(x, y);
+  // A solid dark plate separates it from bright XP and lava/laser effects.
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#aa94ff';
+  ctx.globalAlpha = .15 + .09 * pulse;
+  ctx.beginPath();
+  ctx.arc(0, 0, 22 + 2 * pulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-8, -13); ctx.lineTo(8, -13); ctx.lineTo(13, -8); ctx.lineTo(13, 8);
+  ctx.lineTo(8, 13); ctx.lineTo(-8, 13); ctx.lineTo(-13, 8); ctx.lineTo(-13, -8);
+  ctx.closePath();
+  ctx.fillStyle = '#20163f';
+  ctx.fill();
+  ctx.strokeStyle = '#100a22';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.strokeStyle = '#d7caff';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // Three slots in a rack: distinguishable from the diamond and healing cross without relying on hue.
+  ctx.fillStyle = '#fffaed';
+  ctx.fillRect(-6, -4, 3, 5);
+  ctx.fillRect(-1.5, -7, 3, 8);
+  ctx.fillRect(3, -4, 3, 5);
+  ctx.strokeStyle = '#fffaed';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-7, 3); ctx.lineTo(-7, 5); ctx.lineTo(7, 5); ctx.lineTo(7, 3);
+  ctx.stroke();
   ctx.restore();
 }
 

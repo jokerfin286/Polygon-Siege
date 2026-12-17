@@ -92,6 +92,8 @@ The [input journal](../src/ranking/run.ts) uses 60 simulation ticks per second. 
 
 Railway builds the [Dockerfile](../Dockerfile) automatically. Attach one persistent volume at `/data`, generate a public domain on port 8080, set `PORT=8080`, and set the service health check to `/healthz`. Keep one replica for SQLite. See [the hosting guide](ACCOUNTS.md) for private backups and trial limits.
 
+After v2.5.0 accepts results, preserve all four ranking tables and their referenced replays in backups and during any rollback. If a rollback is needed, use code that still understands the v3 schema and excludes its best-run replays from periodic cleanup. Redeploying a pre-v2.5 binary on the current database is not a data-safe rollback once v3 results exist; it can try to expire replay rows that the new rankings still reference. Never drop or merge the new tables to make the earlier version boot.
+
 ## Project ideas
 
 The existing roadmap includes additional shapes, weapons, enemies and bosses, more themes and effects, balance work, expanded audio and automated tests. A Unity prototype for PC and mobile is also exploratory. This repository contains the browser version.

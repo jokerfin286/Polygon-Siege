@@ -19,12 +19,16 @@ export interface AccountCosmetics { title: CosmeticTitle | null }
 
 export const MAX_ADMIN_CREDIT = 1_000_000;
 export type AdminJournalEntry = { kind: 'coins' | 'testRemoved'; at: number; amount?: number };
-export interface AccountAdmin {
-  enabled: boolean;
-  recent: AdminJournalEntry[];
+export type AdminRankingBoard = 'build' | 'archive';
+export interface AdminRankRecord {
   testScore: number | null;
   officialScore: number | null;
   testVersion: string | null;
+}
+export interface AccountAdmin extends AdminRankRecord {
+  enabled: boolean;
+  recent: AdminJournalEntry[];
+  archive?: AdminRankRecord;
 }
 
 export interface Account {
