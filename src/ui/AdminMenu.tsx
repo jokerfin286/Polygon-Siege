@@ -1,6 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type { Lang } from '../i18n';
-import type { AdminRankRecord, AdminRankingBoard } from '../account/progress';
 import './admin-menu.css';
 
 export type AdminMenuJournalEntry = {
@@ -17,12 +16,11 @@ type Props = {
   testScore: number | null;
   restoredScore: number | null;
   testVersion: string | null;
-  archive?: AdminRankRecord;
   journal: readonly AdminMenuJournalEntry[];
   busy?: boolean;
   message?: { text: string; error?: boolean };
   onCredit: (amount: number) => void;
-  onRemoveTest: (version: string, board: AdminRankingBoard) => void;
+  onRemoveTest: (version: string) => void;
   onClose: () => void;
   returnFocus?: HTMLElement | null | (() => HTMLElement | null);
 };
@@ -31,7 +29,7 @@ const copy = {
   ru: { title: 'Панель администратора', close: 'Закрыть панель администратора', balance: 'Баланс монет', credit: 'Начислить монеты',
     amount: 'Количество монет', max: 'За одну операцию', maxed: 'Достигнут предел баланса.', add: 'Начислить себе', preview: 'Баланс после начисления', changed: 'Результат изменился. Отмени удаление и открой подтверждение снова.', remove: 'Удалить тестовый результат',
     noTest: 'У тебя нет опубликованного тестового результата.', test: 'Тестовый результат',
-    world: 'Мир', archive: 'Архив', removeArchive: 'Удалить тестовый результат из Архива',
+    world: 'Мир',
     confirm: 'Удалить тестовый результат?', restore: 'Вернётся обычный результат',
     noRestore: 'Сохранённого обычного результата нет. Строка исчезнет из этой таблицы.',
     keep: 'Действие не удаляет обычные результаты и личную историю.', cancel: 'Отмена',
@@ -40,7 +38,7 @@ const copy = {
   en: { title: 'Admin panel', close: 'Close admin panel', balance: 'Coin balance', credit: 'Add coins',
     amount: 'Coin amount', max: 'Per action', maxed: 'The balance limit has been reached.', add: 'Add to my balance', preview: 'Balance after credit', changed: 'The result changed. Cancel and reopen confirmation to review it again.', remove: 'Remove test score',
     noTest: 'You do not have a published test score.', test: 'Test score',
-    world: 'World', archive: 'Archive', removeArchive: 'Remove test score from Archive',
+    world: 'World',
     confirm: 'Remove this test score?', restore: 'The regular score will return',
     noRestore: 'There is no saved regular score. The row will disappear from this table.',
     keep: 'This will not delete regular scores or personal history.', cancel: 'Cancel',
@@ -48,7 +46,7 @@ const copy = {
     working: 'Working…' },
 } as const;
 
-export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, restoredScore, testVersion, archive, journal, busy, message,
+export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, restoredScore, testVersion, journal, busy, message,
   onCredit, onRemoveTest, onClose, returnFocus }: Props) {
   const x = copy[lang];
   const id = useId();
@@ -59,12 +57,10 @@ export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, resto
   const cancel = useRef<HTMLButtonElement>(null);
   const focusTarget = useRef(returnFocus);
   const [amount, setAmount] = useState('');
-  const [confirmation, setConfirmation] = useState<{ score: number; restored: number | null; version: string; board: AdminRankingBoard } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ score: number; restored: number | null; version: string } | null>(null);
   const confirming = confirmation !== null;
-  const confirmedTarget = confirmation?.board === 'archive'
-    ? archive : { testScore, officialScore: restoredScore, testVersion };
-  const changed = confirmation !== null && (confirmedTarget?.testVersion !== confirmation.version ||
-    confirmedTarget?.testScore !== confirmation.score || confirmedTarget?.officialScore !== confirmation.restored);
+  const changed = confirmation !== null && (testVersion !== confirmation.version ||
+    testScore !== confirmation.score || restoredScore !== confirmation.restored);
   const valid = /^[0-9]+$/.test(amount) && Number.isSafeInteger(Number(amount)) && Number(amount) >= 1 && Number(amount) <= maxCredit;
   const format = (n: number) => n.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US');
   const date = new Intl.DateTimeFormat(lang === 'ru' ? 'ru-RU' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' });
@@ -102,7 +98,7 @@ export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, resto
     if (node?.open && !confirming && !busy && !node.contains(document.activeElement)) {
       close.current?.focus({ preventScroll: true });
     }
-  }, [busy, confirming, testVersion, archive?.testVersion]);
+  }, [busy, confirming, testVersion]);
 
   if (!eligible) return null;
   function submit(e: FormEvent<HTMLFormElement>) {
@@ -137,20 +133,10 @@ export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, resto
           <p>{x.test}: <strong>{format(testScore)}</strong></p>
           <button className="ps-admin-menu-danger" type="button" disabled={busy || !testVersion} onClick={event => {
             remove.current = event.currentTarget;
-            if (testVersion) setConfirmation({ score: testScore, restored: restoredScore, version: testVersion, board: 'build' });
+            if (testVersion) setConfirmation({ score: testScore, restored: restoredScore, version: testVersion });
           }}>{x.remove}</button>
         </>}
       </section>
-      {archive?.testVersion && archive.testScore !== null && <section aria-labelledby={id + '-archive'} className="ps-admin-menu-section">
-        <h3 id={id + '-archive'}>{x.archive} · {x.test}</h3>
-        <p>{x.test}: <strong>{format(archive.testScore)}</strong></p>
-        <button className="ps-admin-menu-danger" type="button" disabled={busy} onClick={event => {
-          remove.current = event.currentTarget;
-          if (archive.testVersion && archive.testScore !== null) {
-            setConfirmation({ score: archive.testScore, restored: archive.officialScore, version: archive.testVersion, board: 'archive' });
-          }
-        }}>{x.removeArchive}</button>
-      </section>}
       <p role="status" className="ps-admin-menu-status" data-error={message?.error || undefined}>{busy ? x.working : message?.text}</p>
       <section aria-labelledby={id + '-journal'} className="ps-admin-menu-section">
         <h3 id={id + '-journal'}>{x.journal}</h3>
@@ -167,7 +153,7 @@ export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, resto
       onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
       <h2 id={id + '-confirm'}>{x.confirm}</h2>
       <div id={id + '-detail'}>
-        <p>{confirmation.board === 'archive' ? x.archive : x.world} · {x.test}: <strong>{format(confirmation.score)}</strong></p>
+        <p>{x.world} · {x.test}: <strong>{format(confirmation.score)}</strong></p>
         <p>{confirmation.restored === null ? x.noRestore : <>{x.restore}: <strong>{format(confirmation.restored)}</strong></>}</p>
         {changed && <p role="status">{x.changed}</p>}
         <p className="ps-admin-menu-help">{x.keep}</p>
@@ -175,8 +161,8 @@ export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, resto
       <footer>
         <button ref={cancel} type="button" onClick={() => setConfirmation(null)}>{x.cancel}</button>
         <button className="ps-admin-menu-danger" type="button" disabled={busy || changed} onClick={() => {
-          if (!busy && !changed) { setConfirmation(null); onRemoveTest(confirmation.version, confirmation.board); }
-        }}>{confirmation.board === 'archive' ? x.removeArchive : x.remove}</button>
+          if (!busy && !changed) { setConfirmation(null); onRemoveTest(confirmation.version); }
+        }}>{x.remove}</button>
       </footer>
     </dialog>}
   </>;

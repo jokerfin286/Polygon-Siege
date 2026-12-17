@@ -7,7 +7,7 @@ import { BOSS_IDS, ENEMIES } from './game/defs';
 import { AdminPausePanel, type AdminPauseState } from './ui/AdminPausePanel';
 import { AdminMenu } from './ui/AdminMenu';
 import { BuildHud, BuildReplacementDialog } from './ui/BuildMode';
-import { MAX_ADMIN_CREDIT, type AdminRankingBoard } from './account/progress';
+import { MAX_ADMIN_CREDIT } from './account/progress';
 import { sfx } from './game/sfx';
 import {
   loadScores, loadMuted, saveMuted, loadBest, loadShakeEnabled, saveShakeEnabled,
@@ -806,7 +806,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     } finally { setAdminPreferenceBusy(false); }
   }, [cloud, adminPreferenceBusy]);
 
-  const performAdminMenuAction = async (value: number | string, board: AdminRankingBoard = 'build') => {
+  const performAdminMenuAction = async (value: number | string) => {
     if (!cloud?.admin?.enabled || adminMenuBusy) return;
     const credit = typeof value === 'number';
     setAdminMenuBusy(true);
@@ -814,7 +814,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     try {
       if (credit) await cloud.adminCredit(value);
       else {
-        await cloud.adminRemoveTest(value, board);
+        await cloud.adminRemoveTest(value);
         setBoardRevision(n => n + 1);
       }
       setAdminMenuMessage({ text: lang === 'ru'
@@ -961,10 +961,10 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {st.phase === 'paused' && !guideOpen && !adminOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
       {adminMenuOpen && st.phase === 'menu' && adminAccount?.enabled && <AdminMenu lang={lang} eligible balance={meta.coins}
         maxCredit={cloud?.progress ? Math.min(MAX_ADMIN_CREDIT, Number.MAX_SAFE_INTEGER - meta.coins) : 0}
-        testScore={adminAccount.testScore} restoredScore={adminAccount.officialScore} testVersion={adminAccount.testVersion} archive={adminAccount.archive}
+        testScore={adminAccount.testScore} restoredScore={adminAccount.officialScore} testVersion={adminAccount.testVersion}
         journal={adminAccount.recent} busy={adminMenuBusy} message={adminMenuMessage}
         onCredit={amount => { void performAdminMenuAction(amount); }}
-        onRemoveTest={(version, board) => { void performAdminMenuAction(version, board); }}
+        onRemoveTest={version => { void performAdminMenuAction(version); }}
         returnFocus={mainAdminReturnFocus} onClose={() => setAdminMenuOpen(false)} />}
       {settingsOpen && <Settings lang={lang} muted={muted} shakeEnabled={shakeEnabled} cloud={available ? cloud : null} onMute={toggleMute}
         adminPanel={adminAccount ? { enabled: adminAccount.enabled, pending: adminPreferenceBusy, error: adminPreferenceError,

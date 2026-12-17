@@ -1,4 +1,4 @@
-import { buildUpgradeNote } from './BuildMode';
+import { buildUpgradeDescription } from './BuildMode';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ENEMIES, EXPANSION_UPGRADES, SHAPES, SHAPE_ORDER, UPGRADES, shapeVertices, type EnemyDef, type UpgDef } from '../game/defs';
 import { t, enemyName, enemyTactic, shapeName, upgName, upgDesc, type Lang } from '../i18n';
@@ -142,8 +142,10 @@ export function FieldGuide({ lang, onClose }: { lang: Lang; onClose: () => void 
                 <h3 className="font-display text-lg leading-snug" style={{ color: active.color }}>{active.name}</h3>
               </div>
             </div>
-            <p className="mt-3 text-sm leading-relaxed text-slate-300">{active.desc}</p>
-            {active.id === 'mine' && <p className="mt-2 text-xs leading-relaxed text-cyan-200">{buildUpgradeNote(lang, active.id)}</p>}
+            <p className="mt-3 text-sm leading-relaxed text-slate-300">{active.id === 'mine' ? buildUpgradeDescription(lang, active.id, active.desc) : active.desc}</p>
+            {active.id === 'mine' && <p className="mt-2 text-xs leading-relaxed text-cyan-200">
+              {lang === 'ru' ? 'В «Новогодней осаде» интервал не меняется: 0,70 с.' : 'In New Year Siege, the interval stays at 0.70 s.'}
+            </p>}
             {active.upgrade && <>
               <p className="mt-3 text-xs text-slate-500">{t(lang, 'guideTiers', { n: active.upgrade.max })} / {t(lang, 'rarity_' + active.upgrade.rarity)}</p>
               <p className="mt-2 text-xs" style={{ color: active.color }}>{t(lang, active.upgrade.forShape ? 'guideShapeOnly' : 'guideEveryShape')}</p>

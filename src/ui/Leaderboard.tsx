@@ -2,7 +2,7 @@ import { watchLeaderboard } from './leaderboard-refresh';
 import { useEffect, useId, useRef, useState } from 'react';
 import { request } from '../account/api';
 import { isCosmeticTitle, type CosmeticTitle } from '../account/progress';
-import { usePublicProfileDetails, type PublicBoard } from '../account/public-profile';
+import { usePublicProfileDetails } from '../account/public-profile';
 import { SHAPES } from '../game/defs';
 import type { ScoreRow } from '../game/storage';
 import { shapeName, t, type Lang } from '../i18n';
@@ -12,8 +12,9 @@ import { TitleText } from '../TitleText';
 
 type Entry = PublicProfileEntry & { titleTone?: CosmeticTitle };
 type Board = { top: Entry[]; mine: Entry | null };
-type Tab = 'local' | PublicBoard;
-const tabs = ['local', 'build', 'archive'] as const;
+const tabs = ['local', 'build'] as const;
+type Tab = typeof tabs[number];
+type CurrentBoard = Exclude<Tab, 'local'>;
 
 // Project only public board fields and an optional server-approved style.
 function readEntry(value: unknown): Entry {
@@ -134,12 +135,12 @@ export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, 
   const ru = lang === 'ru';
   const [tab, setTab] = useState<Tab>('local');
   const publicBoard = tab !== 'local' ? tab : null;
-  const [loaded, setLoaded] = useState<{ scope: PublicBoard; revision: number; data: Board } | null>(null);
+  const [loaded, setLoaded] = useState<{ scope: CurrentBoard; revision: number; data: Board } | null>(null);
   const board = loaded?.scope === publicBoard ? loaded.data : null;
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [reload, setReload] = useState(0);
-  const [choice, setChoice] = useState<{ scope: PublicBoard; name: string; opener: HTMLButtonElement } | null>(null);
+  const [choice, setChoice] = useState<{ scope: CurrentBoard; name: string; opener: HTMLButtonElement } | null>(null);
   const selection = choice?.scope === publicBoard ? choice : null;
   const refreshButton = useRef<HTMLButtonElement>(null);
   const activeBoardButton = useRef<HTMLButtonElement>(null);
@@ -193,13 +194,12 @@ export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, 
   // Do not open or keep extended info for a row outside the active public board.
   const selectedEntry = board?.top.find(row => row.name === selection?.name) ?? null;
   const profile = usePublicProfileDetails(publicBoard && online && !failed ? selection : null, selectedEntry?.name ?? null, reload, publicBoard);
-  const tabLabels = ru ? { local: 'Локально', build: 'Мир', archive: 'Архив' }
-    : { local: 'Local', build: 'World', archive: 'Archive' };
+  const tabLabels = ru ? { local: 'Локально', build: 'Мир' }
+    : { local: 'Local', build: 'World' };
   const message = !publicBoard ? t(lang, 'noRuns')
     : !online ? (ru ? 'Рейтинг доступен в онлайн-версии игры.' : 'Open the online game to see rankings.')
     : failed && !board ? (ru ? 'Не удалось загрузить рейтинг. Попробуй обновить.' : 'Could not load scores. Try refreshing.')
     : !board ? (ru ? 'Загрузка…' : 'Loading…')
-    : publicBoard === 'archive' ? (ru ? 'В архиве пока нет подтверждённых рекордов.' : 'No verified records in the archive yet.')
     : (ru ? 'В мировом рейтинге пока нет подтверждённых рекордов.' : 'No verified World records yet.');
 
   return <section data-leaderboard-board={tab} aria-label={t(lang, 'highScores')} className="mt-5 overflow-hidden rounded-2xl border border-cyan-300/20 bg-[#050b18]/75">
@@ -220,9 +220,6 @@ export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, 
       </div> : <h3 className="text-xs font-bold text-amber-200">{t(lang, 'highScores')}</h3>}
     </div>
     {showWorldRecord && <RankNotice lang={lang} status="worldRecord" />}
-    {publicBoard === 'archive' && <p className="px-4 pb-2 text-xs font-bold text-violet-200">
-      {ru ? 'Рекорды прежних правил' : 'Records from the previous rules'}
-    </p>}
     {publicBoard && !!board?.top.length && <p className="px-4 pb-2 text-xs text-slate-300">
       {ru ? 'Нажми на строку игрока, чтобы открыть его публичную карточку.' : 'Select a row to open the player’s public profile.'}
     </p>}
@@ -242,11 +239,10 @@ export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, 
       :
       <p className="border-t border-cyan-300/15 bg-cyan-300/5 px-4 py-3 text-xs text-slate-300">
         <b className="text-cyan-200">{ru ? 'Моё место' : 'My rank'} · </b>
-        {publicBoard === 'archive' ? (ru ? 'Нет записи в архиве.' : 'No archived record.')
-          : signedIn ? (ru ? 'Заверши забег в обычном режиме.' : 'Finish a run in normal mode.')
+        {signedIn ? (ru ? 'Заверши забег в обычном режиме.' : 'Finish a run in normal mode.')
           : (ru ? 'Войди в аккаунт для участия в рейтинге основной игры.' : 'Sign in to rank in the main game.')}
       </p>)}
-    {publicBoard && online && selection && <PublicProfile lang={lang} entry={selectedEntry} board={publicBoard}
+    {publicBoard && online && selection && <PublicProfile lang={lang} entry={selectedEntry}
       returnFocus={selection.opener} fallbackFocus={refreshButton.current ?? activeBoardButton.current}
       stale={failed} refreshing={refreshing} {...profile} onRefresh={refresh} onClose={() => setChoice(null)} />}
   </section>;

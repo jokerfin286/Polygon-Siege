@@ -35,13 +35,12 @@ const name = (lang: Lang, slot: Slot) => upgName(lang, slot.id, UPG_BY_ID.get(sl
 export function buildUpgradeNote(lang: Lang, id: string) {
   if (id !== 'mine') return '';
   return lang === 'ru'
-    ? 'В новом обычном режиме: интервал между установками мин на 1-м ранге — 0,70 с. Каждый следующий ранг сокращает его на 0,06 с, до 0,52 с.'
-    : 'In the new Normal mode: 0.70 s between mine placements at rank 1. Each further rank cuts the interval by 0.06 s, down to 0.52 s.';
+    ? 'Интервал по рангам: 0,70 / 0,64 / 0,58 / 0,52 с.'
+    : 'Interval by rank: 0.70 / 0.64 / 0.58 / 0.52 s.';
 }
 export function buildUpgradeDescription(lang: Lang, id: string, fallback: string) {
-  const base = upgDesc(lang, id, fallback);
-  const note = buildUpgradeNote(lang, id);
-  return note ? base + (/\p{P}$/u.test(base) ? ' ' : '. ') + note : base;
+  if (id !== 'mine') return upgDesc(lang, id, fallback);
+  return (lang === 'ru' ? 'Ставит мины на ходу. ' : 'Lays mines while moving. ') + buildUpgradeNote(lang, id);
 }
 const desc = (lang: Lang, slot: Slot) => buildUpgradeDescription(lang, slot.id, UPG_BY_ID.get(slot.id)?.desc ?? '');
 
