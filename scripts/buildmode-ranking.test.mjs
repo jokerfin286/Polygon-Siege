@@ -11,7 +11,7 @@ import { headlessGame, replay } from '../server/replay.mjs';
 import { canKeepCore } from '../src/game/defs.ts';
 import { buildStartConfig } from '../src/game/meta.ts';
 import { blankProgress } from '../src/account/progress.ts';
-import { buildMainRules, fixedCoreMainRules, swapBuildMainRules, legacyBuildMainRules, rules, RunLog, command, radix } from '../src/ranking/run.ts';
+import { buildMainRules, progressiveComboMainRules, fixedCoreMainRules, swapBuildMainRules, legacyBuildMainRules, rules, RunLog, command, radix } from '../src/ranking/run.ts';
 
 function play(ticket, keepCore = false) {
   const game = headlessGame();
@@ -117,7 +117,11 @@ test('Issued classic, build and fixed-core tickets coexist with the new combo ru
   const fixedCore = { ...oldTicket(candidate.seed), rules: fixedCoreMainRules, config: candidate.config };
   fixtures.prepare('UPDATE main_runs SET rules=?,config=? WHERE id=?')
     .run(fixedCore.rules, JSON.stringify(fixedCore.config), fixedCore.runId);
-  const [oldProof, archivedProof, newProof, fixedCoreProof] = [existing, archived, candidate, fixedCore].map(ticket => play(ticket));
+  const previousCombo = { ...oldTicket(candidate.seed), rules: progressiveComboMainRules, config: candidate.config };
+  fixtures.prepare('UPDATE main_runs SET rules=?,config=? WHERE id=?')
+    .run(previousCombo.rules, JSON.stringify(previousCombo.config), previousCombo.runId);
+  const [oldProof, archivedProof, newProof, fixedCoreProof, previousComboProof] =
+    [existing, archived, candidate, fixedCore, previousCombo].map(ticket => play(ticket));
   now += 1_000_000;
   const publish = proof => player('runs/finish', { userId: user.id, mode: 'main', ...proof });
   const accepted = await publish(oldProof);
@@ -151,8 +155,11 @@ test('Issued classic, build and fixed-core tickets coexist with the new combo ru
   const fixedCoreReceipt = await publish(fixedCoreProof);
   assert.equal(fixedCoreReceipt.accepted, true);
   assert.equal(fixedCoreReceipt.board, 'build');
+  const previousComboReceipt = await publish(previousComboProof);
+  assert.equal(previousComboReceipt.accepted, true);
+  assert.equal(previousComboReceipt.board, 'build');
   assert.equal((await player('leaderboard', { board: 'build' })).mine.score,
-    Math.max(newProof.outcome.score, previousBuildProof.outcome.score, previousSwapProof.outcome.score, fixedCoreProof.outcome.score));
+    Math.max(newProof.outcome.score, previousBuildProof.outcome.score, previousSwapProof.outcome.score, fixedCoreProof.outcome.score, previousComboProof.outcome.score));
   assert.equal((await player('leaderboard')).mine.score, Math.max(oldProof.outcome.score, archivedProof.outcome.score));
 });
 

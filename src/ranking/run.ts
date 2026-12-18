@@ -9,9 +9,11 @@ export const portableMainRules = 2;
 export const legacyBuildMainRules = 3;
 export const swapBuildMainRules = 4;
 export const fixedCoreMainRules = 5;
-export const buildMainRules = 6;
-export const buildWorldRules = [legacyBuildMainRules, swapBuildMainRules, fixedCoreMainRules, buildMainRules] as const;
-export const isFixedCoreRules = (version: number | undefined) => version === fixedCoreMainRules || version === buildMainRules;
+export const progressiveComboMainRules = 6;
+export const buildMainRules = 7;
+export const buildWorldRules = [legacyBuildMainRules, swapBuildMainRules, fixedCoreMainRules, progressiveComboMainRules, buildMainRules] as const;
+export const isFixedCoreRules = (version: number | undefined) =>
+  version === fixedCoreMainRules || version === progressiveComboMainRules || version === buildMainRules;
 export const isChoiceSwapRules = (version: number | undefined) => version === swapBuildMainRules || isFixedCoreRules(version);
 export const isBuildMainRules = (version: number | undefined) => version === legacyBuildMainRules || isChoiceSwapRules(version);
 export const buildOfferSize = 3;

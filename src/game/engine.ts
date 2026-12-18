@@ -10,7 +10,7 @@ import {
 import { CORE_BONUS } from './cores.ts';
 import { FX } from './fx.ts';
 import { winterMath } from './winterMath.ts';
-import { adminTestRules, buildMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, isFixedCoreRules, portableMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
+import { adminTestRules, buildMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, isFixedCoreRules, portableMainRules, progressiveComboMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
 import { sfx } from './sfx.ts';
 import { savePendingResult, settleResult, type RunResult } from './storage.ts';
 import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
@@ -436,18 +436,19 @@ export class Game {
 
   private portableMain = false;
   private smoothCombo = false;
-  /** Bonus for the next kill in the current chain, shared by scoring and HUD. */
+  private comboBonusScale = 1;
+  /** Bonus for the next kill in the current chain. */
   get comboScoreBonus() {
     const chain = this.combo * (1 + (this.stats?.comboPow || 0) * 0.5);
     if (!this.smoothCombo) return Math.min(5, this.combo * 0.06 * (1 + (this.stats?.comboPow || 0) * 0.5));
     // Keep +6% per previous kill at first. Beyond the knee, keep growing
-    // with diminishing returns toward +720%, instead of a hard plateau.
-    if (chain <= 80) return chain * 0.06;
+    // with diminishing returns, instead of a hard plateau.
     const tail = chain - 80;
-    return 4.8 + (2.4 * tail) / (40 + tail);
+    const bonus = tail <= 0 ? chain * 0.06 : 4.8 + (2.4 * tail) / (40 + tail);
+    return bonus * this.comboBonusScale;
   }
 
-  get showsComboBonus() { return this.smoothCombo; }
+  get showsFirstComboKill() { return this.smoothCombo; }
   get usesPortableMath() { return this.winterMode || this.portableMain; }
   private get math() { return this.usesPortableMath ? winterMath : Math; }
   winterWon = false;
@@ -467,7 +468,8 @@ export class Game {
     this.buildMode = !winter && (ticket ? isBuildMainRules(ticket.rules) : enableGuestBuild);
     this.choiceReplacement = this.buildMode && (!ticket || isChoiceSwapRules(ticket.rules));
     this.fixedCore = this.buildMode && (!ticket || isFixedCoreRules(ticket.rules));
-    this.smoothCombo = !winter && (!ticket || ticket.rules === buildMainRules);
+    this.smoothCombo = this.buildMode && (!ticket || ticket.rules === progressiveComboMainRules || ticket.rules === buildMainRules);
+    this.comboBonusScale = this.buildMode && (!ticket || ticket.rules === buildMainRules) ? 5 / 6 : 1;
     this.buildOfferSeed = ticket?.seed ?? (this.choiceReplacement ? Math.floor(Math.random() * 0x100000000) : 0);
     this.buildTokenSerial = 0;
     this.buildSlots = [];

@@ -1411,14 +1411,11 @@ function drawHUD(g: Game, ctx: CanvasRenderingContext2D, t: number) {
     ctx.fillStyle = 'rgba(160,200,240,0.75)';
     ctx.fillText(tr(g.lang, 'hud_score'), W / 2, 58);
   }
-  if (g.combo > (g.showsComboBonus ? 0 : 1)) {
+  if (g.combo > (g.showsFirstComboKill ? 0 : 1)) {
     const k = Math.min(1, g.comboT / (2.1 * (1 + (g.stats?.comboPow || 0) * 0.5)));
-    ctx.font = `800 ${18 + Math.min(12, g.combo * 0.4)}px ${FONT}`;
+    ctx.font = `800 18px ${FONT}`;
     ctx.fillStyle = k > 0.35 ? '#ffe066' : '#ff9a3c';
-    const comboLabel = g.showsComboBonus
-      ? tr(g.lang, 'hud_combo_bonus', { n: g.combo, pct: Math.round(g.comboScoreBonus * 100) })
-      : tr(g.lang, 'hud_combo', { n: g.combo });
-    ctx.fillText(comboLabel, W / 2, 80, Math.max(100, W - 40));
+    ctx.fillText(tr(g.lang, 'hud_combo', { n: g.combo }), W / 2, 80, Math.max(100, W - 40));
     ctx.fillStyle = 'rgba(255,224,102,0.35)';
     ctx.fillRect(W / 2 - 46, 86, 92 * k, 3);
   }

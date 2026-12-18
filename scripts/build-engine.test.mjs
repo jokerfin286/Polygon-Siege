@@ -5,7 +5,7 @@ import { BOSS_IDS, UPGRADES, SHAPE_ORDER } from '../src/game/defs.ts';
 import { WINTER_BOSS } from '../src/game/winterEvent.ts';
 import { CORE_CASE_TABLE, applyCoreCase, readCoreCollection } from '../src/game/cores.ts';
 import { buildCoreStartConfig, buildStartConfig, newMeta } from '../src/game/meta.ts';
-import { buildMainRules, fixedCoreMainRules, swapBuildMainRules, legacyBuildMainRules, portableMainRules, RunLog, command, radix } from '../src/ranking/run.ts';
+import { buildMainRules, progressiveComboMainRules, fixedCoreMainRules, swapBuildMainRules, legacyBuildMainRules, portableMainRules, RunLog, command, radix } from '../src/ranking/run.ts';
 
 const ticket = { runId: 'local-build-mechanics', seed: 1361, rules: swapBuildMainRules };
 const defs = new Map(UPGRADES.map(d => [d.id, d]));
@@ -357,8 +357,8 @@ test('Ordinary kill points grow through long combo chains and reset when the tim
   }
   assert.ok(gains.every((gain, i) => !i || gain > gains[i - 1]));
   assert.equal(gains[0], 1);
-  assert.ok(Math.abs(gains[1] - 1.06) < 1e-10);
-  assert.ok(gains[8] > 8 && gains[9] < 8.2);
+  assert.ok(Math.abs(gains[1] - 1.05) < 1e-10);
+  assert.ok(gains[8] > 6.9 && gains[9] < 7);
   // Avoid unrelated pickup and combat effects; expire through the real loop.
   for (const p of g.pickups) p.active = false;
   for (let i = 0; i < 145; i++) g.frame(1 / 60);
@@ -373,15 +373,27 @@ test('Combo Engine and guest bonuses use the same curve, while old tickets and w
   const [winter] = setup({ ...ticket, rules: buildMainRules }, true);
   for (const g of [guest, current, old, winter]) g.combo = 100;
   assert.equal(guest.comboScoreBonus, current.comboScoreBonus);
-  assert.equal(guest.showsComboBonus, true);
+  assert.equal(guest.showsFirstComboKill, true);
   assert.equal(old.comboScoreBonus, 5);
   assert.equal(winter.comboScoreBonus, 5);
-  assert.equal(old.showsComboBonus, false);
-  assert.equal(winter.showsComboBonus, false);
+  assert.equal(old.showsFirstComboKill, false);
+  assert.equal(winter.showsFirstComboKill, false);
   assert.ok(old.availableChoices().every(choice => choice.def.kind !== 'shape'));
   const regular = current.comboScoreBonus;
   add(current, 'combo');
   assert.ok(current.comboScoreBonus > regular);
   killAt(current, 'ecircle', current.px + 100, current.py);
   assert.ok(current.comboT > 2.1);
+});
+
+
+test('New combo balance lowers only the bonus while v2.6.1 replays keep their original curve', () => {
+  const [previous] = setup({ ...ticket, rules: progressiveComboMainRules });
+  const [current] = setup({ ...ticket, rules: buildMainRules });
+  for (const n of [0, 1, 2, 50, 80, 81, 100, 1000]) {
+    previous.combo = current.combo = n;
+    const v6 = n <= 80 ? n * 0.06 : 4.8 + (2.4 * (n - 80)) / (40 + (n - 80));
+    assert.equal(previous.comboScoreBonus, v6);
+    assert.equal(current.comboScoreBonus, v6 * (5 / 6));
+  }
 });
