@@ -363,6 +363,19 @@ export class CloudSave {
     return true;
   }
 
+  // Verification can settle while a menu/session read is already in flight.
+  // Read after the finish receipt instead of reusing a possibly pre-award
+  // snapshot; this only updates the account-scoped case balance.
+  async refreshCoreCases() {
+    if (this.view.status === 'expired') return;
+    try {
+      const account = await api.session();
+      if (this.snapshot().status !== 'expired' && this.observeCoreMilestones(account)) {
+        this.notify(this.view.status, this.view.conflict);
+      }
+    } catch { /* The next account sync will recover the durable reward. */ }
+  }
+
   refreshAfterExternalReset() {
     if (this.view.status === 'expired' || this.arsenalInFlight || this.resetRead) return this.resetRead;
     this.resetRead = api.session().then(async account => {

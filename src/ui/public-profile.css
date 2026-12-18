@@ -201,8 +201,8 @@
   font-size: .9rem;
   margin-top: 8px;
 }
-@media (max-width: 490px) {
-  .ps-public-profile-table table, .ps-public-profile-table tbody { display: block; }
+@media (max-width: 560px) {
+  .ps-public-profile-table table, .ps-public-profile-table tbody { display: block; width: 100%; }
   .ps-public-profile-table thead {
     position: absolute;
     width: 1px;
@@ -211,26 +211,24 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .ps-public-profile-table tr {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px 7px;
-    padding: 7px 8px 8px;
+  .ps-public-profile-table tbody tr {
+    display: grid; width: 100%;
+    grid-template-columns: minmax(max-content, 1fr) max-content max-content;
+    gap: 5px 8px; padding: 9px 10px;
+    align-items: baseline;
   }
   .ps-public-profile-table tbody tr + tr { border-top: 1px solid #20354c; }
   .ps-public-profile-table tbody tr + tr td { border: 0; }
-  .ps-public-profile-table td:first-child {
-    grid-column: 1 / -1;
-    color: #b7c8e3;
+  .ps-public-profile-table tbody tr td {
+    display: block; padding: 0; min-width: 0; text-align: start;
+    overflow-wrap: normal; white-space: nowrap; font-size: .75rem;
   }
-  .ps-public-profile-table td, .ps-public-profile-table td:last-child { padding: 0; text-align: start; }
-  .ps-public-profile-table td > span {
-    display: block;
-    font-size: .68rem;
-    color: #b7c8e3;
-    font-weight: 500;
-  }
-  .ps-public-profile-table td:first-child > span { display: inline; margin-inline-end: 4px; }
+  .ps-public-profile-table tbody tr td:first-child { grid-column: 1; grid-row: 2; color: #b7c8e3; }
+  .ps-public-profile-table tbody tr td:nth-child(2) { grid-column: 2 / 4; grid-row: 1; text-align: end; font-size: .94rem; }
+  .ps-public-profile-table tbody tr td:nth-child(3) { grid-column: 1; grid-row: 1; white-space: normal; font-size: .81rem; font-weight: 650; }
+  .ps-public-profile-table tbody tr td:nth-child(4) { grid-column: 2; grid-row: 2; }
+  .ps-public-profile-table tbody tr td:last-child { grid-column: 3; grid-row: 2; text-align: end; }
+  .ps-public-profile-table tbody tr td:nth-child(4) > span { display: inline; margin-inline-end: 4px; }
 }
 
 .ps-public-profile-build {

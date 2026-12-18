@@ -711,3 +711,54 @@ test('Core case count refreshes without a progress save and ignores an older rec
   cloud.expire();
   assert.equal(cloud.freeCoreCases, 0);
 });
+
+test('First 250k grants two cases; 100k then 250k grants one each, not again', async t => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { coreMilestones } = await import('../server/core-milestones.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'core-milestone-order-'));
+  const file = join(dir, 'test.sqlite');
+  let db = new DatabaseSync(file);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE players(id TEXT PRIMARY KEY); INSERT INTO players VALUES('direct'), ('stepwise');");
+  let milestones = coreMilestones(db);
+  milestones.award('direct', 'first-250', 250_000);
+  assert.deepEqual(milestones.fromRun('direct', 'first-250'), [100_000, 250_000]);
+  assert.equal(milestones.state('direct').available, 2);
+  milestones.award('direct', 'first-250', 250_000); // A retried finish receipt, not a second credit.
+  assert.equal(milestones.state('direct').available, 2);
+  milestones.award('stepwise', 'first-100', 100_000);
+  assert.deepEqual(milestones.fromRun('stepwise', 'first-100'), [100_000]);
+  milestones.award('stepwise', 'repeat-100', 100_000);
+  assert.deepEqual(milestones.fromRun('stepwise', 'repeat-100'), []);
+  assert.equal(milestones.consume('stepwise'), true);
+  milestones.award('stepwise', 'then-250', 250_000);
+  assert.deepEqual(milestones.fromRun('stepwise', 'then-250'), [250_000]);
+  assert.equal(milestones.state('stepwise').available, 1);
+  assert.equal(milestones.consume('stepwise'), true);
+  db.close(); db = new DatabaseSync(file);
+  milestones = coreMilestones(db);
+  for (const [player, count] of [['direct', 2], ['stepwise', 0]]) {
+    milestones.award(player, 'later-run', 250_000);
+    assert.deepEqual(milestones.fromRun(player, 'later-run'), []);
+    assert.equal(milestones.state(player).available, count);
+  }
+});
+
+test('A newly confirmed case count does not reuse a pre-award session read', async t => {
+  mockStorage();
+  const network = globalThis.fetch;
+  t.after(() => { globalThis.fetch = network; });
+  const base = { user: { id: 'case-finish', login: 'CaseFinish' }, revision: 1, updatedAt: 1, progress: blankProgress() };
+  let finishOld;
+  const old = new Promise(resolve => { finishOld = resolve; });
+  let calls = 0;
+  globalThis.fetch = async () => ++calls === 1 ? old : Response.json({ ...base, freeCoreCases: 2, coreMilestoneRevision: 2 });
+  const cloud = new CloudSave(base);
+  const oldRead = cloud.refreshAfterExternalReset();
+  await cloud.refreshCoreCases();
+  assert.equal(calls, 2);
+  assert.equal(cloud.freeCoreCases, 2);
+  finishOld(Response.json(base));
+  await oldRead;
+  assert.equal(cloud.freeCoreCases, 2, 'slow earlier response must not erase the earned cases');
+});

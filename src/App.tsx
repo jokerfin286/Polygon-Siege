@@ -123,7 +123,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (status === 'best' || status === 'worldRecord' || status === 'adminPublished' || status === 'verified') setBoardRevision(value => value + 1);
     if (context?.coreMilestones?.length) {
       if (currentRankedRun.current === runId) setCoreMilestoneNotice({ runId, scores: context.coreMilestones });
-      void cloud.refreshAfterExternalReset();
+      void cloud.refreshCoreCases();
     }
     if (!currentRankedRun.current || currentRankedRun.current === runId)
       setRankStatus(status === 'rejected' && adminResultRun.current === runId ? 'adminUnverified' : status);

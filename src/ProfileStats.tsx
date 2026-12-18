@@ -48,17 +48,17 @@ export function ProfileRuns({ data, lang }: Props) {
         <p>{ru ? 'Здесь появятся ваши лучшие забеги.' : 'Your best runs will appear here.'}</p>
       ) : (
         <div className="ps-runs-box">
-          <table aria-label={heading}>
-            <thead><tr>{columns.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
-            <tbody>{top.map((row, i) => {
+          <table role="table" aria-label={heading}>
+            <thead role="rowgroup"><tr role="row">{columns.map(label => <th key={label} scope="col" role="columnheader">{label}</th>)}</tr></thead>
+            <tbody role="rowgroup">{top.map((row, i) => {
               const shape = Object.prototype.hasOwnProperty.call(SHAPES, row.shape) ? SHAPES[row.shape] : null;
               return (
-                <tr key={row.runId ?? i}>
-                  <td>{runDate(row.date, lang)}</td>
-                  <td>{numberText(row.score, lang)}</td>
-                  <td style={{ color: shape?.color }}>{shape ? shapeName(lang, row.shape, shape.name) : '—'}</td>
-                  <td data-label={columns[3]}>{numberText(row.level, lang)}</td>
-                  <td>{duration(row.time)}</td>
+                <tr key={row.runId ?? i} role="row">
+                  <td role="cell">{runDate(row.date, lang)}</td>
+                  <td role="cell">{numberText(row.score, lang)}</td>
+                  <td role="cell" style={{ color: shape?.color }}>{shape ? shapeName(lang, row.shape, shape.name) : '—'}</td>
+                  <td role="cell"><span className="ps-runs-level-label" aria-hidden="true">{columns[3]} </span>{numberText(row.level, lang)}</td>
+                  <td role="cell">{duration(row.time)}</td>
                 </tr>
               );
             })}</tbody>
