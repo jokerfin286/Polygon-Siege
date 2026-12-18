@@ -33,6 +33,8 @@ export class CloudSave {
   private resetRead: Promise<void> | null = null;
   private fullResetId: string | null;
   private coreCaseRevision: number;
+  private coreMilestoneRevision = 0;
+  private availableCoreCases = 0;
   private readonly coreOpenKey: string;
   private transport: Pick<typeof api, 'save'>;
   progress: Progress | null;
@@ -56,6 +58,7 @@ export class CloudSave {
     this.revision = account.revision;
     this.coreOpenKey = this.key + ':open-core';
     this.coreCaseRevision = account.coreCaseRevision ?? 0;
+    this.observeCoreMilestones(account);
     this.fullResetId = account.resetEpoch ?? null;
     this.transport = transport;
     this.progress = account.progress;
@@ -91,6 +94,15 @@ export class CloudSave {
   snapshot = () => this.view;
   get snapshotRevision() { return this.revision; }
   get resetGeneration() { return this.fullResetId; }
+  get freeCoreCases() { return this.view.status === 'expired' ? 0 : this.availableCoreCases; }
+
+  private observeCoreMilestones(account: Account) {
+    const revision = account.coreMilestoneRevision ?? 0;
+    if (account.user.id !== this.user.id || revision <= this.coreMilestoneRevision) return false;
+    this.coreMilestoneRevision = revision;
+    this.availableCoreCases = account.freeCoreCases ?? 0;
+    return true;
+  }
   expire() { this.notify('expired'); }
   get cosmetics() { return this.view.status === 'expired' ? undefined : this.accountCosmetics; }
 
@@ -101,7 +113,7 @@ export class CloudSave {
   private applyProfileOptions(account: Account, requestId: number) {
     if (account.user.id !== this.user.id) throw new AccountError('expired');
     if (requestId !== this.cosmeticRequest || this.view.status === 'expired') return;
-    if (this.isProfilePublic === (account.profilePublic === true) &&
+    if (!this.observeCoreMilestones(account) && this.isProfilePublic === (account.profilePublic === true) &&
         this.hasBetaMedal === (account.betaMedal === true) &&
         !!this.accountCosmetics === !!account.cosmetics &&
         this.accountCosmetics?.title === account.cosmetics?.title) return;
@@ -155,7 +167,7 @@ export class CloudSave {
   private applyAdmin(account: Account, generation: number, adoptProgress: boolean) {
     if (account.user.id !== this.user.id) throw new AccountError('expired');
     if (generation !== this.adminGeneration || this.view.status === 'expired') return;
-    const updated = JSON.stringify(this.accountAdmin) !== JSON.stringify(account.admin);
+    const updated = this.observeCoreMilestones(account) || JSON.stringify(this.accountAdmin) !== JSON.stringify(account.admin);
     if (updated) this.accountAdmin = account.admin;
     if (adoptProgress && !this.arsenalInFlight && this.adoptNewReset(account)) return;
     if (adoptProgress && !this.arsenalInFlight && !this.pending && !this.sending && !this.view.conflict && account.revision > this.revision) {
@@ -297,6 +309,7 @@ export class CloudSave {
         const saved = await this.transport.save(this.user.id, item.revision, item.progress, epoch, this.coreCaseRevision);
         if (saved.user.id !== this.user.id) throw new AccountError('expired');
         if (epoch !== this.fullResetId || saved.revision < this.revision || !this.pending) return;
+        this.observeCoreMilestones(saved);
         this.revision = saved.revision;
         this.coreCaseRevision = saved.coreCaseRevision ?? this.coreCaseRevision;
         this.view = { status: 'saving', updatedAt: saved.updatedAt };
@@ -315,6 +328,7 @@ export class CloudSave {
         if (epoch !== this.fullResetId) return;
         const code = codeOf(error);
         if (error instanceof AccountError && error.latest?.user.id === this.user.id) {
+          this.observeCoreMilestones(error.latest);
           if (!this.adoptNewReset(error.latest)) this.notify('conflict', error.latest);
         } else this.notify(code === 'expired' || code === 'badSave' ? code : 'offline');
         return;
@@ -331,6 +345,7 @@ export class CloudSave {
         saved.revision <= this.revision || !saved.resetEpoch || !saved.progress ||
         (saved.progress.meta.lastReset && saved.progress.meta.lastReset.id !== saved.resetEpoch) ||
         (saved.resetEpoch === this.fullResetId && !resetMetadataCleared)) return false;
+    this.observeCoreMilestones(saved);
     if (resetMetadataCleared && saved.resetEpoch === this.fullResetId && this.pending) {
       // A collection-only cleanup does not erase unrelated offline progress.
       // Keep that copy for explicit conflict resolution instead of deleting it.
@@ -352,8 +367,10 @@ export class CloudSave {
     if (this.view.status === 'expired' || this.arsenalInFlight || this.resetRead) return this.resetRead;
     this.resetRead = api.session().then(async account => {
       await this.sending;
-      if (this.arsenalInFlight || this.adoptNewReset(account) || account.user.id !== this.user.id ||
-          !account.progress || account.revision < this.revision || this.view.status === 'expired') return;
+      if (this.arsenalInFlight || account.user.id !== this.user.id || this.view.status === 'expired') return;
+      const rewardChanged = this.observeCoreMilestones(account);
+      if (rewardChanged) this.notify(this.view.status, this.view.conflict);
+      if (this.adoptNewReset(account) || !account.progress || account.revision < this.revision) return;
       if (this.view.status === 'offline' && !this.pending && this.pendingCoreOpen()) {
         this.acceptArsenalSnapshot(account);
         return;
@@ -370,6 +387,7 @@ export class CloudSave {
   private acceptArsenalSnapshot(saved: Account) {
     if (saved.user.id !== this.user.id || !saved.progress || saved.revision < this.revision ||
         this.view.status === 'expired') return false;
+    this.observeCoreMilestones(saved);
     if (this.adoptNewReset(saved)) return true;
     if (this.pending) {
       this.notify('conflict', saved);
@@ -483,6 +501,7 @@ export class CloudSave {
       if (!this.arsenalReceipt || this.arsenalReceipt.revision < account.revision) this.arsenalReceipt = account;
       return;
     }
+    this.observeCoreMilestones(account);
     if (this.adoptNewReset(account)) return;
     if (this.pending || this.view.conflict) {
       if (this.pending) {

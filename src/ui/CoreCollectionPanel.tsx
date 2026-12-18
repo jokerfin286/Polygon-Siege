@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
+import { CORE_SCORE_MILESTONES } from '../account/progress';
 import { CORE_BONUS, CORE_CASE_PRICE, CORE_CASE_TABLE, coreRank, type CoreCollection } from '../game/cores';
 import { SHAPES, shapeVertices } from '../game/defs';
 import { shapeName, type Lang } from '../i18n';
@@ -8,6 +9,9 @@ export type CoreCaseReward = { id: string; rank: number; duplicate: boolean };
 const copy = {
   ru: {
     title: 'Кейс ядер', description: 'Внутри одна случайная фигура. Первое выпадение открывает её. Ранг 2 — за 2 копии, ранг 3 — за 4. Круг уже открыт и тоже может выпасть.',
+    freeOpen: 'Открыть бесплатно', freeLeft: 'Бесплатных кейсов', milestones: 'Кейсы за очки',
+    signedMilestones: 'По одному бесплатному кейсу за каждый порог. Нужен подтверждённый забег в обычном режиме.',
+    guestMilestones: 'Войди в аккаунт, чтобы получать бесплатные кейсы за подтверждённые забеги в обычном режиме.',
     open: 'Открыть кейс', retry: 'Проверить открытие', working: 'Открываем…', low: 'Не хватает монет', figures: 'Коллекция и шансы',
     figure: 'Фигура', probability: 'Шанс', rank: 'Ранг', locked: 'Не открыто', active: 'Выбрано', select: 'Выбрать',
     new: 'Новое ядро', duplicate: 'Повторное ядро', copies: 'Копии', max: 'Макс. ранг',
@@ -16,6 +20,9 @@ const copy = {
   },
   en: {
     title: 'Core Case', description: 'Contains one random shape. The first drop unlocks it. Rank 2 takes 2 copies and rank 3 takes 4. Circle starts unlocked and can still drop.',
+    freeOpen: 'Open for free', freeLeft: 'Free cases', milestones: 'Score milestones',
+    signedMilestones: 'One free case per milestone, earned in a verified Normal run.',
+    guestMilestones: 'Sign in to earn free cases from verified Normal runs.',
     open: 'Open case', retry: 'Check opening', working: 'Opening…', low: 'Not enough coins', figures: 'Collection and odds',
     figure: 'Shape', probability: 'Chance', rank: 'Rank', locked: 'Locked', active: 'Equipped', select: 'Equip',
     new: 'New core', duplicate: 'Duplicate core', copies: 'Copies', max: 'Max rank',
@@ -49,14 +56,15 @@ function CaseGlyph() {
   </svg>;
 }
 
-export function CoreCollectionPanel({ lang, collection, coins, busy, retry, error, reward, onOpen, onEquip, price }: {
-  lang: Lang; collection: CoreCollection; coins: number; busy: boolean; retry?: boolean; error?: string; reward?: CoreCaseReward;
+export function CoreCollectionPanel({ lang, collection, coins, signedIn, freeCases = 0, busy, retry, error, reward, onOpen, onEquip, price }: {
+  lang: Lang; collection: CoreCollection; coins: number; signedIn: boolean; freeCases?: number; busy: boolean; retry?: boolean; error?: string; reward?: CoreCaseReward;
   onOpen?: () => void; onEquip?: (id: string) => void; price: (n: number) => ReactNode;
 }) {
   const x = copy[lang];
   const chance = new Intl.NumberFormat(lang, { style: 'percent', maximumFractionDigits: 2 });
   const won = reward && SHAPES[reward.id];
-  const affordable = coins >= CORE_CASE_PRICE;
+  const free = freeCases > 0;
+  const affordable = free || coins >= CORE_CASE_PRICE;
   return <section className="shop-core-panel" aria-label={x.title}>
     <article className="shop-card shop-core-case">
       <CaseGlyph />
@@ -64,11 +72,17 @@ export function CoreCollectionPanel({ lang, collection, coins, busy, retry, erro
         <h3>{x.title}</h3>
         <p>{x.description}</p>
         <button type="button" className="shop-price" data-open-core-case disabled={busy || (!affordable && !retry) || !onOpen} onClick={onOpen}>
-          <span>{busy ? x.working : retry ? x.retry : x.open}</span>{!retry && <span className="shop-core-cost">{price(CORE_CASE_PRICE)}</span>}
+          <span>{busy ? x.working : retry ? x.retry : free ? x.freeOpen : x.open}</span>{!retry && !free && <span className="shop-core-cost">{price(CORE_CASE_PRICE)}</span>}
         </button>
+        {free && <small className="shop-core-free" role="status">{x.freeLeft}: {freeCases.toLocaleString(lang)}</small>}
         {!affordable && !retry && <small className="shop-core-unaffordable">{x.low}</small>}
       </div>
     </article>
+    <section className="shop-card shop-core-milestones" aria-label={x.milestones}>
+      <h3>{x.milestones}</h3>
+      <p>{signedIn ? x.signedMilestones : x.guestMilestones}</p>
+      <ul>{CORE_SCORE_MILESTONES.map(score => <li key={score}>{score.toLocaleString(lang)}</li>)}</ul>
+    </section>
     {error && <p className="shop-action-error" role="alert">{error}</p>}
     <div role="status" aria-atomic="true" className="shop-core-result">
       {reward && won && <div className="shop-card shop-core-reward">

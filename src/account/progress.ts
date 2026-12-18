@@ -39,6 +39,8 @@ export interface Account {
   progress: Progress | null;
   resetEpoch?: string;
   coreCaseRevision?: number;
+  freeCoreCases?: number;
+  coreMilestoneRevision?: number;
   cosmetics?: AccountCosmetics;
   admin?: AccountAdmin;
   betaMedal?: true;
@@ -49,6 +51,7 @@ export const loginPattern = /^[\p{L}\p{N}][\p{L}\p{N}_-]{2,19}$/u;
 export const passwordMin = 12;
 export const passwordMax = 128;
 export const maxSaveBytes = 32 * 1024;
+export const CORE_SCORE_MILESTONES = [100_000, 250_000, 500_000, 1_000_000] as const;
 
 export function blankProgress(): Progress {
   return { version: 1, meta: newMeta(), scores: [], best: 0 };

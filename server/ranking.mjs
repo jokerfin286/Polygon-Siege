@@ -3,6 +3,7 @@ import { Worker } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
 import { buildCoreStartConfig } from '../src/game/meta.ts';
 import { adminTestRules, buildMainRules, isBuildMainRules, hz, legacyMainRules, portableMainRules } from '../src/ranking/run.ts';
+import { readRankedBuild, readRankedLoadout } from '../src/ranking/public-build.ts';
 import { validProof } from './replay.mjs';
 
 const week = 7 * 86400_000;
@@ -26,7 +27,7 @@ function verify(input) {
   });
 }
 
-export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null, currentRevision } = {}) {
+export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null, currentRevision, milestones } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS main_runs (
       id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -47,6 +48,10 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
       score INTEGER NOT NULL, level INTEGER NOT NULL, shape TEXT NOT NULL, ms INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS build_best_by_score ON world_best_build(score DESC);
+    CREATE TABLE IF NOT EXISTS world_build_loadouts (
+      run_id TEXT PRIMARY KEY NOT NULL REFERENCES main_runs(id) ON DELETE CASCADE,
+      loadout TEXT NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS admin_test_runs (
       run_id TEXT PRIMARY KEY NOT NULL REFERENCES main_runs(id) ON DELETE CASCADE,
       admin_rules INTEGER NOT NULL,
@@ -83,6 +88,10 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
   }
   const classic = standings('world_best');
   const build = standings('world_best_build');
+  const saveLoadout = db.prepare('INSERT INTO world_build_loadouts (run_id,loadout) VALUES (?,?)');
+  const deleteLoadout = db.prepare('DELETE FROM world_build_loadouts WHERE run_id=?');
+  const readLoadout = db.prepare(`SELECT b.score,b.shape,b.level,b.ms,s.loadout FROM world_best_build b
+    JOIN world_build_loadouts s ON s.run_id=b.run_id WHERE b.player_id=?`);
   const standingsFor = ticketRules => isBuildMainRules(ticketRules) ? build : classic;
   const getRun = db.prepare(`SELECT m.id,m.started,m.status,m.rules,m.seed,m.config,
     a.run_id IS NOT NULL AS admin_allowed,a.admin_rules,a.used_admin,a.public_test
@@ -154,7 +163,10 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
       const current = personalBest ? buildBoard(id).mine : null;
       worldRecord = current?.rank === 1 && current.score === best.score;
     }
-    return { ...scope, accepted, personalBest, worldRecord };
+    const coreMilestones = accepted ? milestones?.fromRun(id, run.id) : null;
+    return { ...scope, accepted, personalBest, worldRecord,
+      ...(coreMilestones?.length ? { coreMilestones, freeCoreCases: milestones.state(id).available } : {}),
+    };
   }
   const active = new Map();
   let nextCleanup = 0;
@@ -248,6 +260,10 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
           .run(improved ? run.config : null, improved ? journal : null, runId);
         publishedTest = improved;
       } else {
+        // A case comes only from the verified ordinary result, never the
+        // claimed score or an administrator test. Ledger inserts are atomic
+        // with settlement and survive later leaderboard resets.
+        if (result && isBuildMainRules(run.rules)) milestones?.award(id, runId, result.score);
         const standing = standingsFor(run.rules);
         const previous = standing.best.get(id);
         const improved = result !== null && isRankingImprovement(result.score, previous?.score);
@@ -255,6 +271,11 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
         const worldRecord = improved && isRankingImprovement(result.score, globalBest?.score);
         if (improved) {
           standing.upsert.run(id, runId, result.score, result.level, result.shape, result.ms);
+          if (standing === build) {
+            if (previous) deleteLoadout.run(previous.run_id);
+            const loadout = readRankedLoadout(verified.rankedLoadout);
+            if (loadout) saveLoadout.run(runId, JSON.stringify(loadout));
+          }
           // A superseded best no longer needs its replay, but may be retried
           // within the ticket window. Preserve only its world-record flag.
           if (previous) db.prepare(`UPDATE main_runs SET journal=NULL, config=
@@ -297,6 +318,19 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
   const board = (id, includeAdminTest = false) => visibleBoard(classic, classicAdmin, id, includeAdminTest);
   const buildBoard = (id, includeAdminTest = true) => visibleBoard(build, buildAdmin, id, includeAdminTest);
 
+  // The caller must enforce current top-100 membership and profile opt-in
+  // in the same read transaction. No historic record is inferred from a save.
+  function publicRankedBuild(id) {
+    const row = readLoadout.get(id);
+    if (!row) return null;
+    const testScore = publicTestOwner() === id && canAdmin(id) ? buildAdmin.testBest.get(id)?.score : undefined;
+    if (testScore > row.score) return null;
+    try {
+      const { score, shape, level, ms, loadout } = row;
+      return readRankedBuild({ ...JSON.parse(loadout), score, shape, level, ms });
+    } catch { return null; }
+  }
+
   // The token is private, not an authorization credential. Bind it to the
   // player and immutable selected test ticket to prevent stale confirmation.
   const testBestToken = (scope, id, row) => createHash('sha256')
@@ -338,6 +372,8 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
   const invalidateOld = db.prepare("UPDATE main_runs SET status='reset',config=NULL,journal=NULL WHERE player_id=? AND status!='reset'");
   function clearForReset(id) {
     classic.erase.run(id);
+    const best = build.best.get(id);
+    if (best) deleteLoadout.run(best.run_id);
     build.erase.run(id);
     classicAdmin.erase.run(id);
     buildAdmin.erase.run(id);
@@ -345,5 +381,5 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
     invalidateOld.run(id);
   }
 
-  return { start, finish, board, buildBoard, previewAdminTestBest, removeAdminTestBest, clearForReset };
+  return { start, finish, board, buildBoard, publicRankedBuild, previewAdminTestBest, removeAdminTestBest, clearForReset };
 }

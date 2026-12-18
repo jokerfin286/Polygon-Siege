@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { SHAPES } from '../game/defs';
+import { readRankedBuild, type RankedBuild } from '../ranking/public-build';
 import type { PublicProfileMedal } from '../ProfileAwards';
 import { request } from './api';
 
@@ -10,6 +11,7 @@ export type PublicBoard = 'build' | 'archive';
 export interface PublicProfileDetails {
   title: 'admin' | 'creator' | 'beta' | 'winter' | null;
   medals: PublicProfileMedal[];
+  rankedBuild?: RankedBuild;
   runs: { score: number; shape: string; level: number; ms: number; date: number }[];
 }
 
@@ -18,13 +20,15 @@ function readPublicDetails(value: unknown): PublicProfileDetails | null {
   const wire = value.profile;
   if (wire === null) return null;
   if (!wire || typeof wire !== 'object') throw new Error('Invalid public profile');
-  const { title, medals, runs } = wire as Partial<PublicProfileDetails>;
+  const { title, medals, runs, rankedBuild } = wire as Partial<PublicProfileDetails>;
   if (title !== null && title !== 'admin' && title !== 'creator' && title !== 'beta' && title !== 'winter' ||
       !Array.isArray(medals) || medals.length > 9 || !Array.isArray(runs) || runs.length > 3) {
     throw new Error('Invalid public profile');
   }
+  const build = readRankedBuild(rankedBuild);
   return {
     title,
+    ...(build ? { rankedBuild: build } : {}),
     medals: medals.map(item => {
       if (!item || !MEDALS.has(item.kind)) throw new Error('Invalid public medal');
       return { kind: item.kind };

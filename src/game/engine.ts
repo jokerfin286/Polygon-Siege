@@ -4,13 +4,13 @@ import {
 } from './winterEvent.ts';
 import { POLAR_FORGER, EVIL_SANTA, WINTER_BOSS_MINIONS, winterBossPattern } from './winterBosses.ts';
 import {
-  SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CORE_LEVEL_INTERVAL, UPGRADES, buildPool, canKeepCore,
+  SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CORE_LEVEL_INTERVAL, CROSS_REGEN_PER_SECOND, UPGRADES, buildPool, canKeepCore,
   type EnemyDef, type WeaponId, type UpgDef, type PoolEntry,
 } from './defs.ts';
 import { CORE_BONUS } from './cores.ts';
 import { FX } from './fx.ts';
 import { winterMath } from './winterMath.ts';
-import { adminTestRules, buildMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, isFixedCoreRules, portableMainRules, progressiveComboMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
+import { adminTestRules, balancedComboMainRules, buildMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, isFixedCoreRules, portableMainRules, progressiveComboMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
 import { sfx } from './sfx.ts';
 import { savePendingResult, settleResult, type RunResult } from './storage.ts';
 import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
@@ -104,6 +104,7 @@ export interface PublicState {
   combo: number;
   owned: Record<string, number>;
   build: { limit: number; slots: readonly { id: string; rank: number; max: number }[]; token: boolean; canReplace: boolean } | null;
+  cursedBeacon: { canActivate: boolean; active: boolean; seconds: number } | null;
   paused: boolean;
   coinsEarned: number;
   bonusScore: number;
@@ -212,6 +213,9 @@ export class Game {
   private buildStartMods: Record<string, number> = {};
   private buildTokenHeld = false;
   buildTokenDrop: { x: number; y: number } | null = null;
+  private beaconRules = false;
+  private nextCurseAt = 50;
+  cursedBeacon: { x: number; y: number; expires: number; started: number | null; pulses: number } | null = null;
   pool: PoolEntry[] = buildPool();
   choices: Choice[] = []; rerolls = 0; pendingLevels = 0;
   stats: ReturnType<Game['computeStats']> | null = null;
@@ -468,8 +472,11 @@ export class Game {
     this.buildMode = !winter && (ticket ? isBuildMainRules(ticket.rules) : enableGuestBuild);
     this.choiceReplacement = this.buildMode && (!ticket || isChoiceSwapRules(ticket.rules));
     this.fixedCore = this.buildMode && (!ticket || isFixedCoreRules(ticket.rules));
-    this.smoothCombo = this.buildMode && (!ticket || ticket.rules === progressiveComboMainRules || ticket.rules === buildMainRules);
-    this.comboBonusScale = this.buildMode && (!ticket || ticket.rules === buildMainRules) ? 5 / 6 : 1;
+    this.smoothCombo = this.buildMode && (!ticket || ticket.rules === progressiveComboMainRules || ticket.rules === balancedComboMainRules || ticket.rules === buildMainRules);
+    this.comboBonusScale = this.buildMode && (!ticket || ticket.rules === balancedComboMainRules || ticket.rules === buildMainRules) ? 5 / 6 : 1;
+    this.beaconRules = this.buildMode && (!ticket || ticket.rules === buildMainRules);
+    this.nextCurseAt = 50;
+    this.cursedBeacon = null;
     this.buildOfferSeed = ticket?.seed ?? (this.choiceReplacement ? Math.floor(Math.random() * 0x100000000) : 0);
     this.buildTokenSerial = 0;
     this.buildSlots = [];
@@ -591,7 +598,8 @@ export class Game {
       pickup: 265 * (1 + (m.pickup || 0)),
       xpMul: 1 + (m.xpm || 0),
       armor: (m.armor || 0) + squareFortress + octagonTreads,
-      regen: (m.regen || 0) + circleFlow * 0.5 + sanctuary * 0.75,
+      regen: (m.regen || 0) + circleFlow * 0.5 + sanctuary * 0.75 +
+        (this.beaconRules && sh.id === 'cross' ? CROSS_REGEN_PER_SECOND : 0),
       pierce: m.pierce || 0,
       multi: m.multi || 0,
       knock: 1 + (m.knock || 0),
@@ -986,6 +994,7 @@ export class Game {
     this.updateHelpers(dt);
     this.updateMines(dt);
     this.updateWeapons(dt);
+    if (this.phase === 'playing' && this.beaconRules) this.updateCursedBeacon();
     this.updateCamera(dt);
 
     // combo decay
@@ -1349,9 +1358,9 @@ export class Game {
 
   private elementalColor(base: string): string {
     const st = this.stats!;
-    if (st.fire > 0 && st.frost <= 0 && st.shock <= 0) return '#ff7a45';
-    if (st.frost > 0 && st.fire <= 0) return '#7dd3fc';
-    if (st.shock > 0 && st.fire <= 0) return '#c4b5fd';
+    if (st.fire > 0) return '#ff7a45';
+    if (st.frost > 0 || st.freeze > 0) return '#7dd3fc';
+    if (st.shock > 0) return '#c4b5fd';
     if (st.poison > 0) return '#a3e635';
     if (st.voidMark > 0) return '#e879f9';
     return base;
@@ -1418,7 +1427,7 @@ export class Game {
           fx = nx; fy = ny;
         }
       } else if (w.kind === 'nova') {
-        this.explode(ox, oy, this.novaRadius(), dmgBase, col);
+        this.explode(ox, oy, this.novaRadius(), dmgBase, col, this.beaconRules);
       } else {
         for (let i = 0; i < count; i++) {
           const p = this.freeProj();
@@ -1560,7 +1569,7 @@ export class Game {
     }
   }
 
-  private explode(x: number, y: number, r: number, dmg: number, color: string) {
+  private explode(x: number, y: number, r: number, dmg: number, color: string, infuse = false) {
     if (this._dmgDepth >= Game.MAX_CASCADE || this.effectBudget <= 0) return;
     this.fx.ring(x, y, r * 0.2, r, 0.3, 6, color);
     this.fx.burst(x, y, 16, color, { spd: r * 3.4, size: 3.4, life: 0.4, drag: 0.84 });
@@ -1573,7 +1582,7 @@ export class Game {
         const dx = e.x - x, dy = e.y - y;
         if (this.math.hypot(dx, dy) < r + e.r) {
           const a = this.math.atan2(dy, dx);
-          this.damageEnemy(e, dmg, false, this.math.cos(a) * 200, this.math.sin(a) * 200, 1);
+          this.damageEnemy(e, dmg, false, this.math.cos(a) * 200, this.math.sin(a) * 200, 1, infuse);
         }
       }
     } finally {
@@ -2110,11 +2119,12 @@ export class Game {
     return best;
   }
 
-  private damageEnemy(e: Enemy, dmg: number, crit: boolean, kx: number, ky: number, chainDepth = 0) {
+  private damageEnemy(e: Enemy, dmg: number, crit: boolean, kx: number, ky: number, chainDepth = 0, infuse = false) {
     if (this.phase === 'dead' || !e.active || e.hp <= 0 || !Number.isFinite(dmg) || dmg <= 0) return;
     if (chainDepth > 0 && this.effectBudget-- <= 0) return;
     const st = this.stats!;
     const primary = chainDepth === 0;
+    const elemental = primary || infuse;
     const sourceId = e.id, sourceX = e.x, sourceY = e.y;
     let d = dmg;
     if (st.closeQuarters && (e.x - this.px) ** 2 + (e.y - this.py) ** 2 <= 150 ** 2) d *= 1 + st.closeQuarters;
@@ -2140,12 +2150,12 @@ export class Game {
     e.flash = 0.14;
     e.vx += kx; e.vy += ky;
     if (st.leech > 0) this.hp = Math.min(this.maxHp, this.hp + dealt * st.leech);
-    if (primary && st.fire > 0) {
+    if (elemental && st.fire > 0) {
       e.burn = Math.max(e.burn, (1.6 + st.fire * 0.5) * st.firedmg);
       e.burnDps = Math.max(e.burnDps, d * 0.18 * st.firedmg * st.fire);
       this.fx.burst(e.x, e.y, 2, '#ff7a45', { spd: 80, size: 2.2, life: 0.25 });
     }
-    if (primary && (st.frost > 0 || st.freeze > 0)) {
+    if (elemental && (st.frost > 0 || st.freeze > 0)) {
       const chance = Math.min(0.85, 0.22 * (st.frost || 0) * st.frostpow + (st.freeze || 0));
       if (this.random() < chance) {
         const duration = (0.7 + 0.35 * Math.max(1, st.frost) * st.frostpow) * (e.def.boss ? 0.4 : 1);
@@ -2153,7 +2163,7 @@ export class Game {
         this.fx.burst(e.x, e.y, 3, '#7dd3fc', { spd: 90, size: 2.4, life: 0.3 });
       }
     }
-    if (primary && st.poison > 0) {
+    if (elemental && st.poison > 0) {
       e.poison = Math.max(e.poison, 2.4 + st.poison * 0.6);
       e.poisonDps = Math.max(e.poisonDps, d * 0.12 * st.poison * st.poisonMul);
     }
@@ -2176,8 +2186,8 @@ export class Game {
 
     // Secondary hits cannot start fresh proc trees. Each lightning cast visits
     // an enemy only once, and all secondary work shares a bounded frame budget.
-    if (!primary) return;
-    if (st.explode > 0 && this.random() < 0.15 * st.explode) this.explode(sourceX, sourceY, 46 * st.aoe, d * 0.6, '#ffb347');
+    if (!elemental) return;
+    if (primary && st.explode > 0 && this.random() < 0.15 * st.explode) this.explode(sourceX, sourceY, 46 * st.aoe, d * 0.6, '#ffb347');
     if (st.shock > 0 || st.chainhit > 0) {
       const visited = new Set<number>([sourceId]);
       const jumps = Math.min(8, st.shock + st.chainhit + st.heptagonRelay);
@@ -2330,6 +2340,66 @@ export class Game {
     this.winterDrops.push({ x: clamp(x, 22, this.worldW - 22), y: clamp(y, 22, this.worldH - 22), value });
   }
 
+  private canActivateCursedBeacon() {
+    const b = this.cursedBeacon;
+    if (!this.beaconRules || !b || b.started !== null || this.elapsed >= b.expires ||
+        this.phase !== 'playing' || this.buildTokenHeld || this.buildTokenDrop) return false;
+    return (this.px - b.x) ** 2 + (this.py - b.y) ** 2 <= 100 ** 2;
+  }
+
+  activateCursedBeacon(): boolean {
+    if (!this.canActivateCursedBeacon()) return false;
+    const b = this.cursedBeacon!;
+    b.started = this.elapsed;
+    b.expires = this.elapsed + 20;
+    this.fx.ring(b.x, b.y, 22, 105, .52, 4, '#df9bff');
+    this.push();
+    return true;
+  }
+
+  private updateCursedBeacon() {
+    const t = this.elapsed;
+    const b = this.cursedBeacon;
+    if (b) {
+      if (t >= b.expires) {
+        this.cursedBeacon = null;
+        if (b.started !== null && !this.buildTokenHeld && !this.buildTokenDrop) {
+          this.buildTokenHeld = true;
+          this.buildTokenSerial++;
+          this.fx.ring(this.px, this.py, 22, 105, .52, 4, '#ae9bff');
+          this.banner(this.lang === 'ru' ? 'Жетон замены получен' : 'Replacement token earned', 2);
+          sfx.buy();
+        }
+        this.push();
+        return;
+      }
+      if (b.started !== null && b.pulses < 4 && t - b.started >= 1 + b.pulses * 5) {
+        const count = this.endless ? 5 : 3 + (b.pulses >= 2 ? 1 : 0);
+        const turn = b.pulses++ * 1.24;
+        for (let i = 0; i < count; i++) {
+          const a = turn + i * (2 * Math.PI / count);
+          const x = this.px + this.math.cos(a) * 350;
+          const y = this.py + this.math.sin(a) * 350;
+          this.spawnEnemy(i % 2 ? 'etriangle' : 'esquare', x, y, 1.12);
+          this.fx.ring(clamp(x, 0, this.worldW), clamp(y, 0, this.worldH), 10, 52, .48, 3, '#d48aff');
+        }
+      }
+      return;
+    }
+    // Keep an offered 22s + 20s challenge away from campaign boss spawns.
+    // Entering/leaving the prompt itself never consumes the combat RNG.
+    if (t < this.nextCurseAt || this.buildTokenHeld || this.buildTokenDrop ||
+        this.bossT - t < 43 || this.enemies.some(e => e.active && e.def.boss)) return;
+    const offset = this.px < this.worldW / 2 ? 150 : -150;
+    this.cursedBeacon = {
+      x: clamp(this.px + offset, 90, this.worldW - 90),
+      y: clamp(this.py - 38, 90, this.worldH - 90),
+      expires: t + 22, started: null, pulses: 0,
+    };
+    this.nextCurseAt = t + 95;
+    this.push();
+  }
+
   private updateBuildTokenDrop() {
     const drop = this.buildTokenDrop;
     if (!drop || (this.px - drop.x) ** 2 + (this.py - drop.y) ** 2 > (this.pr + BUILD_TOKEN_RADIUS) ** 2) return;
@@ -2439,11 +2509,11 @@ export class Game {
       if (count < wantBlades) {
         o.kind = 1; o.r = 13 * st.psize; o.dist = 78;
         o.dmg = WEAPONS.blades.dmg * st.dmg * 1.1 * st.orbitDmg;
-        o.color = WEAPONS.blades.color;
+        o.color = this.elementalColor(WEAPONS.blades.color);
       } else {
         o.kind = 0; o.r = 11; o.dist = 100;
         o.dmg = 9 * st.dmg * st.orbitDmg;
-        o.color = '#7dd3fc';
+        o.color = this.elementalColor('#7dd3fc');
       }
       count++;
     }
@@ -2685,7 +2755,7 @@ export class Game {
                 p.vx = this.math.cos(ang) * 520; p.vy = this.math.sin(ang) * 520;
                 p.r = 3.6; p.dmg = h.dmg * st.dmg; p.pierce = h.kind === 5 ? 1 : 0; p.life = 1.1;
                 p.kind = 'bullet';
-                p.color = h.kind === 4 ? '#7dd3fc' : h.kind === 5 ? '#ff7a45' : '#8ef7ff';
+                p.color = h.kind === 4 ? '#7dd3fc' : h.kind === 5 ? '#ff7a45' : this.elementalColor('#8ef7ff');
                 p.rot = ang; p.spin = 8;
                 p.homing = st.homing + (h.kind === 4 ? 1.5 : 0); p.aoe = h.kind === 5 ? 22 : 0;
                 p.crit = this.random() < st.crit;
@@ -2725,7 +2795,7 @@ export class Game {
                 p.active = true; p.x = h.x + this.math.cos(ang) * 12; p.y = h.y + this.math.sin(ang) * 12;
                 p.vx = this.math.cos(ang) * 640; p.vy = this.math.sin(ang) * 640;
                 p.r = 4; p.dmg = h.dmg * st.dmg; p.pierce = 1; p.life = 1.1;
-                p.kind = 'bullet'; p.color = '#fbbf24'; p.rot = ang; p.spin = 8;
+                p.kind = 'bullet'; p.color = this.elementalColor('#fbbf24'); p.rot = ang; p.spin = 8;
                 p.homing = st.homing; p.aoe = 0; p.crit = this.random() < st.crit;
                 if (p.crit) p.dmg *= st.critd;
                 p.hits.length = 0; p.bounced = st.ricochet; p.split = 0; p.trail = 0;
@@ -2803,7 +2873,7 @@ export class Game {
             p.active = true; p.x = h.x; p.y = h.y;
             p.vx = this.math.cos(ang) * 560; p.vy = this.math.sin(ang) * 560;
             p.r = 4.6; p.dmg = h.dmg * st.dmg; p.pierce = 1; p.life = 1.3;
-            p.kind = 'disc'; p.color = '#7dfcd6'; p.rot = ang; p.spin = 18;
+            p.kind = 'disc'; p.color = this.elementalColor('#7dfcd6'); p.rot = ang; p.spin = 18;
             p.homing = st.homing; p.aoe = 0; p.crit = this.random() < st.crit;
             if (p.crit) p.dmg *= st.critd;
             p.hits.length = 0; p.bounced = st.ricochet; p.split = 0; p.trail = 0;
@@ -3001,6 +3071,11 @@ export class Game {
         slots: this.buildSlots.map(id => ({ id, rank: this.owned[id], max: buildDefinitions.get(id)!.max })),
         token: this.buildTokenHeld,
         canReplace: this.phase === 'playing' && this.buildTokenHeld && this.buildSlots.some(id => this.availableChoices(id).length > 0),
+      } : null,
+      cursedBeacon: this.cursedBeacon ? {
+        canActivate: this.canActivateCursedBeacon(),
+        active: this.cursedBeacon.started !== null,
+        seconds: Math.max(0, Math.ceil(this.cursedBeacon.expires - this.elapsed)),
       } : null,
       paused: this.phase === 'paused',
       coinsEarned: this.coinsEarned,

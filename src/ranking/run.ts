@@ -10,10 +10,11 @@ export const legacyBuildMainRules = 3;
 export const swapBuildMainRules = 4;
 export const fixedCoreMainRules = 5;
 export const progressiveComboMainRules = 6;
-export const buildMainRules = 7;
-export const buildWorldRules = [legacyBuildMainRules, swapBuildMainRules, fixedCoreMainRules, progressiveComboMainRules, buildMainRules] as const;
+export const balancedComboMainRules = 7;
+export const buildMainRules = 8;
+export const buildWorldRules = [legacyBuildMainRules, swapBuildMainRules, fixedCoreMainRules, progressiveComboMainRules, balancedComboMainRules, buildMainRules] as const;
 export const isFixedCoreRules = (version: number | undefined) =>
-  version === fixedCoreMainRules || version === progressiveComboMainRules || version === buildMainRules;
+  version === fixedCoreMainRules || version === progressiveComboMainRules || version === balancedComboMainRules || version === buildMainRules;
 export const isChoiceSwapRules = (version: number | undefined) => version === swapBuildMainRules || isFixedCoreRules(version);
 export const isBuildMainRules = (version: number | undefined) => version === legacyBuildMainRules || isChoiceSwapRules(version);
 export const buildOfferSize = 3;
@@ -23,7 +24,7 @@ export const hz = 60;
 export const maxTicks = 12 * 3600 * hz;
 export const maxInputs = 300_000;
 export const radix = 4096;
-export const command = { dash: 4000, pick: 4001, reroll: 4004, endless: 4005, replaceBuild: 4052, keepCore: 4058, chooseReplacement: 4060 } as const;
+export const command = { dash: 4000, pick: 4001, reroll: 4004, endless: 4005, replaceBuild: 4052, keepCore: 4058, chooseReplacement: 4060, activateBeacon: 4080 } as const;
 
 // A server-issued capability is never read from a submitted proof. Version 1
 // below reserves an independent action namespace, leaving ordinary codes intact.
@@ -134,6 +135,12 @@ export class RunLog {
     this.actions.length = length;
     this.lastTick = lastTick;
     return false;
+  }
+
+  activateBeacon(g: Game): boolean {
+    if (this.full || this.actions.length >= maxInputs || !g.activateCursedBeacon()) return false;
+    this.record(command.activateBeacon);
+    return true;
   }
 
   replaceBuild(g: Game, id: string, choice?: number): boolean {

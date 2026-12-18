@@ -10,6 +10,7 @@ import { applyPrestige, legacySafePrestige, RESET_UNLOCK_TERMS } from '../src/ga
 import { applyAppearance, resetPurchases, sameReset, shopSpent } from '../src/game/meta.ts';
 import { applyCoreCase, CORE_CASE_PRICE, CORE_CASE_WEIGHT, readCoreCollection } from '../src/game/cores.ts';
 import { ranking } from './ranking.mjs';
+import { coreMilestones } from './core-milestones.mjs';
 import { adminTools } from './admin.mjs';
 import { protectWinterProgress, winter } from './winter.mjs';
 import { winterDay, winterModifier, winterOpen } from '../src/game/winterEvent.ts';
@@ -125,7 +126,9 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     previewTest: (id, scope) => ranks.previewAdminTestBest(id, scope),
     removeTest: (id, version, scope) => ranks.removeAdminTestBest(id, version, scope),
   });
+  const milestones = coreMilestones(db);
   const ranks = ranking(db, clock, {
+    milestones,
     canAdmin: hasAdminGrant,
     canStartAdmin: id => hasAdminGrant(id) && admin.enabled(id),
     publicTestOwner: () => ownerId,
@@ -168,11 +171,14 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     const adminState = admin.state(id);
     const epoch = resetEpoch.get(id)?.reset_id;
     const caseRevision = coreCaseRevision.get(id)?.revision;
+    const earnedCases = milestones.state(id);
     return { user: { id, login: row.login }, revision: row.revision, updatedAt: row.updated_at,
       progress: row.progress ? JSON.parse(row.progress) : null,
       profilePublic: !!optedIn.get(id),
       ...(epoch ? { resetEpoch: epoch } : {}),
       ...(caseRevision ? { coreCaseRevision: caseRevision } : {}),
+      ...(earnedCases.revision ? { coreMilestoneRevision: earnedCases.revision } : {}),
+      ...(earnedCases.available ? { freeCoreCases: earnedCases.available } : {}),
       ...(adminState ? { admin: adminState } : {}),
       ...(mayChooseTitle(row) || isBeta(row) ? { cosmetics: { title: readTitle(row) } } : {}),
       ...(!mayChooseTitle(row) && isBeta(row) ? { betaMedal: true } : {}) };
@@ -232,7 +238,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     // Membership is physical top-100, not rank <= 100 (ties can cross the cut).
     // Both membership and opt-in are read from the same SQLite snapshot.
     db.exec('BEGIN DEFERRED');
-    let row, owner, title, beta;
+    let row, owner, title, beta, rankedBuild;
     try {
       if (ranksFor(null, data.board).top.some(entry => entry.name === data.name)) {
         row = selectPublished.get(data.name.toLowerCase(), data.name);
@@ -240,10 +246,12 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
           owner = mayChooseTitle(row);
           beta = isBeta(row);
           if (owner || beta) title = readTitle(row);
+          if (data.board === 'build') rankedBuild = ranks.publicRankedBuild(row.id);
         }
       }
     } finally { db.exec('COMMIT'); }
-    return row ? projectPublicProfile(row.progress, owner, title, beta) : null;
+    return row ? { ...projectPublicProfile(row.progress, owner, title, beta),
+      ...(rankedBuild ? { rankedBuild } : {}) } : null;
   }
 
   // Bounded work per process, per address and per normalized login.
@@ -444,7 +452,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
         } else {
           const meta = { ...current.progress.meta };
           const collection = readCoreCollection(meta.coreCollection);
-          if (open && meta.coins < CORE_CASE_PRICE ||
+          if (open && !current.freeCoreCases && meta.coins < CORE_CASE_PRICE ||
               equip && (!Object.hasOwn(collection.copies, data.id) || !collection.copies[data.id])) {
             status = 400; body = { error: 'badSave' };
           } else if (equip && data.id === collection.equipped) {
@@ -455,7 +463,9 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
               const result = applyCoreCase(collection, randomInt(CORE_CASE_WEIGHT));
               reward = result.reward;
               meta.coreCollection = result.collection;
-              meta.coins -= CORE_CASE_PRICE;
+              if (current.freeCoreCases) {
+                if (!milestones.consume(id)) throw new Error('Free case was no longer available');
+              } else meta.coins -= CORE_CASE_PRICE;
             } else meta.coreCollection = { ...collection, equipped: data.id };
             const next = readProgress({ ...current.progress, meta });
             if (!next || update.run(JSON.stringify(next), clock(), id, current.revision).changes !== 1) {

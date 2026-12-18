@@ -43,7 +43,7 @@ function equipRenderMotifs(g: Game, meta: Meta) {
 }
 
 const INITIAL: PublicState = {
-  build: null,
+  build: null, cursedBeacon: null,
   winterCrystals: 0, winterCrystalGoal: WINTER_CRYSTAL_GOAL, winterBossDefeated: false,
   winterBossesDefeated: 0, winterBossIndex: 0, winterBossPhase: 0,
   phase: 'menu', score: 0, best: 0, level: 1, kills: 0, time: 0, hp: 100, maxHp: 100,
@@ -114,11 +114,17 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const getAdminButton = useCallback(() => adminButton.current, []);
   const [menuWorldRecord, setMenuWorldRecord] = useState<number>();
   const [boardRevision, setBoardRevision] = useState(0);
+  const [coreMilestoneNotice, setCoreMilestoneNotice] = useState<{ runId: string; scores: readonly number[] } | null>(null);
+  const freeCoreCases = useSyncExternalStore(cloud?.subscribe ?? idle, () => cloud?.freeCoreCases ?? 0, () => 0);
   const [submissions] = useState(() => cloud ? new Submissions(cloud.user.id, (status, runId, context) => {
     // Background retries may confirm a record after a different run has started.
     // Keep that news on the menu without attributing it to the current result.
     if (status === 'worldRecord' && context?.board === 'build') setMenuWorldRecord(context.score);
     if (status === 'best' || status === 'worldRecord' || status === 'adminPublished' || status === 'verified') setBoardRevision(value => value + 1);
+    if (context?.coreMilestones?.length) {
+      if (currentRankedRun.current === runId) setCoreMilestoneNotice({ runId, scores: context.coreMilestones });
+      void cloud.refreshAfterExternalReset();
+    }
     if (!currentRankedRun.current || currentRankedRun.current === runId)
       setRankStatus(status === 'rejected' && adminResultRun.current === runId ? 'adminUnverified' : status);
   }, cloud.resetGeneration) : null);
@@ -192,6 +198,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const winterOwned = !!meta.winter2026;
   const winterCollection = WINTER_REWARDS.filter(key => meta[winterRights[key]] === true);
   const [shopOpen, setShopOpen] = useState(false);
+  const [shopInitialTab, setShopInitialTab] = useState<'shop' | 'cores'>('shop');
   const [guideOpen, setGuideOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const overlayRef = useRef(false);
@@ -208,7 +215,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     const nextScore = cloud?.progress?.scores ?? loadScores();
     const nextBest = cloud?.progress?.best ?? loadBest();
     setScores(nextScore); setBest(nextBest); setBestCache(nextBest);
-    setRecovered(null); setHighlight(-1); setRankStatus(null); setMenuWorldRecord(undefined);
+    setRecovered(null); setHighlight(-1); setRankStatus(null); setMenuWorldRecord(undefined); setCoreMilestoneNotice(null);
     setBoardRevision(value => value + 1);
     metaRef.current = latest;
     setMeta(latest);
@@ -422,6 +429,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
       if (k === 'escape' || k === 'p') { if (!e.repeat) g.togglePause(); return; }
       if (k === 'm') { if (!e.repeat) setMuted((m) => !m); return; }
+      if (k === 'e') { if (!e.repeat) log.current ? log.current.activateBeacon(g) : g.activateCursedBeacon(); return; }
       if (k === ' ') { g.tryDash(); return; }
       if (k === 'shift') { g.tryDash(); return; }
       g.keys.add(k);
@@ -556,6 +564,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     setAdminFocusRoll(false);
     setAdminSelectedBoss(null);
     currentWinterRun.current = winterSeed?.runId ?? null;
+    setCoreMilestoneNotice(null);
     if (!winter) {
       currentRankedRun.current = ticket?.runId ?? null;
       setRankStatus(null);
@@ -672,7 +681,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     sfx.select();
   }, []);
 
-  const openShop = useCallback(() => { sfx.resume(); sfx.select(); setShopOpen(true); }, []);
+  const openShop = useCallback(() => { sfx.resume(); sfx.select(); setShopInitialTab('shop'); setShopOpen(true); }, []);
+  const openCoreShop = useCallback(() => { sfx.resume(); sfx.select(); setShopInitialTab('cores'); setShopOpen(true); }, []);
   const closeShop = useCallback(() => { setShopOpen(false); }, []);
   const openGuide = useCallback(() => { gameRef.current?.keys.clear(); sfx.select(); setGuideOpen(true); }, []);
   const closeGuide = useCallback(() => setGuideOpen(false), []);
@@ -961,6 +971,18 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
       {winterRun && st.phase === 'playing' && <div className="pointer-events-none absolute inset-x-0 top-2 z-20 text-center"><WinterTimer lang={lang} elapsed={st.time} crystals={st.winterCrystals} goal={st.winterCrystalGoal}
         modifier={runModifier} bossesDefeated={st.winterBossesDefeated} bossIndex={st.winterBossIndex} phase={st.winterBossPhase} /></div>}
+      {st.phase === 'playing' && st.cursedBeacon && <div className="curse-hud" data-build-hud>
+        {st.cursedBeacon.active ? <span>{lang === 'ru' ? 'Выживи' : 'Survive'} · {st.cursedBeacon.seconds} {lang === 'ru' ? 'с' : 's'}</span>
+          : <button type="button" disabled={!st.cursedBeacon.canActivate} onClick={() => {
+            const game = gameRef.current;
+            if (!game || overlayRef.current) return;
+            if (log.current) log.current.activateBeacon(game);
+            else game.activateCursedBeacon();
+          }} title={lang === 'ru' ? 'Выживи 20 секунд и получи жетон замены' : 'Survive 20 seconds to earn a replacement token'}>
+            {st.cursedBeacon.canActivate ? (lang === 'ru' ? 'Активировать маяк' : 'Activate beacon') : (lang === 'ru' ? 'Подойди к маяку' : 'Approach the beacon')}
+            <small>{st.cursedBeacon.seconds} {lang === 'ru' ? 'с' : 's'}</small>
+          </button>}
+      </div>}
       {st.phase === 'playing' && st.build && <BuildHud lang={lang} build={st.build} open={buildOpen}
         triggerRef={buildTrigger} onOpen={openBuild} />}
       {buildOpen && st.phase === 'playing' && st.build && <BuildReplacementDialog lang={lang} build={st.build}
@@ -969,7 +991,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {st.phase === 'playing' && !!st.owned.dash && <DashButton onPress={dash} ringRef={dashRing} fillRef={dashFill} />}
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (
-        <StartScreen lang={lang} coreCollection={coreCollection} best={best} scores={scores} coins={meta.coins} recovered={recovered}
+        <StartScreen lang={lang} coreCollection={coreCollection} freeCoreCases={freeCoreCases} onCoreShop={openCoreShop}
+          coreMilestones={coreMilestoneNotice && coreMilestoneNotice.runId === currentRankedRun.current ? coreMilestoneNotice.scores : undefined} best={best} scores={scores} coins={meta.coins} recovered={recovered}
           online={available} signedIn={!!cloud} publicAppearance={publicAppearance} boardRevision={boardRevision} status={rankStatus} worldRecordScore={menuWorldRecord}
           adminControl={adminAccount?.enabled && <button type="button" ref={mainAdminButton} onClick={openAdminMenu}
             className="min-h-11 rounded-xl border border-cyan-300/40 bg-cyan-300/10 px-4 py-2.5 text-xs font-bold text-cyan-100 focus-visible:outline focus-visible:outline-cyan-300"
@@ -999,7 +1022,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {accountOpen && <AccountDialog lang={lang} cloud={cloud} available={available}
         guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onProfileChange={updateMeta} onClose={() => setAccountOpen(false)} />}
       {st.phase === 'menu' && shopOpen && (
-        <ShopModal lang={lang} meta={meta} coreCollection={coreCollection} coreBusy={coreBusy} coreRetry={cloud?.hasPendingCoreOpen} coreError={coreError} coreReward={coreReward}
+        <ShopModal lang={lang} meta={meta} initialTab={shopInitialTab} freeCoreCases={freeCoreCases} coreCollection={coreCollection} coreBusy={coreBusy} coreRetry={cloud?.hasPendingCoreOpen} coreError={coreError} coreReward={coreReward}
           coreReveal={coreReveal} onDismissCoreReveal={() => setCoreReveal(false)}
           onOpenCoreCase={() => { void changeCore(); }} onEquipCore={id => { void changeCore(id); }} signedIn={!!cloud} onReset={resetShop} onPrestige={updatePrestige} onAppearance={updateAppearance} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
       )}
@@ -1026,7 +1049,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
             crystals={st.winterCrystals} goal={st.winterCrystalGoal}
             bossesDefeated={st.winterBossesDefeated} bossIndex={st.winterBossIndex} phase={st.winterBossPhase}
             open={winterAvailable} onRetry={playWinter} onQuit={quit} />
-        : <GameOverScreen lang={lang} st={st} adminTest={adminTestResult} scores={scores} onRestart={play} onQuit={quit} highlight={highlight} status={rankStatus} />
+        : <GameOverScreen lang={lang} st={st}
+            coreMilestones={coreMilestoneNotice && coreMilestoneNotice.runId === currentRankedRun.current ? coreMilestoneNotice.scores : undefined} adminTest={adminTestResult} scores={scores} onRestart={play} onQuit={quit} highlight={highlight} status={rankStatus} />
       )}
       {starting && <div className="absolute inset-0 z-50 grid place-items-center bg-slate-950/85 p-4">
         <div role="status" className="glass max-w-sm space-y-4 rounded-2xl border border-cyan-400/25 p-6 text-center text-sm text-cyan-100">

@@ -8,9 +8,10 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { createApi } from '../server/api.mjs';
 import { headlessGame, replay } from '../server/replay.mjs';
+import { RESET_UNLOCK_TERMS } from '../src/game/prestige.ts';
 import { canKeepCore } from '../src/game/defs.ts';
 import { buildStartConfig } from '../src/game/meta.ts';
-import { blankProgress } from '../src/account/progress.ts';
+import { blankProgress, CORE_SCORE_MILESTONES } from '../src/account/progress.ts';
 import { buildMainRules, progressiveComboMainRules, fixedCoreMainRules, swapBuildMainRules, legacyBuildMainRules, rules, RunLog, command, radix } from '../src/ranking/run.ts';
 
 function play(ticket, keepCore = false) {
@@ -134,13 +135,18 @@ test('Issued classic, build and fixed-core tickets coexist with the new combo ru
   assert.ok((await profile('archive')).profile);
   assert.equal((await profile('build')).profile, null);
   const newResult = await publish(newProof);
-  assert.deepEqual(newResult, { board: 'build', accepted: true, personalBest: true, worldRecord: true });
+  const crossed = CORE_SCORE_MILESTONES.filter(n => n <= newProof.outcome.score);
+  assert.deepEqual(newResult, { board: 'build', accepted: true, personalBest: true, worldRecord: true,
+    ...(crossed.length ? { coreMilestones: crossed, freeCoreCases: crossed.length } : {}) });
   assert.deepEqual(await player('leaderboard'), oldSnapshot);
   const newSnapshot = await player('leaderboard', { board: 'build' });
   assert.equal(newSnapshot.mine.score, newProof.outcome.score);
   assert.equal(newSnapshot.mine.shape, 'octagon');
-  assert.deepEqual(await profile('build'), await profile('archive'));
-  assert.deepEqual(Object.keys((await profile('build')).profile).sort(), ['medals','runs','title']);
+  const { rankedBuild, ...shared } = (await profile('build')).profile;
+  assert.deepEqual(shared, (await profile('archive')).profile);
+  assert.equal(rankedBuild.score, newProof.outcome.score);
+  assert.equal(rankedBuild.shape, newProof.outcome.shape);
+  assert.deepEqual(Object.keys(shared).sort(), ['medals','runs','title']);
   assert.deepEqual(await guest('leaderboard', { board: 'build' }), { top: newSnapshot.top, mine: null });
   assert.equal((await publish(archivedProof)).accepted, true);
   assert.equal((await player('leaderboard')).mine.score, Math.max(oldProof.outcome.score, archivedProof.outcome.score));
@@ -171,7 +177,7 @@ test('A natural ranked run can keep its core and replay with exact results', () 
   assert.ok(play(ticket, true), 'a real core offer was declined');
 });
 
-test('A natural boss token run selects a particular replacement and replays exactly', () => {
+test('A natural boss token run replays exactly and awards only its verified core milestone', async t => {
   const progress = blankProgress();
   progress.meta.upgrades = { s_hp: 8, s_dmg: 8, s_regen: 6, s_rate: 6, s_armor: 5, s_xp: 6, s_pickup: 5 };
   const config = buildStartConfig(progress.meta);
@@ -210,4 +216,64 @@ test('A natural boss token run selects a particular replacement and replays exac
   const proof = log.proof(result);
   assert.ok(proof.actions.some(action => action % radix === command.chooseReplacement + 2));
   assert.deepEqual(replay(ticket, config, proof), proof.outcome);
+  assert.equal(proof.outcome.score, 125168);
+  let backend, now = Date.now();
+  const server = createServer((req, res) => backend.handle(req, res));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const dir = mkdtempSync(join(tmpdir(), 'ps-core-milestone-replay-'));
+  const database = join(dir, 'test.sqlite');
+  backend = createApi({ origin, database, clock: () => now });
+  const fixtures = new DatabaseSync(database);
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    fixtures.close(); backend.close(); rmSync(dir, { recursive: true, force: true });
+  });
+  let cookie = '';
+  async function post(path, data, status = 200) {
+    const response = await fetch(origin + '/api/' + path, { method: 'POST',
+      headers: { origin, cookie, 'Content-Type': 'application/json', 'X-Polygon': '1' },
+      body: JSON.stringify(data) });
+    const set = response.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    const json = await response.json();
+    assert.equal(response.status, status, path + ' ' + JSON.stringify(json));
+    return json;
+  }
+  const { user } = await post('register', { login: 'MilestoneRun', password: randomUUID() });
+  const initial = await post('progress', { userId: user.id, progress, revision: 0 });
+  const start = now;
+  const issue = fixtures.prepare('INSERT INTO main_runs (id,player_id,started,rules,seed,config) VALUES (?,?,?,?,?,?)');
+  const attempt = (id, rules = ticket.rules) => issue.run(id, user.id, start, rules, ticket.seed, JSON.stringify(config));
+  attempt(ticket.runId);
+  attempt('bad-milestone-score');
+  now += 1_000_000;
+  const corrupt = await post('runs/finish', {
+    userId: user.id, mode: 'main', ...proof, runId: 'bad-milestone-score',
+    outcome: { ...proof.outcome, score: 1_000_000 },
+  });
+  assert.equal(corrupt.accepted, false);
+  assert.equal((await post('session', {})).freeCoreCases, undefined);
+  const accepted = await post('runs/finish', { userId: user.id, mode: 'main', ...proof });
+  assert.equal(accepted.accepted, true);
+  assert.deepEqual(accepted.coreMilestones, [100_000]);
+  assert.equal(accepted.freeCoreCases, 1);
+  assert.deepEqual(await post('runs/finish', { userId: user.id, mode: 'main', ...proof }), accepted);
+  let state = await post('session', {});
+  assert.equal(state.revision, initial.revision, 'reward balance does not overwrite ordinary progress');
+  assert.equal(state.freeCoreCases, 1);
+  const free = await post('shop/core', { userId: user.id, kind: 'open', revision: state.revision, requestId: 'redeem-milestone' });
+  assert.ok(free.reward.id);
+  assert.equal(free.account.freeCoreCases, undefined);
+  assert.equal(free.account.progress.meta.coins, 0);
+  assert.equal((await post('runs/finish', {userId: user.id, mode: 'main', ...proof})).freeCoreCases, 0);
+  const reset = await post('shop/reset', { userId: user.id, revision: free.account.revision,
+    requestId: 'reset-after-case', confirmReset: RESET_UNLOCK_TERMS });
+  attempt('repeated-milestone');
+  const repeated = await post('runs/finish', { ...proof, userId: user.id, mode: 'main', runId: 'repeated-milestone' });
+  assert.equal(repeated.accepted, true);
+  assert.equal(repeated.coreMilestones, undefined);
+  state = await post('session', {});
+  assert.equal(state.freeCoreCases, undefined);
+  assert.equal(state.coreMilestoneRevision, reset.coreMilestoneRevision);
 });

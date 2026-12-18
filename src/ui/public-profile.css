@@ -232,3 +232,53 @@
   }
   .ps-public-profile-table td:first-child > span { display: inline; margin-inline-end: 4px; }
 }
+
+.ps-public-profile-build {
+  padding: clamp(9px, 2.4vw, 14px);
+  border: 1px solid #477399;
+  border-radius: 12px;
+  min-width: 0;
+  background: #101f35;
+}
+.ps-public-profile-build > h3 {
+  color: #e8faff;
+  font-size: 1.06rem;
+  font-weight: 750;
+  line-height: 1.3;
+}
+.ps-public-profile-build > h4 { color: #d3ecf8; font-size: .85rem; margin-block: 9px 5px; font-weight: 650; }
+.ps-public-profile-build > p { color: #bfcee6; font-size: .82rem; margin-top: 3px; }
+.ps-public-profile-weapon-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.ps-public-profile-weapon-list li {
+  border-radius: 7px;
+  background: #0c1628;
+  color: #e0efff;
+  font-size: .81rem;
+  line-height: 1.3;
+  padding: 5px 8px;
+  overflow-wrap: anywhere;
+}
+.ps-public-profile-weapon-list li span { margin-inline-end: 4px; }
+.ps-public-profile-card-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.ps-public-profile-card-list li {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  align-items: baseline;
+  padding: 6px 7px;
+  gap: 1px 5px;
+  border: 1px solid #314e6d;
+  border-radius: 8px;
+  background: #0c1628;
+  min-width: 0;
+}
+.ps-public-profile-card-list li span { color: #91dbff; font-weight: 750; text-align: center; }
+.ps-public-profile-card-list li strong { color: #e6f4ff; font-size: .83rem; line-height: 1.2; overflow-wrap: anywhere; }
+.ps-public-profile-card-list li small {
+  grid-column: 2;
+  color: #bccce6;
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 400px) {
+  .ps-public-profile-card-list { grid-template-columns: minmax(0, 1fr); }
+}

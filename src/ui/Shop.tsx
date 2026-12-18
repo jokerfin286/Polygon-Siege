@@ -131,16 +131,17 @@ function hexPts(cx: number, cy: number, r: number) {
 
 type AppearanceKind = 'skin' | 'arena' | 'trail';
 
-export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onReset, onPrestige, onAppearance, coreCollection, coreBusy, coreRetry, coreError, coreReward, coreReveal, onDismissCoreReveal, onOpenCoreCase, onEquipCore }: {
+export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onReset, onPrestige, onAppearance, coreCollection, coreBusy, coreRetry, freeCoreCases, initialTab, coreError, coreReward, coreReveal, onDismissCoreReveal, onOpenCoreCase, onEquipCore }: {
   onPrestige: (id: string, action: PrestigeAction) => Promise<boolean>;
   coreReveal?: boolean; onDismissCoreReveal?: () => void;
+  initialTab?: 'shop' | 'cores'; freeCoreCases?: number;
   coreCollection?: CoreCollection; coreBusy?: boolean; coreRetry?: boolean; coreError?: string; coreReward?: CoreCaseReward;
   onOpenCoreCase?: () => void; onEquipCore?: (id: string) => void;
   onAppearance: (kind: AppearanceKind, id: string) => Promise<boolean>;
   signedIn: boolean; onReset: () => Promise<ResetReward | null>;
   lang: Lang; meta: Meta; onChange: (m: Meta) => void; onClose: () => void; onLang: (l: Lang) => void;
 }) {
-  const [tab, setTab] = useState<typeof tabs[number]>('shop');
+  const [tab, setTab] = useState<typeof tabs[number]>(initialTab === 'cores' && coreCollection ? 'cores' : 'shop');
   const [flash, setFlash] = useState('');
   const [footerActions, setFooterActions] = useState<HTMLDivElement | null>(null);
   const pending = useRef(false);
@@ -253,6 +254,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
         <div key={tab} className="shop-content" aria-busy={savingAppearance || !!coreBusy}>
           {appearanceError && <p className="shop-hint shop-action-error" role="alert">{x.appearanceError}</p>}
           {tab === 'cores' && coreCollection && <CoreCollectionPanel lang={lang} collection={coreCollection} coins={meta.coins}
+            signedIn={signedIn} freeCases={freeCoreCases}
             busy={savingAppearance || !!coreBusy} retry={coreRetry} error={coreError} reward={coreReveal ? undefined : coreReward} price={price}
             onOpen={onOpenCoreCase} onEquip={onEquipCore} />}
           {tab === 'style' && <>

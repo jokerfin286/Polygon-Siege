@@ -1,4 +1,5 @@
 import { codeOf, request } from '../account/api.ts';
+import { CORE_SCORE_MILESTONES } from '../account/progress.ts';
 import type { CloudSave } from '../account/sync.ts';
 import { PRESTIGE_LOADOUT, type StartConfig } from '../game/meta.ts';
 import type { RunResult } from '../game/storage.ts';
@@ -26,6 +27,7 @@ export async function startRanked(cloud: CloudSave): Promise<RankedTicket> {
 export interface RankReceiptContext {
   board: 'build' | 'archive';
   score: number;
+  coreMilestones?: readonly number[];
 }
 
 // Keep action logs outside the save and its payout queue. An unavailable leaderboard
@@ -101,10 +103,15 @@ export class Submissions {
         try {
           const receipt = await request('runs/finish', { ...proof, mode: 'main', userId: this.userId });
           if (generation !== this.generation) return;
+          const milestones = receipt?.coreMilestones;
           if (!receipt || typeof receipt.accepted !== 'boolean' ||
               typeof receipt.worldRecord !== 'boolean' || typeof receipt.personalBest !== 'boolean' ||
               (receipt.board !== undefined && receipt.board !== 'build' && receipt.board !== 'archive') ||
               (!receipt.accepted && (receipt.worldRecord || receipt.personalBest)) ||
+              (milestones !== undefined && (!receipt.accepted || receipt.adminTest || receipt.board !== 'build' ||
+                !Array.isArray(milestones) || !milestones.length || milestones.length > CORE_SCORE_MILESTONES.length ||
+                milestones.some((value, i) => !CORE_SCORE_MILESTONES.some(n => value === n) ||
+                  value > proof.outcome.score || i > 0 && value <= milestones[i - 1]))) ||
               (receipt.adminTest !== undefined && (receipt.adminTest !== true || !receipt.accepted ||
                 receipt.worldRecord || receipt.personalBest || typeof receipt.publicTest !== 'boolean' ||
                 typeof receipt.visibleTest !== 'boolean' || (receipt.visibleTest && !receipt.publicTest)))) {
@@ -119,7 +126,8 @@ export class Submissions {
             : receipt.adminTest ? !receipt.publicTest ? 'adminPrivate'
               : receipt.visibleTest ? 'adminPublished' : 'adminKept'
             : receipt.worldRecord ? 'worldRecord'
-            : receipt.personalBest ? 'best' : 'verified', runId, { board, score: proof.outcome.score });
+            : receipt.personalBest ? 'best' : 'verified', runId, { board, score: proof.outcome.score,
+                ...(milestones ? { coreMilestones: milestones } : {}) });
         } catch (error) {
           if (generation !== this.generation) return;
           if (!['invalid', 'badRun'].includes(codeOf(error))) { this.status('retry', runId); return; }

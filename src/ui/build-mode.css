@@ -190,3 +190,14 @@
   .build-summary-paused .build-slots li { min-height: 34px; padding: 4px; gap: 4px; }
   .build-summary-paused .build-slot-name { font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
 }
+
+
+.curse-hud { position:absolute;z-index:6;top:104px;left:50%;transform:translateX(-50%);white-space:nowrap;pointer-events:none; }
+.curse-hud button,.curse-hud>span {
+  display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 11px;border-radius:12px;
+  color:#efd9ff;background:#121027e8;border:1px solid #ca92edb3;font-size:12px;font-weight:720;
+}
+.curse-hud button { pointer-events:auto; }
+.curse-hud button:disabled { opacity:.78;pointer-events:none; }
+.curse-hud button:focus-visible { outline:2px solid #f1c6ff;outline-offset:3px; }
+.curse-hud small { color:#d5b7ed;font-variant-numeric:tabular-nums; }

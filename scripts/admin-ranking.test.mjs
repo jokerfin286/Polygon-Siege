@@ -113,6 +113,10 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   const control = await boardFor();
   const normalScore = control.top[0]?.score ?? 0;
   assert.equal(normalScore, ordinary.outcome.score);
+  await writer('profile/visibility', { userId: user.id, public: true });
+  const publicProfile = async (board = 'build') =>
+    (await guest('profile/public', { name: creator.login, board })).profile;
+  assert.equal((await publicProfile()).rankedBuild.score, normalScore);
 
   // Fixture-only, on temporary SQLite: a portable ticket whose server-issued
   // capability predates the cutover. It can still finish, but no old starts.
@@ -164,6 +168,8 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   assert.deepEqual(board.top[0], { rank: 1, name: creator.login, score: publicRun.outcome.score,
     shape: publicRun.outcome.shape, level: publicRun.outcome.level, ms: publicRun.outcome.ms });
   assert.deepEqual((await boardFor(writer)).mine, board.top[0]);
+  assert.equal((await publicProfile()).rankedBuild, undefined, 'Visible admin override never shows the underlying ordinary build');
+  assert.equal((await publicProfile('archive')).rankedBuild, undefined);
   assert.deepEqual(await submit(ordinary), { board: 'build', accepted: true, personalBest: true, worldRecord: false },
     'A visible test above a previously celebrated normal score suppresses a retried record banner');
   assert.deepEqual((await writer('session')).progress, primary.progress);
@@ -232,6 +238,7 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
     testScore: null, officialScore: finalOrdinaryBest || null, testVersion: null,
   });
   assert.deepEqual(await boardFor(), revoked);
+  assert.equal((await publicProfile()).rankedBuild.score, finalOrdinaryBest, 'Removing a test restores only the true current build');
   assert.deepEqual(await boardFor(guest, 'archive'), archivedBoard, 'Build deletion preserves the archived override');
   assert.deepEqual((await writer('session')).progress, primary.progress);
 
@@ -279,6 +286,10 @@ test('Admin test publication is entitled, explicit, atomic, isolated, and uses t
   assert.equal(done[0].progress.meta.coins, 0);
   assert.deepEqual(await boardFor(), { top: [], mine: null });
   assert.deepEqual(await boardFor(guest, 'archive'), { top: [], mine: null });
+  assert.equal(await publicProfile(), null);
+  const wipeCheck = new DatabaseSync(database);
+  try { assert.equal(wipeCheck.prepare('SELECT count(*) AS n FROM world_build_loadouts').get().n, 0); }
+  finally { wipeCheck.close(); }
   assert.equal((await submit(oldPending, writer, 400)).error, 'badRun');
   assert.equal((await submit(secondPublic, writer, 400)).error, 'badRun');
 });

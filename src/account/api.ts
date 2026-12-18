@@ -1,7 +1,7 @@
 import { CORE_CASE_TABLE, type CoreReward, type CoreAction } from '../game/cores.ts';
 import type { AppearanceKind } from '../game/meta.ts';
 import { RESET_UNLOCK_TERMS, type PrestigeAction } from '../game/prestige.ts';
-import { MAX_ADMIN_CREDIT, isCosmeticTitle, readProgress, type Account, type AccountAdmin, type AdminRankRecord, type AdminRankingBoard, type AdminJournalEntry, type CosmeticTitle, type Progress } from './progress.ts';
+import { CORE_SCORE_MILESTONES, MAX_ADMIN_CREDIT, isCosmeticTitle, readProgress, type Account, type AccountAdmin, type AdminRankRecord, type AdminRankingBoard, type AdminJournalEntry, type CosmeticTitle, type Progress } from './progress.ts';
 
 export class AccountError extends Error {
   code: string;
@@ -59,6 +59,13 @@ export function checkAccount(data: Account): Account {
         data.coreCaseRevision <= 0 || data.coreCaseRevision > data.revision))) {
     throw new AccountError('unavailable');
   }
+  const maximumCases = CORE_SCORE_MILESTONES.length;
+  const cases = data.freeCoreCases ?? 0;
+  const milestoneRevision = data.coreMilestoneRevision ?? 0;
+  if (!Number.isInteger(cases) || cases < 0 || cases > maximumCases ||
+      !Number.isInteger(milestoneRevision) || milestoneRevision < 0 || milestoneRevision > maximumCases * 2 ||
+      milestoneRevision < cases || (milestoneRevision - cases) % 2 !== 0 ||
+      (milestoneRevision + cases) / 2 > maximumCases) throw new AccountError('unavailable');
   const title = data.cosmetics?.title;
   const betaMedal: true | undefined = data.betaMedal === true ? true : undefined;
   const cosmetics = title === null || (isCosmeticTitle(title) && (!betaMedal || title === 'beta')) ? { title } : undefined;

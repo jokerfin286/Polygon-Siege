@@ -2,8 +2,9 @@ import { useId, useLayoutEffect, useRef } from 'react';
 import type { PublicProfileDetails } from '../account/public-profile';
 import { ProfileAwards } from '../ProfileAwards';
 import { TitleText } from '../TitleText';
-import { SHAPES } from '../game/defs';
-import { shapeName, type Lang } from '../i18n';
+import { SHAPES, WEAPONS } from '../game/defs';
+import { rankedBuildCard, type RankedBuild } from '../ranking/public-build';
+import { shapeName, upgName, weaponName, type Lang } from '../i18n';
 import './public-profile.css';
 
 export type PublicProfileEntry = {
@@ -36,6 +37,8 @@ const copy = {
     refresh: 'Обновить', refreshing: 'Обновляется…',
     detailsLoading: 'Загрузка дополнительных сведений…', detailsError: 'Не удалось загрузить дополнительные сведения.',
     runs: 'Лучшие опубликованные забеги', runsNote: 'Из личной истории игрока, не подтверждение рейтинга.',
+    build: 'Сборка рекорда', buildNote: 'Снаряжение на момент окончания подтверждённого забега.',
+    weapons: 'Оружие', cards: 'Улучшения', noCards: 'Без улучшений', rankShort: 'Ранг',
     runsEmpty: 'Нет опубликованных забегов.', columns: ['Дата', 'Очки', 'Форма', 'Ур.', 'Время'],
     admin: 'Админ', creator: 'Создатель', beta: 'Beta', winter: 'Хранитель зимы',
     rank: 'Место в мире', score: 'Очки в рейтинге', shape: 'Форма', level: 'Уровень', duration: 'Время забега',
@@ -46,6 +49,8 @@ const copy = {
     refresh: 'Refresh', refreshing: 'Refreshing…',
     detailsLoading: 'Loading additional details…', detailsError: 'Could not load additional details.',
     runs: 'Best shared runs', runsNote: 'From the player’s personal history, not verified leaderboard results.',
+    build: 'Record build', buildNote: 'Loadout at the end of the verified run.',
+    weapons: 'Weapons', cards: 'Upgrades', noCards: 'No upgrades', rankShort: 'Rank',
     runsEmpty: 'No shared runs.', columns: ['Date', 'Score', 'Shape', 'Lv.', 'Time'],
     admin: 'Admin', creator: 'Creator', beta: 'Beta', winter: 'Winter Guardian',
     rank: 'World rank', score: 'Leaderboard score', shape: 'Shape', level: 'Level', duration: 'Run time',
@@ -101,6 +106,32 @@ function SharedRuns({ lang, runs, format }: {
   </section>;
 }
 
+function SharedBuild({ lang, build }: { lang: Lang; build: RankedBuild }) {
+  const c = copy[lang];
+  const id = useId();
+  return <section className="ps-public-profile-build" aria-labelledby={id} data-public-ranked-build>
+    <h3 id={id}>{c.build}</h3>
+    <p>{c.buildNote}</p>
+    <h4>{c.weapons}</h4>
+    <ul className="ps-public-profile-weapon-list">
+      {build.weapons.map(id => <li key={id}><span aria-hidden="true" style={{ color: WEAPONS[id].color }}>{WEAPONS[id].icon}</span>
+        {weaponName(lang, id, WEAPONS[id].name)}
+      </li>)}
+    </ul>
+    <h4>{c.cards}</h4>
+    {build.cards.length ? <ul className="ps-public-profile-card-list">
+      {build.cards.map(({ id, rank }) => {
+        const def = rankedBuildCard(id);
+        if (!def) return null;
+        return <li key={id}><span aria-hidden="true">{def.icon}</span>
+          <strong>{upgName(lang, id, def.name)}</strong>
+          <small>{c.rankShort} {rank}/{def.max}</small>
+        </li>;
+      })}
+    </ul> : <p>{c.noCards}</p>}
+  </section>;
+}
+
 export function PublicProfile({
   lang, entry, onClose, returnFocus, fallbackFocus, stale, onRefresh, refreshing,
   details, loadingDetails, detailsError,
@@ -135,6 +166,10 @@ export function PublicProfile({
   const form = entry ? sharedShape(entry.shape) : null;
   const shared = entry && !detailsError ? details : null;
   const title = shared?.title;
+  const rankedBuild = shared?.rankedBuild;
+  const matchingBuild = entry && rankedBuild && entry.score === rankedBuild.score &&
+    entry.shape === rankedBuild.shape && entry.level === rankedBuild.level && entry.ms === rankedBuild.ms
+    ? rankedBuild : null;
   const nameVariant = !loadingDetails && (title === 'admin' || title === 'creator' || title === 'beta') ? title : undefined;
   const detailsStatus = entry ? detailsError ? c.detailsError : loadingDetails && !shared ? c.detailsLoading : null : null;
 
@@ -184,6 +219,7 @@ export function PublicProfile({
 
     <div className="ps-public-profile-status" role="status">{detailsStatus}</div>
     {shared && <div className="ps-public-profile-details">
+      {matchingBuild && <SharedBuild lang={lang} build={matchingBuild} />}
       <ProfileAwards lang={lang} publicMedals={shared.medals} />
       <SharedRuns lang={lang} runs={shared.runs} format={format} />
     </div>}

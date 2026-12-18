@@ -60,8 +60,18 @@ export function LangToggle({ lang, onChange, className = '' }: { lang: Lang; onC
 
 /* ------------------------------------------------------- */
 
-export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, coreCollection, onPlay, onShop, onLang, onGuide, onSettings }: {
-  online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; worldRecordScore?: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode; coreCollection?: CoreCollection;
+function CoreMilestoneNotice({ lang, scores }: { lang: Lang; scores?: readonly number[] }) {
+  if (!scores?.length) return null;
+  return <div role="status" data-core-milestone-notice
+    className="mt-3 rounded-xl border border-emerald-300/40 bg-emerald-300/10 px-3 py-2 text-center text-emerald-100">
+    <p className="text-sm font-bold">{lang === 'ru' ? 'Бесплатные кейсы' : 'Free core cases earned'}: +{scores.length}</p>
+    <p className="mt-1 text-xs">{lang === 'ru' ? 'Пороги: ' : 'Milestones: '}{scores.map(score => score.toLocaleString(lang)).join(' · ')}</p>
+    <p className="mt-1 text-xs text-emerald-100/80">{lang === 'ru' ? 'Открой их в Арсенале → Ядра.' : 'Open them in Armory → Cores.'}</p>
+  </div>;
+}
+
+export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, coreCollection, coreMilestones, freeCoreCases = 0, onCoreShop, onPlay, onShop, onLang, onGuide, onSettings }: {
+  online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; worldRecordScore?: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode; coreCollection?: CoreCollection; coreMilestones?: readonly number[]; freeCoreCases?: number; onCoreShop?: () => void;
   profile: ReactNode;
   lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
   onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
@@ -121,6 +131,10 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
             </div>
             <LangToggle lang={lang} onChange={onLang} />
           </div>
+          {freeCoreCases > 0 && onCoreShop && <button type="button" onClick={onCoreShop}
+            className="min-h-11 rounded-xl border border-emerald-300/35 bg-emerald-300/10 px-4 py-2 text-sm font-bold text-emerald-100 hover:bg-emerald-300/20">
+            {lang === 'ru' ? 'Бесплатные кейсы' : 'Free core cases'} · {freeCoreCases.toLocaleString(lang)}
+          </button>}
           <div className="flex flex-wrap justify-center gap-2">
             {profile}
             {adminControl}
@@ -140,6 +154,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
         </div>
 
         {status !== 'worldRecord' && <RankNotice lang={lang} status={status} />}
+        <CoreMilestoneNotice lang={lang} scores={coreMilestones} />
         <Leaderboard lang={lang} scores={scores} online={online} signedIn={signedIn} publicAppearance={publicAppearance} boardRevision={boardRevision} worldRecordScore={worldRecordScore} />
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <div className="rounded-2xl border border-white/10 bg-black/25 p-4">
@@ -496,8 +511,8 @@ export function CampaignClearScreen({ lang, st, onContinue, onQuit }: {
   );
 }
 
-export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight, status, adminTest = false }: {
-  adminTest?: boolean;
+export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight, status, coreMilestones, adminTest = false }: {
+  adminTest?: boolean; coreMilestones?: readonly number[];
   status: RankStatus | null;
   lang: Lang; st: PublicState; scores: ScoreRow[]; onRestart: () => void; onQuit: () => void; highlight: number;
 }) {
@@ -534,6 +549,7 @@ export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight,
                 ? 'Тестовый результат не подтверждён и не опубликован.'
                 : 'The test result was not verified or published.'}</p>
             : <RankNotice lang={lang} status={status} />}
+          {!adminTest && <CoreMilestoneNotice lang={lang} scores={coreMilestones} />}
           {victory && !adminTest && (
             <div className="mt-3 grid grid-cols-2 gap-2">
               <div className="rounded-xl border border-cyan-300/25 bg-cyan-300/10 px-3 py-2 text-center">

@@ -50,12 +50,15 @@ export const SHAPES: Record<string, ShapeDef> = {
   },
   cross: {
     id: 'cross', name: 'Cross', sides: 12, hp: 210, speed: 218, dmg: 1.45, rate: 1.35,
-    size: 20, weapon: 'nova', color: '#77f6ac', accent: '#34d399', blurb: 'Wide shockwaves and two orbit guards.',
+    size: 20, weapon: 'nova', color: '#77f6ac', accent: '#34d399', blurb: 'Wide shockwaves, two orbit guards and +0.75 HP/s in Normal mode.',
     outline: [[0.94, -0.32], [0.94, 0.32], [0.32, 0.32], [0.32, 0.94],
       [-0.32, 0.94], [-0.32, 0.32], [-0.94, 0.32], [-0.94, -0.32],
       [-0.32, -0.32], [-0.32, -0.94], [0.32, -0.94], [0.32, -0.32]],
   },
 };
+
+/** Passive sustain for the short-range core in new ordinary runs. */
+export const CROSS_REGEN_PER_SECOND = 0.75;
 
 export const SHAPE_ORDER = Object.keys(SHAPES);
 export const CORE_LEVEL_INTERVAL = 5;

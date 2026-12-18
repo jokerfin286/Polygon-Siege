@@ -1,5 +1,6 @@
 import { Game } from '../src/game/engine.ts';
 import { adminTestRules, decodeAdminTestAction, isChoiceSwapRules, legacyBuildMainRules, isBuildMainRules, buildOfferSize, buildSlotLimit, portableMainRules, hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
+import { readRankedLoadout } from '../src/ranking/public-build.ts';
 import { WINTER_CRYSTAL_GOAL } from '../src/game/winterEvent.ts';
 
 const noop = () => {};
@@ -35,6 +36,7 @@ function apply(game, code, adminAllowed, tick, rules) {
     game.pick(choice.key);
   } else if (code === command.reroll && game.phase === 'levelup' && game.rerolls > 0) game.reroll();
   else if (code === command.keepCore) return game.keepCore();
+  else if (code === command.activateBeacon) return game.activateCursedBeacon();
   else if (code === command.endless && game.phase === 'clear') game.continueEndless();
   else if (code >= command.replaceBuild && code < command.replaceBuild + buildSlotLimit) {
     if (rules !== legacyBuildMainRules || game.phase !== 'playing') return false;
@@ -99,8 +101,18 @@ function simulate(ticket, config, proof, winter, modifier, onMismatch, adminAllo
   const fields = Object.keys(result).filter(k => result[k] !== outcome[k]);
   if (fields.length) return fail('outcome-mismatch', ticks, fields);
   if (winter) return { won: game.winterWon && game.winterBossDefeated && game.winterCrystals >= WINTER_CRYSTAL_GOAL };
+  let rankedLoadout;
+  if (details && isBuildMainRules(ticket.rules) && !game.usedAdminTest) {
+    const cards = [];
+    for (let slot = 0; slot < buildSlotLimit; slot++) {
+      const id = game.buildCardId(slot);
+      if (id !== undefined) cards.push({ id, rank: game.owned[id] });
+    }
+    rankedLoadout = readRankedLoadout({ cards, weapons: game.weapons });
+  }
   return details ? {
     outcome: result,
+    ...(rankedLoadout ? { rankedLoadout } : {}),
     usedAdminTest: game.usedAdminTest === true,
     publicAdminTest: game.usedAdminTest === true && game.publicAdminTest === true,
   } : result;

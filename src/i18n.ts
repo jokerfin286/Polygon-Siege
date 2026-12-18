@@ -412,7 +412,7 @@ export const RU_SHAPES: Record<string, NameDesc> = {
   octagon:  { name: 'Восьмиугольник', desc: 'Колоссальная пушка. ОЧЕНЬ медленный.' },
   diamond:  { name: 'Ромб', desc: 'Быстрый. Прошивает ряды врагов рельсотроном.' },
   star:     { name: 'Звезда', desc: 'Выпускает самонаводящиеся ракеты парами.' },
-  cross:    { name: 'Крест', desc: 'Ударные волны и два орбитальных стража.' },
+  cross:    { name: 'Крест', desc: 'Ударные волны, два орбитальных стража и +0,75 ХП/с в обычном режиме.' },
 };
 
 export const RU_ENEMIES: Record<string, string> = {

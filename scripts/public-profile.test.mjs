@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { createApi } from '../server/api.mjs';
 import { seedLegacyProgress } from './legacy-progress-fixture.mjs';
 import { headlessGame } from '../server/replay.mjs';
-import { RunLog, command, hz, buildMainRules } from '../src/ranking/run.ts';
+import { RunLog, command, hz, buildMainRules, buildSlotLimit } from '../src/ranking/run.ts';
 import { blankProgress } from '../src/account/progress.ts';
 
 function play(ticket) {
@@ -26,7 +27,12 @@ function play(ticket) {
     log.frame(game, 1/hz);
   }
   assert(result, 'The local input-only test run should reach an actual result');
-  return log.proof(result);
+  const cards = [];
+  for (let slot = 0; slot < buildSlotLimit; slot++) {
+    const id = game.buildCardId(slot);
+    if (id) cards.push({ id, rank: game.owned[id] });
+  }
+  return { proof: log.proof(result), cards, weapons: [...game.weapons] };
 }
 
 test('Public profile opt-in is owner-only and changes a strict projection of visible leaderboard rows', async t => {
@@ -94,13 +100,15 @@ test('Public profile opt-in is owner-only and changes a strict projection of vis
   await visibility(writer,x.user.id,true,401);
   await visibility(writer,a.user.id,'true',400);
   const start={userId:a.user.id,mode:'main',rules:buildMainRules,revision:saved.revision};
+  let rankedRun;
   for(let tries=0;tries<3;tries++) {
     const ticket=await writer('runs/start',start);
-    const proof=play(ticket);
+    const verified=play(ticket);
+    const { proof } = verified;
     now+=900_000;
-    const receipt=await writer('runs/finish',{...start,...proof});
+    const receipt=await writer('runs/finish',{...start,...proof, rankedBuild: { cards: [{ id: 'mine', rank: 100 }] } });
     assert.equal(receipt.accepted,true);
-    if(receipt.personalBest) break;
+    if(receipt.personalBest) { rankedRun = verified; break; }
   }
   const board=await guest('leaderboard',{board:'build'});
   assert.equal(board.top[0]?.name,own.login,'A real locally verified run is needed for top-100');
@@ -117,7 +125,10 @@ test('Public profile opt-in is owner-only and changes a strict projection of vis
   const exposed=await get(guest);
   assert.deepEqual(await get(outsider),exposed);
   assert.deepEqual(Object.keys(exposed).sort(),['profile']);
-  assert.deepEqual(Object.keys(exposed.profile).sort(),['medals','runs','title']);
+  assert.deepEqual(Object.keys(exposed.profile).sort(),['medals','rankedBuild','runs','title']);
+  const { score, shape, level, ms } = rankedRun.proof.outcome;
+  assert.deepEqual(exposed.profile.rankedBuild, { score, shape, level, ms, cards: rankedRun.cards, weapons: rankedRun.weapons },
+    'Read the actual verified loadout rather than client input or personal history');
   assert.deepEqual(await get(guest, own.login), exposed);
   assert.deepEqual(await guest('profile/public',{name:own.login,board:'archive'}), {profile:null});
   assert.equal(exposed.profile.title,'winter');
@@ -136,6 +147,7 @@ test('Public profile opt-in is owner-only and changes a strict projection of vis
   assert.equal((await get(guest)).profile.title,'winter');
   restart(own.login);
   assert.equal((await get(guest)).profile.title,'winter','Opt-in survives backend restarts');
+  assert.deepEqual((await get(guest)).profile.rankedBuild, exposed.profile.rankedBuild, 'Verified build survives backend restart');
   assert.equal((await visibility(reader,a.user.id,false)).profilePublic,false);
   assert.equal((await writer('session')).profilePublic,false);
   assert.deepEqual(await get(guest),{profile:null});
@@ -144,4 +156,11 @@ test('Public profile opt-in is owner-only and changes a strict projection of vis
   assert.equal(saved.progress.meta.coins,987654);
   assert.equal(saved.progress.meta.winterTitle,true);
   assert.equal(saved.progress.scores.length,4,'Visibility must not edit any personal runs');
+  // A row installed by an older release has no stored snapshot. Do not
+  // substitute the account's inventory or replay from its personal history.
+  const legacyDb = new DatabaseSync(database);
+  try { legacyDb.prepare('DELETE FROM world_build_loadouts WHERE run_id=?').run(rankedRun.proof.runId); }
+  finally { legacyDb.close(); }
+  await visibility(writer,a.user.id,true);
+  assert.equal((await get(guest)).profile.rankedBuild, undefined);
 });

@@ -73,6 +73,7 @@ export function render(g: Game, tNow: number) {
     const { x, y } = g.buildTokenDrop;
     drawBuildToken(ctx, x, y, tNow);
   }
+  if (g.cursedBeacon && g.cursedBeacon.started === null) drawCursedBeacon(g, ctx);
   if (g.winterMode) drawWinterCrystals(g, ctx, tNow);
   drawMines(g, ctx);
   drawHazards(g, ctx);
@@ -178,6 +179,26 @@ function drawFog(g: Game, ctx: CanvasRenderingContext2D, t: number, px: number, 
     ctx.arc(fx, fy, r, 0, 6.2832);
     ctx.fill();
   }
+}
+
+function drawCursedBeacon(g: Game, ctx: CanvasRenderingContext2D) {
+  const b = g.cursedBeacon!;
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.translate(b.x, b.y);
+  ctx.strokeStyle = '#d7a2ff';
+  ctx.lineWidth = 2;
+  ctx.globalAlpha = .45;
+  ctx.setLineDash([6, 8]);
+  ctx.beginPath(); ctx.arc(0, 0, 99, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#41245f';
+  ctx.beginPath(); ctx.moveTo(0, -26); ctx.lineTo(17, 0); ctx.lineTo(0, 26); ctx.lineTo(-17, 0); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#fff2ff';
+  ctx.beginPath(); ctx.moveTo(0,-12); ctx.lineTo(0,3); ctx.moveTo(0,9); ctx.lineTo(0,13); ctx.stroke();
+  ctx.restore();
 }
 
 function drawBackground(g: Game, ctx: CanvasRenderingContext2D, t: number, inGame: boolean) {
