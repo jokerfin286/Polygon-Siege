@@ -1,3 +1,4 @@
+import { FROZEN_JUMP_MULTIPLIER, MAX_TOXIC_CLOUDS, TOXIC_CLOUD_INTERVAL, TOXIC_CLOUD_RADIUS, TOXIC_CLOUD_SECONDS } from './elementalPairs.ts';
 import {
   WINTER_SECONDS, WINTER_CRYSTAL_GOAL, WINTER_BOSS_TIMES, WINTER_BOSS_VALUES,
   WINTER_BOSS_CRYSTALS, WINTER_BOSS_BREAK, WINTER_KILLS_PER_CRYSTAL, WINTER_BOSS, type WinterModifier,
@@ -10,7 +11,7 @@ import {
 import { CORE_BONUS } from './cores.ts';
 import { FX } from './fx.ts';
 import { winterMath } from './winterMath.ts';
-import { adminTestRules, balancedComboMainRules, buildMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, isFixedCoreRules, portableMainRules, progressiveComboMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
+import { adminTestRules, balancedComboMainRules, beaconMainRules, buildMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, isFixedCoreRules, portableMainRules, progressiveComboMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
 import { sfx } from './sfx.ts';
 import { savePendingResult, settleResult, type RunResult } from './storage.ts';
 import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
@@ -104,6 +105,7 @@ export interface PublicState {
   combo: number;
   owned: Record<string, number>;
   build: { limit: number; slots: readonly { id: string; rank: number; max: number }[]; token: boolean; canReplace: boolean } | null;
+  elementalPairs?: boolean;
   cursedBeacon: { canActivate: boolean; active: boolean; seconds: number } | null;
   paused: boolean;
   coinsEarned: number;
@@ -214,6 +216,8 @@ export class Game {
   private buildTokenHeld = false;
   buildTokenDrop: { x: number; y: number } | null = null;
   private beaconRules = false;
+  private elementalPairRules = false;
+  toxicClouds: { x: number; y: number; power: number; expires: number; nextTick: number }[] = [];
   private nextCurseAt = 50;
   cursedBeacon: { x: number; y: number; expires: number; started: number | null; pulses: number } | null = null;
   pool: PoolEntry[] = buildPool();
@@ -472,9 +476,11 @@ export class Game {
     this.buildMode = !winter && (ticket ? isBuildMainRules(ticket.rules) : enableGuestBuild);
     this.choiceReplacement = this.buildMode && (!ticket || isChoiceSwapRules(ticket.rules));
     this.fixedCore = this.buildMode && (!ticket || isFixedCoreRules(ticket.rules));
-    this.smoothCombo = this.buildMode && (!ticket || ticket.rules === progressiveComboMainRules || ticket.rules === balancedComboMainRules || ticket.rules === buildMainRules);
-    this.comboBonusScale = this.buildMode && (!ticket || ticket.rules === balancedComboMainRules || ticket.rules === buildMainRules) ? 5 / 6 : 1;
-    this.beaconRules = this.buildMode && (!ticket || ticket.rules === buildMainRules);
+    this.smoothCombo = this.buildMode && (!ticket || ticket.rules === progressiveComboMainRules || ticket.rules === balancedComboMainRules || ticket.rules === beaconMainRules || ticket.rules === buildMainRules);
+    this.comboBonusScale = this.buildMode && (!ticket || ticket.rules === balancedComboMainRules || ticket.rules === beaconMainRules || ticket.rules === buildMainRules) ? 5 / 6 : 1;
+    this.beaconRules = this.buildMode && (!ticket || ticket.rules === beaconMainRules || ticket.rules === buildMainRules);
+    this.elementalPairRules = this.buildMode && (!ticket || ticket.rules === buildMainRules);
+    this.toxicClouds.length = 0;
     this.nextCurseAt = 50;
     this.cursedBeacon = null;
     this.buildOfferSeed = ticket?.seed ?? (this.choiceReplacement ? Math.floor(Math.random() * 0x100000000) : 0);
@@ -805,6 +811,7 @@ export class Game {
       this.hasDash = false;
       this.dashCd = this.dashT = 0;
     }
+    if (d.id === 'fire' || d.id === 'poison') this.toxicClouds.length = 0;
     const kind = summonedBy[d.id];
     if (kind !== undefined) for (const helper of this.helpers) if (helper.kind === kind) helper.active = false;
     if (d.id === 'mine' || d.id === 'bombdrop') {
@@ -994,6 +1001,7 @@ export class Game {
     this.updateHelpers(dt);
     this.updateMines(dt);
     this.updateWeapons(dt);
+    if (this.phase === 'playing' && this.toxicClouds.length) this.updateToxicClouds();
     if (this.phase === 'playing' && this.beaconRules) this.updateCursedBeacon();
     this.updateCamera(dt);
 
@@ -1416,14 +1424,16 @@ export class Game {
       } else if (w.kind === 'chain') {
         const visited = new Set<number>();
         let fx = ox, fy = oy;
+        let frozenArc = false;
         const jumps = Math.min(9, w.count + Math.floor(st.multi * 0.5) + st.heptagonRelay);
         for (let j = 0; j < jumps; j++) {
-          const next = this.nearestNotIn(fx, fy, (j === 0 ? 580 : 260) * st.chainRange, visited);
+          const next = this.nearestNotIn(fx, fy, (j === 0 ? 580 : 260) * st.chainRange * (frozenArc ? FROZEN_JUMP_MULTIPLIER : 1), visited);
           if (!next) break;
           const nx = next.x, ny = next.y;
           visited.add(next.id);
           this.fx.lightning(fx, fy, nx, ny, col);
           this.damageEnemy(next, dmgBase * this.math.pow(0.88, j), false, 0, 0, j === 0 ? 0 : 1);
+          frozenArc = this.canExtendFrozenJump(next.frozen);
           fx = nx; fy = ny;
         }
       } else if (w.kind === 'nova') {
@@ -2119,7 +2129,7 @@ export class Game {
     return best;
   }
 
-  private damageEnemy(e: Enemy, dmg: number, crit: boolean, kx: number, ky: number, chainDepth = 0, infuse = false) {
+  private damageEnemy(e: Enemy, dmg: number, crit: boolean, kx: number, ky: number, chainDepth = 0, infuse = false, toxicCloud = false) {
     if (this.phase === 'dead' || !e.active || e.hp <= 0 || !Number.isFinite(dmg) || dmg <= 0) return;
     if (chainDepth > 0 && this.effectBudget-- <= 0) return;
     const st = this.stats!;
@@ -2182,7 +2192,8 @@ export class Game {
       this.fx.text(e.x, e.y - e.r - 4, Math.round(d).toString(), '#ffffff', 13);
     }
     sfx.hit();
-    if (e.hp <= 0) this.killEnemy(e);
+    const sourceFrozen = e.frozen;
+    if (e.hp <= 0) this.killEnemy(e, toxicCloud);
 
     // Secondary hits cannot start fresh proc trees. Each lightning cast visits
     // an enemy only once, and all secondary work shares a bounded frame budget.
@@ -2193,26 +2204,52 @@ export class Game {
       const jumps = Math.min(8, st.shock + st.chainhit + st.heptagonRelay);
       const range = (180 + 30 * st.shockpow) * st.chainRange;
       let x = sourceX, y = sourceY;
+      let frozenArc = this.canExtendFrozenJump(sourceFrozen);
       for (let i = 0; i < jumps && this.effectBudget > 0; i++) {
-        const next = this.nearestNotIn(x, y, range, visited);
+        const next = this.nearestNotIn(x, y, range * (frozenArc ? FROZEN_JUMP_MULTIPLIER : 1), visited);
         if (!next) break;
         visited.add(next.id);
         const nx = next.x, ny = next.y;
-        this.fx.lightning(x, y, nx, ny, '#c4b5fd');
+        this.fx.lightning(x, y, nx, ny, frozenArc ? '#9ceaff' : '#c4b5fd');
         const power = d * 0.45 * st.shockpow * (1 + st.heptagonCharge * 0.15) * this.math.pow(0.75, i);
+        frozenArc = this.canExtendFrozenJump(next.frozen);
         this.damageEnemy(next, power, false, 0, 0, 1);
         x = nx; y = ny;
       }
     }
   }
 
-  private killEnemy(enemy: Enemy) {
+  private canExtendFrozenJump(frozen: number) {
+    return this.elementalPairRules && frozen > 0 && !!this.owned.shock && !!(this.owned.frost || this.owned.freeze);
+  }
+
+  private updateToxicClouds() {
+    this.toxicClouds = this.toxicClouds.filter(cloud => this.elapsed < cloud.expires);
+    for (const cloud of this.toxicClouds) {
+      if (this.elapsed < cloud.nextTick) continue;
+      cloud.nextTick += TOXIC_CLOUD_INTERVAL;
+      if (!this.owned.fire || !this.owned.poison) continue;
+      for (const e of this.enemies) {
+        if (this.effectBudget <= 0) return;
+        if (!e.active || (e.x - cloud.x) ** 2 + (e.y - cloud.y) ** 2 > (TOXIC_CLOUD_RADIUS + e.r) ** 2) continue;
+        this.damageEnemy(e, cloud.power, false, 0, 0, 1, false, true);
+      }
+    }
+  }
+
+  private killEnemy(enemy: Enemy, toxicCloud = false) {
     if (!enemy.active) return;
     // Snapshot before freeing the pool slot: death effects can spawn new foes.
     const e = { ...enemy };
     enemy.active = false;
     enemy.hp = 0;
     const st = this.stats!;
+    if (this.elementalPairRules && !toxicCloud && this.owned.fire && this.owned.poison &&
+        e.burn > 0 && e.poison > 0 && e.poisonDps > 0) {
+      if (this.toxicClouds.length >= MAX_TOXIC_CLOUDS) this.toxicClouds.shift();
+      this.toxicClouds.push({ x: e.x, y: e.y, power: e.poisonDps * .35,
+        expires: this.elapsed + TOXIC_CLOUD_SECONDS, nextTick: this.elapsed + .25 });
+    }
     this.kills++;
     const comboMul = 1 + this.comboScoreBonus;
     const gain = e.score * comboMul * st.scoreMul * this.adminMultiplier;
@@ -3072,6 +3109,7 @@ export class Game {
         token: this.buildTokenHeld,
         canReplace: this.phase === 'playing' && this.buildTokenHeld && this.buildSlots.some(id => this.availableChoices(id).length > 0),
       } : null,
+      elementalPairs: this.elementalPairRules,
       cursedBeacon: this.cursedBeacon ? {
         canActivate: this.canActivateCursedBeacon(),
         active: this.cursedBeacon.started !== null,

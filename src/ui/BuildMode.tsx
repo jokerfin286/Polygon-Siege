@@ -116,7 +116,7 @@ export function BuildHud({ lang, build, onOpen, open, triggerRef }: {
 }
 
 export type ReplacementScreenProps = {
-  choices: readonly Choice[]; headingId: string; noteId: string; target: string; label: string;
+  choices: readonly Choice[]; headingId: string; noteId: string; target: string; targetId: string; label: string;
   hint: string; error?: string; back: string; cancel: string; onPick: (key: string) => void; onBack: () => void; onCancel: () => void;
 };
 
@@ -178,7 +178,7 @@ export function BuildReplacementDialog({ lang, build, onClose, onPreview, onRepl
     onClick={event => event.stopPropagation()}>
     {offers && selected ? renderChoices({
       choices: offers, headingId: id + '-title', noteId: id + '-instructions',
-      target: name(lang, selected), label: x.replacing, hint: x.offerInfo,
+      target: name(lang, selected), targetId: selected.id, label: x.replacing, hint: x.offerInfo,
       error: failed ? x.unavailable : undefined,
       back: x.back, cancel: x.cancel, onCancel: onClose,
       onPick: key => choose(offers.findIndex(c => c.key === key)),

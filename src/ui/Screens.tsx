@@ -1,3 +1,4 @@
+import { offeredElementalPair } from '../game/elementalPairs';
 import { BuildSummary, buildUpgradeDescription, type ReplacementScreenProps } from './BuildMode';
 import { useEffect, type ReactNode } from 'react';
 import { Leaderboard, RankNotice } from './Leaderboard';
@@ -70,8 +71,8 @@ function CoreMilestoneNotice({ lang, scores }: { lang: Lang; scores?: readonly n
   </div>;
 }
 
-export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, coreCollection, coreMilestones, freeCoreCases = 0, onCoreShop, onPlay, onShop, onLang, onGuide, onSettings }: {
-  online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; worldRecordScore?: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode; coreCollection?: CoreCollection; coreMilestones?: readonly number[]; freeCoreCases?: number; onCoreShop?: () => void;
+export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, coreCollection, coreMilestones, freeCoreCases = 0, onCoreShop, arsenalHasNews, onPlay, onShop, onLang, onGuide, onSettings }: {
+  online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; worldRecordScore?: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode; coreCollection?: CoreCollection; coreMilestones?: readonly number[]; freeCoreCases?: number; onCoreShop?: () => void; arsenalHasNews?: boolean;
   profile: ReactNode;
   lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
   onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
@@ -124,6 +125,9 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
               className="flex items-center gap-2 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-5 py-2.5 font-display text-sm font-bold tracking-widest text-amber-200 transition active:scale-95 hover:bg-amber-400/20"
             >
               {t(lang, 'armory')}
+              {arsenalHasNews && <><span className="arsenal-new-dot" aria-hidden="true" /><span className="sr-only">
+                {lang === 'ru' ? 'Есть новое' : 'New items available'}
+              </span></>}
             </button>
             <div className="flex items-center gap-1.5 rounded-2xl border border-white/10 bg-black/30 px-4 py-2.5">
               <span className="text-base">🪙</span>
@@ -272,6 +276,7 @@ export function LevelUpScreen({ lang, st, onPick, onKeepCore, onReroll, onQuit, 
       <div className="mt-4 grid w-full max-w-3xl grid-cols-1 gap-3 sm:grid-cols-3" key={choices.map((c) => c.key).join('|')}>
         {choices.map((c, i) => {
           const r = RARITY[c.def.rarity];
+          const pair = st.elementalPairs && offeredElementalPair(c.def.id, st.owned, replacement?.targetId);
           const glyphShape = c.def.forShape || (c.def.kind === 'shape' ? c.def.shape : undefined);
           const w = c.def.weapon ? WEAPONS[c.def.weapon] : null;
           return (
@@ -305,6 +310,13 @@ export function LevelUpScreen({ lang, st, onPick, onKeepCore, onReroll, onQuit, 
               <p className="mt-1 flex-1 text-[13px] leading-snug text-slate-300/90">
                 {st.build ? buildUpgradeDescription(lang, c.def.id, c.def.desc) : upgDesc(lang, c.def.id, c.def.desc)}
               </p>
+              {pair && <span data-elemental-pair={pair} className={`mt-2 block rounded-lg border px-2 py-1 text-[11px] leading-snug ${pair === 'ice-lightning'
+                ? 'border-sky-300/30 bg-sky-300/10 text-sky-100'
+                : 'border-lime-300/30 bg-lime-300/10 text-lime-100'}`}>
+                {pair === 'ice-lightning'
+                  ? (lang === 'ru' ? 'Лёд + молния: разряд с замороженной цели прыгает дальше.' : 'Ice + lightning: jumps reach farther from frozen targets.')
+                  : (lang === 'ru' ? 'Огонь + яд: горящая отравленная цель при гибели оставляет ядовитое облако.' : 'Fire + poison: burning, poisoned targets leave a toxic cloud on death.')}
+              </span>}
               <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2 text-[10px] text-slate-500">
                 <span>{t(lang, 'lv')} {c.level}/{c.def.max}</span>
                 <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-slate-300">[{i + 1}]</span>

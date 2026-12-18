@@ -9,6 +9,7 @@ import { ResetPanel } from './ResetPanel';
 import { StylePanel } from './StylePanel';
 import type { CoreCollection } from '../game/cores';
 import { CoreCollectionPanel, type CoreCaseReward } from './CoreCollectionPanel';
+import type { ArmoryNewsTab } from './armory-news';
 import { CoreCaseReveal } from './CoreCaseReveal';
 import './shop.css';
 
@@ -131,8 +132,9 @@ function hexPts(cx: number, cy: number, r: number) {
 
 type AppearanceKind = 'skin' | 'arena' | 'trail';
 
-export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onReset, onPrestige, onAppearance, coreCollection, coreBusy, coreRetry, freeCoreCases, initialTab, coreError, coreReward, coreReveal, onDismissCoreReveal, onOpenCoreCase, onEquipCore }: {
+export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onReset, onPrestige, onAppearance, unreadTabs, onTabViewed, coreCollection, coreBusy, coreRetry, freeCoreCases, initialTab, coreError, coreReward, coreReveal, onDismissCoreReveal, onOpenCoreCase, onEquipCore }: {
   onPrestige: (id: string, action: PrestigeAction) => Promise<boolean>;
+  unreadTabs?: readonly ArmoryNewsTab[]; onTabViewed?: (tab: string) => void;
   coreReveal?: boolean; onDismissCoreReveal?: () => void;
   initialTab?: 'shop' | 'cores'; freeCoreCases?: number;
   coreCollection?: CoreCollection; coreBusy?: boolean; coreRetry?: boolean; coreError?: string; coreReward?: CoreCaseReward;
@@ -225,6 +227,15 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
     dialog?.showModal();
     return () => { dialog?.close(); };
   }, []);
+  useEffect(() => {
+    if (!onTabViewed || coreReveal) return;
+    const seen = () => {
+      if (!document.hidden && modal.current?.open) onTabViewed(tab);
+    };
+    seen();
+    document.addEventListener('visibilitychange', seen);
+    return () => document.removeEventListener('visibilitychange', seen);
+  }, [tab, onTabViewed, coreReveal]);
   const close = () => { sfx.select(); onClose(); };
   const formatted = (n: number) => n.toLocaleString(lang);
   const price = (n: number) => <><Coin />{formatted(n)}</>;
@@ -248,7 +259,11 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
 
         <nav className="shop-tabs" data-core-tab={!!coreCollection} aria-label={x.title}>
           {tabs.map((id, i) => (id !== 'cores' || coreCollection) && <button key={id} type="button" aria-pressed={tab === id}
-            onClick={() => { sfx.select(); setTab(id); }}>{x.tabs[i]}</button>)}
+            onClick={() => { sfx.select(); setTab(id); }}>{x.tabs[i]}
+            {unreadTabs?.some(unread => unread === id) && <><span className="arsenal-new-dot" aria-hidden="true" /><span className="sr-only">
+              {lang === 'ru' ? 'Есть новое' : 'New items available'}
+            </span></>}
+          </button>)}
         </nav>
 
         <div key={tab} className="shop-content" aria-busy={savingAppearance || !!coreBusy}>

@@ -95,6 +95,10 @@ export class CloudSave {
   get snapshotRevision() { return this.revision; }
   get resetGeneration() { return this.fullResetId; }
   get freeCoreCases() { return this.view.status === 'expired' ? 0 : this.availableCoreCases; }
+  get earnedCoreCases() {
+    // The ledger revision counts earned and redeemed cases; availability is their difference.
+    return this.view.status === 'expired' ? 0 : (this.coreMilestoneRevision + this.availableCoreCases) / 2;
+  }
 
   private observeCoreMilestones(account: Account) {
     const revision = account.coreMilestoneRevision ?? 0;

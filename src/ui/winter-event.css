@@ -119,40 +119,66 @@
   overflow-wrap:anywhere;
 }
 .winter-boss-active span { color:#bcd8ec; }
-.winter-boss-roster {
-  display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
-  gap:.4rem;
-  text-align:start;
+.winter-mode-event {
+  border-color: #84d9fcaa;
+  background: linear-gradient(125deg,#215577,#192b51);
 }
-.winter-boss-roster li {
-  display:grid;
-  grid-template-columns:1.55rem minmax(0,1fr);
-  column-gap:.38rem;
-  align-items:center;
-  min-width:0;
-  padding:.42rem;
-  border:1px solid #3c5976;
-  border-radius:.6rem;
-  background:#101f36;
-  line-height:1.15;
+.winter-mode-event:disabled { filter: saturate(.55); }
+.winter-guide {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-right: 2px;
+  color: #dbefff;
 }
-.winter-boss-roster-index {
-  grid-row:1 / span 2;
-  display:grid;
-  place-items:center;
-  width:1.45rem;
-  height:1.45rem;
-  border:1px solid #5b86a8;
-  border-radius:50%;
-  font-size:.72rem;
-  color:#b9e8ff;
+.winter-guide-hero, .winter-guide-block {
+  border: 1px solid #345975;
+  border-radius: 12px;
+  padding: 11px 14px;
+  background: #0b1c31;
 }
-.winter-boss-roster strong { overflow-wrap:anywhere; color:#f1f8ff; font-size:.74rem; }
-.winter-boss-roster small { margin-top:.16rem; color:#b6c8df; font-size:.66rem; }
-@media (max-width: 430px) {
-  .winter-boss-roster { grid-template-columns:minmax(0,1fr); gap:.26rem; }
-  .winter-boss-roster li { grid-template-columns:1.5rem minmax(0,1fr) max-content; }
-  .winter-boss-roster-index { grid-row:auto; }
-  .winter-boss-roster small { margin:0; }
+.winter-guide-hero {
+  display: grid;
+  grid-template-columns: clamp(48px,12vw,82px) minmax(0,1fr);
+  align-items: center;
+  gap: clamp(8px,2vw,18px);
+  background: radial-gradient(ellipse at 15% 50%,#1d5777,#0b2037 66%);
+}
+.winter-guide-hero svg { color: #a2edff; }
+.winter-guide h3 { color: #f4fbff; font-size: clamp(1.15rem, 3vw, 1.45rem); font-weight: 740; line-height: 1.16; }
+.winter-guide h4 { color: #e7f7ff; font-size: .91rem; font-weight: 700; }
+.winter-guide p { color: #bdd3e8; font-size: .82rem; line-height: 1.37; margin-top: 3px; }
+.winter-guide .winter-guide-clock { color: #a5f1fb; font-weight: 750; }
+.winter-guide-tag { display: block; color: #9deee3; font-size: .82rem; margin-top: 5px; }
+.winter-guide-bosses { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; margin-top: 7px; }
+.winter-guide-bosses li {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid;
+  border-radius: 9px;
+  background: #101f36;
+  overflow-wrap: anywhere;
+}
+.winter-guide-boss-art {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  margin-bottom: 5px;
+  border-radius: 5px;
+  background: radial-gradient(ellipse at center,#1b344c, #0d1a2e 75%);
+}
+.winter-guide-boss-art > svg { width: 56px; height: 56px; }
+.winter-guide-bosses strong { display: block; font-size: .86rem; }
+.winter-guide-bosses small { display: block; color: #a8cce8; font-size: .73rem; }
+.winter-guide-bosses p { font-size: .76rem; }
+.winter-guide-medal { display: flex; align-items: center; gap: 9px; background: #191f32; border-color: #8d744c; }
+.winter-guide-medal > span { color: #ffdf97; font-size: 1.38rem; }
+.winter-guide-medal h4 { color: #ffe4a8; }
+.winter-guide .winter-reward-pool { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.winter-guide .winter-guide-guest { margin: 0 4px 3px; }
+@media (max-width: 590px) {
+  .winter-guide .winter-reward-pool, .winter-guide-bosses { grid-template-columns: minmax(0,1fr); }
+  .winter-guide-bosses li { display: grid; grid-template-columns: 52px minmax(0,1fr); align-items: center; gap: 8px; }
+  .winter-guide-boss-art { margin: 0; }
+  .winter-guide-boss-art > svg { width: 48px; height: 48px; }
 }

@@ -24,6 +24,7 @@ import { WinterMenu, WinterResult, WinterTimer } from './ui/WinterEvent';
 import { WinterMenuDecor } from './ui/WinterMenuDecor';
 import { readWinterDaily, startWinter, WinterClaims, type WinterDaily, type WinterNotice } from './account/winter';
 import { ShopModal } from './ui/Shop';
+import { useArmoryNews } from './ui/armory-news';
 import { FieldGuide } from './ui/FieldGuide';
 import { Settings } from './ui/Settings';
 import { enemyName, loadLang, saveLang, t, type Lang } from './i18n';
@@ -116,6 +117,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [boardRevision, setBoardRevision] = useState(0);
   const [coreMilestoneNotice, setCoreMilestoneNotice] = useState<{ runId: string; scores: readonly number[] } | null>(null);
   const freeCoreCases = useSyncExternalStore(cloud?.subscribe ?? idle, () => cloud?.freeCoreCases ?? 0, () => 0);
+  const earnedCoreCases = useSyncExternalStore(cloud?.subscribe ?? idle, () => cloud?.earnedCoreCases ?? 0, () => 0);
   const [submissions] = useState(() => cloud ? new Submissions(cloud.user.id, (status, runId, context) => {
     // Background retries may confirm a record after a different run has started.
     // Keep that news on the menu without attributing it to the current result.
@@ -195,6 +197,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [highlight, setHighlight] = useState(-1);
   const [localMeta, setMeta] = useState<Meta>(() => cloud?.progress?.meta ?? loadMeta());
   const meta = accountMeta ?? localMeta;
+  const armoryNews = useArmoryNews(cloud?.user.id ?? null, meta, freeCoreCases, earnedCoreCases, !cloud || !!accountMeta);
   const winterOwned = !!meta.winter2026;
   const winterCollection = WINTER_REWARDS.filter(key => meta[winterRights[key]] === true);
   const [shopOpen, setShopOpen] = useState(false);
@@ -990,8 +993,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         renderChoices={replacement => <LevelUpScreen lang={lang} st={st} onPick={replacement.onPick} replacement={replacement} />} />}
       {st.phase === 'playing' && !!st.owned.dash && <DashButton onPress={dash} ringRef={dashRing} fillRef={dashFill} />}
 
-      {st.phase === 'menu' && !shopOpen && !guideOpen && (
-        <StartScreen lang={lang} coreCollection={coreCollection} freeCoreCases={freeCoreCases} onCoreShop={openCoreShop}
+      {st.phase === 'menu' && !shopOpen && (
+        <StartScreen lang={lang} coreCollection={coreCollection} freeCoreCases={freeCoreCases} onCoreShop={openCoreShop} arsenalHasNews={armoryNews.unread.length > 0}
           coreMilestones={coreMilestoneNotice && coreMilestoneNotice.runId === currentRankedRun.current ? coreMilestoneNotice.scores : undefined} best={best} scores={scores} coins={meta.coins} recovered={recovered}
           online={available} signedIn={!!cloud} publicAppearance={publicAppearance} boardRevision={boardRevision} status={rankStatus} worldRecordScore={menuWorldRecord}
           adminControl={adminAccount?.enabled && <button type="button" ref={mainAdminButton} onClick={openAdminMenu}
@@ -1000,8 +1003,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
             {lang === 'ru' ? 'Админ' : 'Admin'}
           </button>}
           menuDecor={<WinterMenuDecor active={winterAvailable} lowGraphics={!shakeEnabled} />}
-          eventCard={<WinterMenu lang={lang} owned={winterOwned} collection={winterCollection} goal={WINTER_CRYSTAL_GOAL}
-            signedIn={!!cloud} choosing={choosingMode} modifier={shownModifier} dayChanged={dayChanged} serverOpen={serverWinter?.open}
+          eventCard={<WinterMenu lang={lang} now={winterClock} available={winterAvailable} choosing={choosingMode} dayChanged={dayChanged}
             onBack={() => setChoosingMode(false)}
             onStart={winter => { setChoosingMode(false); void launch(winter); }} />}
           profile={<>
@@ -1022,14 +1024,14 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {accountOpen && <AccountDialog lang={lang} cloud={cloud} available={available}
         guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onProfileChange={updateMeta} onClose={() => setAccountOpen(false)} />}
       {st.phase === 'menu' && shopOpen && (
-        <ShopModal lang={lang} meta={meta} initialTab={shopInitialTab} freeCoreCases={freeCoreCases} coreCollection={coreCollection} coreBusy={coreBusy} coreRetry={cloud?.hasPendingCoreOpen} coreError={coreError} coreReward={coreReward}
+        <ShopModal lang={lang} meta={meta} unreadTabs={armoryNews.unread} onTabViewed={armoryNews.markSeen} initialTab={shopInitialTab} freeCoreCases={freeCoreCases} coreCollection={coreCollection} coreBusy={coreBusy} coreRetry={cloud?.hasPendingCoreOpen} coreError={coreError} coreReward={coreReward}
           coreReveal={coreReveal} onDismissCoreReveal={() => setCoreReveal(false)}
           onOpenCoreCase={() => { void changeCore(); }} onEquipCore={id => { void changeCore(id); }} signedIn={!!cloud} onReset={resetShop} onPrestige={updatePrestige} onAppearance={updateAppearance} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
       )}
       {st.phase === 'clear' && <CampaignClearScreen lang={lang} st={st} onContinue={continueEndless} onQuit={quit} />}
       {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onKeepCore={keepCore} onReroll={reroll} onQuit={quit} />}
       {adminPanel}
-      {st.phase === 'paused' && !guideOpen && !adminOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
+      {st.phase === 'paused' && !adminOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
       {adminMenuOpen && st.phase === 'menu' && adminAccount?.enabled && <AdminMenu lang={lang} eligible balance={meta.coins}
         maxCredit={cloud?.progress ? Math.min(MAX_ADMIN_CREDIT, Number.MAX_SAFE_INTEGER - meta.coins) : 0}
         testScore={adminAccount.testScore} restoredScore={adminAccount.officialScore} testVersion={adminAccount.testVersion}
@@ -1042,7 +1044,9 @@ function GameShell({ cloud, onSwitch, unreachable }: {
           nextRun: inGame && !winterRun && adminGame?.adminAllowed === false,
           onChange: enabled => { void changeAdminPreference(enabled); } } : undefined}
         onShake={changeShake} onLang={changeLang} onClose={() => setSettingsOpen(false)} />}
-      {guideOpen && <FieldGuide lang={lang} onClose={closeGuide} />}
+      {guideOpen && <FieldGuide lang={lang} onClose={closeGuide}
+        event={{ owned: winterOwned, collection: winterCollection, goal: WINTER_CRYSTAL_GOAL, signedIn: !!cloud,
+          modifier: shownModifier, now: winterClock, dayChanged, serverOpen: serverWinter?.open }} />}
       {st.phase === 'dead' && (winterRun
         ? <WinterResult lang={lang} won={winterWon} owned={winterOwned} newlyEarned={winterMedalEarned}
             claim={winterClaim} onRetryClaim={cloud ? () => { void winterClaims?.retry(); } : undefined}

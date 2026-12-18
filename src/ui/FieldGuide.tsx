@@ -1,9 +1,13 @@
 import { buildUpgradeDescription } from './BuildMode';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ENEMIES, EXPANSION_UPGRADES, SHAPES, SHAPE_ORDER, UPGRADES, shapeVertices, type EnemyDef, type UpgDef } from '../game/defs';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { ENEMIES, SHAPES, SHAPE_ORDER, UPGRADES, shapeVertices, type EnemyDef, type UpgDef } from '../game/defs';
 import { t, enemyName, enemyTactic, shapeName, upgName, upgDesc, type Lang } from '../i18n';
 
-type Tab = 'masteries' | 'upgrades' | 'enemies' | 'bosses';
+import { WinterGuide, type WinterGuideState } from './WinterEvent';
+import './field-guide.css';
+
+const tabs = ['masteries', 'upgrades', 'enemies', 'bosses', 'event'] as const;
+type Tab = typeof tabs[number];
 interface Entry {
   id: string; name: string; desc: string; color: string; sides: number;
   enemy?: EnemyDef; upgrade?: UpgDef;
@@ -11,7 +15,7 @@ interface Entry {
 
 function Portrait({ entry, large = false }: { entry: Entry; large?: boolean }) {
   const sides = entry.sides || 16;
-  const shape = entry.upgrade?.forShape;
+  const shape = entry.upgrade?.forShape ?? entry.upgrade?.shape;
   const points = shapeVertices(50, 50, 27, sides, -Math.PI / 2, shape ? SHAPES[shape].outline : undefined).join(' ');
   const motif = entry.enemy?.motif;
   return (
@@ -51,118 +55,171 @@ function AimDiagram({ lang }: { lang: Lang }) {
   );
 }
 
-export function FieldGuide({ lang, onClose }: { lang: Lang; onClose: () => void }) {
-  const [tab, setTab] = useState<Tab>('masteries');
+const sectionCopy = {
+  ru: { title: 'Справочник', brand: 'ОСАДА ПОЛИГОНОВ', masteries: 'Мастерство', upgrades: 'Улучшения', enemies: 'Враги', bosses: 'Боссы', event: 'Событие', records: 'Найдено записей', collection: 'Кампания', allForms: 'Все фигуры', search: 'Поиск в справочнике' },
+  en: { title: 'Field Guide', brand: 'POLYGON SIEGE', masteries: 'Mastery', upgrades: 'Upgrades', enemies: 'Enemies', bosses: 'Bosses', event: 'Event', records: 'Entries found', collection: 'Campaign', allForms: 'All shapes', search: 'Search the guide' },
+} as const;
+
+export function FieldGuide({ lang, onClose, event }: { lang: Lang; onClose: () => void; event: WinterGuideState }) {
+  const x = sectionCopy[lang];
+  const [tab, setTab] = useState<Tab>('bosses');
   const [shape, setShape] = useState('all');
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState('circleGyro');
-  const panel = useRef<HTMLDivElement>(null);
+  const [selected, setSelected] = useState('b_eclipse');
+  const panel = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const detail = useRef<HTMLElement>(null);
+  const id = useId();
 
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    panel.current?.querySelector<HTMLButtonElement>('button')?.focus();
-    const keyboard = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); onClose(); }
-      if (event.key !== 'Tab') return;
-      const items = panel.current?.querySelectorAll<HTMLElement>('button, input, select, [tabindex="0"]');
-      if (!items?.length) return;
-      const first = items[0], last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  useLayoutEffect(() => {
+    const dialog = panel.current;
+    const previous = document.activeElement;
+    if (!dialog) return;
+    dialog.showModal();
+    closeButton.current?.focus({ preventScroll: true });
+    return () => {
+      dialog.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };
-    window.addEventListener('keydown', keyboard, true);
-    return () => { window.removeEventListener('keydown', keyboard, true); previous?.focus(); };
-  }, [onClose]);
+  }, []);
 
   const entries = useMemo<Entry[]>(() => {
-    const search = query.trim().toLocaleLowerCase();
+    const search = query.trim().toLocaleLowerCase(lang);
+    const matches = (entry: Entry) => {
+      const form = entry.upgrade?.forShape;
+      return `${entry.name} ${entry.desc} ${form ? shapeName(lang, form, SHAPES[form].name) : ''}`.toLocaleLowerCase(lang).includes(search);
+    };
+    if (tab === 'event') return [];
     if (tab === 'enemies' || tab === 'bosses') {
       return Object.values(ENEMIES).filter((e) => Boolean(e.boss) === (tab === 'bosses')).map((enemy) => ({
         id: enemy.id, name: enemyName(lang, enemy.id, enemy.name), desc: enemyTactic(lang, enemy.id),
         color: enemy.color, sides: enemy.sides, enemy,
-      })).filter((entry) => `${entry.name} ${entry.desc}`.toLocaleLowerCase().includes(search));
+      })).filter(matches);
     }
-    const catalog = tab === 'upgrades' ? [...UPGRADES.filter(u => u.id === 'mine'), ...EXPANSION_UPGRADES] : EXPANSION_UPGRADES;
-    return catalog.filter((u) => Boolean(u.forShape) === (tab === 'masteries'))
-      .filter((u) => shape === 'all' || !u.forShape || u.forShape === shape)
-      .map((upgrade) => ({
-        id: upgrade.id, name: upgName(lang, upgrade.id, upgrade.name), desc: upgDesc(lang, upgrade.id, upgrade.desc),
-        color: upgrade.forShape ? SHAPES[upgrade.forShape].color : '#a5b4fc',
-        sides: upgrade.forShape ? SHAPES[upgrade.forShape].sides : 6, upgrade,
-      })).filter((entry) => `${entry.name} ${entry.desc}`.toLocaleLowerCase().includes(search));
+    return UPGRADES.filter(u => Boolean(u.forShape) === (tab === 'masteries'))
+      .filter(u => shape === 'all' || !u.forShape || u.forShape === shape)
+      .map((upgrade) => {
+        const form = upgrade.forShape ?? upgrade.shape;
+        return {
+          id: upgrade.id, name: upgName(lang, upgrade.id, upgrade.name), desc: upgDesc(lang, upgrade.id, upgrade.desc),
+          color: form ? SHAPES[form].color : '#a5b4fc',
+          sides: form ? SHAPES[form].sides : 6, upgrade,
+        };
+      }).filter(matches);
   }, [lang, tab, query, shape]);
   const active = entries.find((entry) => entry.id === selected) || entries[0];
   const requirement = active?.upgrade?.req ? UPGRADES.find((u) => u.id === active.upgrade!.req) : undefined;
+  const activeShape = active?.upgrade?.forShape;
+  const activeShapeName = activeShape ? shapeName(lang, activeShape, SHAPES[activeShape].name) : x.allForms;
+  const portraitGrid = tab !== 'upgrades';
+
+  function activate(next: Tab) {
+    if (tab === next) return;
+    setTab(next);
+    setQuery('');
+    setShape('all');
+    setSelected(next === 'bosses' ? 'b_eclipse' : '');
+  }
+
+  function keyboard(event: KeyboardEvent<HTMLButtonElement>, current: Tab) {
+    const i = tabs.indexOf(current);
+    const target = event.key === 'ArrowRight' ? tabs[(i + 1) % tabs.length] :
+      event.key === 'ArrowLeft' ? tabs[(i + tabs.length - 1) % tabs.length] :
+      event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[tabs.length - 1] : null;
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    activate(target);
+    document.getElementById(id + '-' + target)?.focus();
+  }
+
   useLayoutEffect(() => {
-    panel.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [active?.id]);
+    const selectedButton = list.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    const viewport = list.current;
+    if (selectedButton && viewport) {
+      const a = selectedButton.getBoundingClientRect(), b = viewport.getBoundingClientRect();
+      if (a.bottom > b.bottom) viewport.scrollTop += a.bottom - b.bottom;
+      if (a.top < b.top) viewport.scrollTop -= b.top - a.top;
+    }
+    if (detail.current) detail.current.scrollTop = 0;
+  }, [active?.id, tab]);
 
   return (
-    <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#04070f]/90 p-3 backdrop-blur-md" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={panel} role="dialog" aria-modal="true" aria-labelledby="guide-title" className="glass anim-in flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-cyan-300/20 shadow-2xl">
-        <header className="flex items-start justify-between gap-4 px-5 py-5 sm:px-7">
-          <div>
-            <p className="mb-2 font-mono text-[9px] tracking-[0.25em] text-cyan-400">POLYGON SIEGE / {t(lang, 'fieldGuide')}</p>
-            <h2 id="guide-title" className="font-display text-xl font-bold text-white sm:text-2xl">{t(lang, 'guideTitle')}</h2>
-            <p className="mt-2 text-sm text-slate-400">{t(lang, 'guideIntro')}</p>
-          </div>
-          <button onClick={onClose} aria-label={t(lang, 'guideClose')} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/15 text-lg text-slate-300 hover:border-cyan-300/50 hover:text-white">X</button>
+    <dialog ref={panel} aria-labelledby={id + '-title'} aria-modal="true" className="ps-guide"
+      onCancel={event => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault(); event.stopPropagation(); onClose();
+      }}
+      onPointerDown={event => {
+        if (event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
+      }}>
+      <div className="ps-guide-shell">
+        <header className="ps-guide-head">
+          <svg width="32" height="32" viewBox="0 0 32 32" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none" aria-hidden="true">
+            <path d="M16 8Q9 4 2 7V26Q9 23 16 27Q23 23 30 26V7Q23 4 16 8V27"/>
+          </svg>
+          <h2 id={id + '-title'}>{x.title}</h2>
+          <small>{x.brand}</small>
+          <button ref={closeButton} type="button" onClick={onClose} aria-label={t(lang, 'guideClose')}>×</button>
         </header>
-        <div className="flex overflow-x-auto border-y border-white/10 px-3" role="tablist" aria-label={t(lang, 'fieldGuide')}>
-          {(['masteries', 'upgrades', 'enemies', 'bosses'] as Tab[]).map((id) => (
-            <button key={id} role="tab" aria-selected={tab === id} onClick={() => { setTab(id); setQuery(''); }} className={`shrink-0 border-b-2 px-3 py-3 font-display text-[10px] tracking-wide transition-colors sm:px-5 ${tab === id ? 'border-cyan-300 bg-cyan-300/5 text-cyan-100' : 'border-transparent text-slate-500 hover:text-white'}`}>
-              {t(lang, id === 'masteries' ? 'guideMasteries' : id === 'upgrades' ? 'guideUpgrades' : id === 'enemies' ? 'guideEnemies' : 'guideBosses')}
-            </button>
-          ))}
+        <div className="ps-guide-tabs" role="tablist" aria-label={x.title}>
+          {tabs.map(key => <button key={key} type="button" id={id + '-' + key} role="tab" tabIndex={key === tab ? 0 : -1}
+            aria-selected={tab === key} aria-controls={id + '-content'} onClick={() => activate(key)} onKeyDown={event => keyboard(event, key)}>
+            {x[key]}
+          </button>)}
         </div>
-        <div className="flex gap-2 border-b border-white/10 p-3 sm:px-5">
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t(lang, 'guideSearch')} aria-label={t(lang, 'guideSearch')} className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-slate-100 outline-none focus:border-cyan-300/60" />
-          {tab === 'masteries' && <select aria-label={t(lang, 'shape')} value={shape} onChange={(e) => setShape(e.target.value)} className="max-w-[45%] rounded-lg border border-white/10 bg-[#111a2b] px-2 text-xs text-cyan-100 outline-none focus:border-cyan-300/60">
-            <option value="all">{t(lang, 'guideAllShapes')}</option>
-            {SHAPE_ORDER.map((id) => <option key={id} value={id}>{shapeName(lang, id, SHAPES[id].name)}</option>)}
+        {tab !== 'event' && <div className="ps-guide-filter">
+          <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={x.search} aria-label={x.search} />
+          {tab === 'masteries' && <select aria-label={t(lang, 'shape')} value={shape} onChange={event => setShape(event.target.value)}>
+            <option value="all">{x.allForms}</option>
+            {SHAPE_ORDER.map(key => <option key={key} value={key}>{shapeName(lang, key, SHAPES[key].name)}</option>)}
           </select>}
-        </div>
-        <div className="scroll-thin grid min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-y-auto md:grid-cols-[0.9fr_1.1fr] md:grid-rows-[minmax(0,1fr)]">
-          <div className="scroll-thin max-h-[22dvh] min-h-0 overflow-y-auto border-b border-white/10 md:max-h-[55dvh] md:border-r md:border-b-0">
-            {entries.map((entry) => <button key={entry.id} onClick={() => setSelected(entry.id)} aria-pressed={active?.id === entry.id} className={`flex w-full items-center gap-3 border-b border-white/5 px-4 py-3 text-left transition-colors ${active?.id === entry.id ? 'bg-cyan-300/7' : 'hover:bg-white/4'}`}>
-              <Portrait entry={entry} />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-bold" style={{ color: active?.id === entry.id ? entry.color : '#e2e8f0' }}>{entry.name}</p>
-                <p className="mt-0.5 text-[10px] text-slate-500">{entry.upgrade?.forShape ? shapeName(lang, entry.upgrade.forShape, SHAPES[entry.upgrade.forShape].name) : entry.enemy ? t(lang, 'atk_' + entry.enemy.atk) : t(lang, 'guideEveryShape')}</p>
-              </div>
-              <span className="text-xs text-slate-600">&gt;</span>
-            </button>)}
-            {!entries.length && <p className="px-5 py-10 text-sm text-slate-400">{t(lang, 'guideNone')}</p>}
-          </div>
-          {active && <section key={active.id} className="anim-in scroll-thin min-h-0 overflow-y-auto p-5 sm:p-7" aria-live="polite">
-            <div className="flex items-center gap-4">
-              <Portrait entry={active} large />
-              <div className="min-w-0 [overflow-wrap:anywhere]">
-                <p className="mb-2 font-mono text-[9px] tracking-widest text-slate-500">{active.enemy ? t(lang, active.enemy.boss ? 'guideBosses' : 'guideEnemies') : t(lang, 'newLabel')}</p>
-                <h3 className="font-display text-lg leading-snug" style={{ color: active.color }}>{active.name}</h3>
-              </div>
+        </div>}
+        {tab === 'event' ? <div ref={detail as React.RefObject<HTMLDivElement>} id={id + '-content'} role="tabpanel"
+          aria-labelledby={id + '-' + tab} className="ps-guide-event scroll-thin" tabIndex={0}><WinterGuide lang={lang} event={event} /></div> : (
+          <div className="ps-guide-catalog scroll-thin" role="tabpanel" id={id + '-content'} aria-labelledby={id + '-' + tab}>
+            <div ref={list} className="ps-guide-list scroll-thin" data-portraits={portraitGrid}>
+              {tab === 'bosses' && entries.length > 0 && <p className="ps-guide-list-label">{x.collection}</p>}
+              {entries.map(entry => <button type="button" key={entry.id} onClick={() => setSelected(entry.id)}
+                aria-pressed={active?.id === entry.id} aria-label={entry.name} title={entry.name}>
+                {entry.upgrade && !entry.upgrade.forShape ? <span className="ps-guide-list-icon" aria-hidden="true">{entry.upgrade.icon}</span>
+                  : <Portrait entry={entry} />}
+                {!portraitGrid && <strong>{entry.name}</strong>}
+              </button>)}
+              {!entries.length && <p className="ps-guide-list-label">{t(lang, 'guideNone')}</p>}
             </div>
-            <p className="mt-3 text-sm leading-relaxed text-slate-300">{active.id === 'mine' ? buildUpgradeDescription(lang, active.id, active.desc) : active.desc}</p>
-            {active.id === 'mine' && <p className="mt-2 text-xs leading-relaxed text-cyan-200">
-              {lang === 'ru' ? 'В «Новогодней осаде» интервал не меняется: 0,70 с.' : 'In New Year Siege, the interval stays at 0.70 s.'}
-            </p>}
-            {active.upgrade && <>
-              <p className="mt-3 text-xs text-slate-500">{t(lang, 'guideTiers', { n: active.upgrade.max })} / {t(lang, 'rarity_' + active.upgrade.rarity)}</p>
-              <p className="mt-2 text-xs" style={{ color: active.color }}>{t(lang, active.upgrade.forShape ? 'guideShapeOnly' : 'guideEveryShape')}</p>
-              {requirement && <p className="mt-2 text-xs text-slate-400">{t(lang, 'guideRequirements')}: {upgName(lang, requirement.id, requirement.name)}</p>}
-              <AimDiagram lang={lang} />
-            </>}
-            {active.enemy && <>
-              <dl className="mt-6 grid grid-cols-3 gap-3 border-y border-white/10 py-4 text-xs text-slate-500">
-                <div><dt>{t(lang, 'guideBaseHp')}</dt><dd className="mt-1 font-mono text-base text-white">{active.enemy.hp}</dd></div>
-                <div><dt>{t(lang, 'guideDamage')}</dt><dd className="mt-1 font-mono text-base text-white">{active.enemy.dmg}</dd></div>
-                <div><dt>{t(lang, 'xpShort')}</dt><dd className="mt-1 font-mono text-base text-emerald-300">{active.enemy.xp}</dd></div>
-              </dl>
-              <p className="mt-4 text-xs leading-relaxed text-slate-400">{active.enemy.boss ? t(lang, 'guideBossRule') : t(lang, 'guideAppear', { n: active.enemy.spawnAfter })}</p>
-            </>}
-          </section>}
-        </div>
+            {active ? <section ref={detail} className="ps-guide-detail scroll-thin" tabIndex={0} aria-live="polite">
+              <h3>{active.name}</h3>
+              <div className="ps-guide-stage">
+                {active.upgrade && !active.upgrade.forShape ? <span aria-hidden="true">{active.upgrade.icon}</span> : <Portrait entry={active} large />}
+              </div>
+              {active.enemy ? <dl className="ps-guide-stats">
+                <div><dt>{t(lang, 'guideBaseHp')}</dt><dd>{active.enemy.hp}</dd></div>
+                <div><dt>{t(lang, 'guideDamage')}</dt><dd>{active.enemy.dmg}</dd></div>
+                <div><dt>{t(lang, 'xpShort')}</dt><dd>{active.enemy.xp}</dd></div>
+              </dl> : active.upgrade && <dl className="ps-guide-stats">
+                <div><dt>{lang === 'ru' ? 'Ранги' : 'Ranks'}</dt><dd>{active.upgrade.max}</dd></div>
+                <div><dt>{t(lang, 'shape')}</dt><dd>{activeShapeName}</dd></div>
+                <div><dt>{lang === 'ru' ? 'Редкость' : 'Rarity'}</dt><dd>{t(lang, 'rarity_' + active.upgrade.rarity)}</dd></div>
+              </dl>}
+              <strong className="ps-guide-context">{active.enemy ? active.enemy.boss ? t(lang, 'guideBossRule')
+                : t(lang, 'guideAppear', { n: active.enemy.spawnAfter })
+                : requirement ? `${t(lang, 'guideRequirements')}: ${upgName(lang, requirement.id, requirement.name)}`
+                : t(lang, activeShape ? 'guideShapeOnly' : 'guideEveryShape')}</strong>
+              <p>{active.id === 'mine' ? buildUpgradeDescription(lang, active.id, active.desc) : active.desc}</p>
+              {active.id === 'mine' && <p className="ps-guide-context">{lang === 'ru' ? 'В «Новогодней осаде» интервал не меняется: 0,70 с.' : 'In New Year Siege, the interval stays at 0.70 s.'}</p>}
+              {active.upgrade && <AimDiagram lang={lang} />}
+            </section> : <section className="ps-guide-detail"><p>{t(lang, 'guideNone')}</p></section>}
+          </div>
+        )}
+        <footer className="ps-guide-foot">
+          <span>{tab === 'event' ? x.event : x.records + ' · ' + entries.length}</span>
+          <span>Polygon Siege</span>
+        </footer>
       </div>
-    </div>
+    </dialog>
   );
 }

@@ -1,3 +1,4 @@
+import { TOXIC_CLOUD_RADIUS } from './elementalPairs.ts';
 import { BOSS_IDS, SHAPES, WEAPONS, polyPath, shapeVertices, type ShapeDef } from './defs';
 import type { BossPattern } from './bossPatterns';
 import { t as tr, shapeName, weaponName, enemyName } from '../i18n';
@@ -75,6 +76,7 @@ export function render(g: Game, tNow: number) {
   }
   if (g.cursedBeacon && g.cursedBeacon.started === null) drawCursedBeacon(g, ctx);
   if (g.winterMode) drawWinterCrystals(g, ctx, tNow);
+  if (g.toxicClouds.length) drawToxicClouds(g, ctx);
   drawMines(g, ctx);
   drawHazards(g, ctx);
   drawEnemyTelegraphs(g, ctx);
@@ -179,6 +181,23 @@ function drawFog(g: Game, ctx: CanvasRenderingContext2D, t: number, px: number, 
     ctx.arc(fx, fy, r, 0, 6.2832);
     ctx.fill();
   }
+}
+
+function drawToxicClouds(g: Game, ctx: CanvasRenderingContext2D) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  for (const cloud of g.toxicClouds) {
+    const opacity = Math.max(0, Math.min(1, (cloud.expires - g.elapsed) * 2));
+    ctx.globalAlpha = opacity * .12;
+    ctx.fillStyle = '#86dd74';
+    ctx.beginPath(); ctx.arc(cloud.x, cloud.y, TOXIC_CLOUD_RADIUS, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = opacity * .62;
+    ctx.strokeStyle = '#a1df6f';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 8]);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawCursedBeacon(g: Game, ctx: CanvasRenderingContext2D) {

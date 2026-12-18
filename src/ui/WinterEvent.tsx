@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type { Lang } from '../i18n';
 import {
-  WINTER_SECONDS, WINTER_CLOSES, winterOpen, winterCountdown, type WinterModifier, type WinterReward,
+  WINTER_SECONDS, WINTER_CLOSES, WINTER_PHASES, winterOpen, winterCountdown, type WinterModifier, type WinterReward,
 } from '../game/winterEvent';
+import { WINTER_BOSS } from '../game/winterEvent';
+import { EVIL_SANTA, POLAR_FORGER } from '../game/winterBosses';
+import { shapeVertices } from '../game/defs';
 import './winter-event.css';
 
 const text = {
@@ -14,7 +17,7 @@ const text = {
     guest: 'В гостевом режиме награды хранятся только в этом браузере. Для синхронизации войдите в аккаунт до игры.',
     badge: 'Медаль «Полярная звезда» и титул «Хранитель зимы»', unlocked: 'Награды получены',
     win: 'Испытание пройдено!', lose: 'Попробуйте ещё раз', menu: 'В меню', retry: 'Повторить',
-    pool: 'Коллекция косметики', random: 'За успешный забег выпадает одна ещё не собранная награда.',
+    runLimit: 'Лимит забега: {n} мин.', pool: 'Коллекция косметики', random: 'За успешный забег выпадает одна ещё не собранная награда.',
     notEarned: 'Не получено', daily: 'Дневное условие',
     rewardPending: 'Проверяем забег и награду…', rewardRetry: 'Не удалось получить подтверждение награды. Можно повторить запрос.',
     rewardRejected: 'Сервер не подтвердил забег. Награда не выдана.', rewardNone: 'Награда не выдана.',
@@ -26,12 +29,12 @@ const text = {
   en: {
     earned: 'Already earned', locked: 'Complete both objectives to unlock', objectives: 'Event objectives', crystals: 'Crystals', bosses: 'Bosses', phase: 'Phase', title: 'New Year Siege', choose: 'Choose a mode', normal: 'Normal mode',
     goal: 'Defeat all {bosses} bosses and collect {goal} crystals in one run. Regular enemies and bosses drop crystals.',
-    date: 'December 16, 07:00 UTC through January 10 UTC',
+    date: 'December 16, 07:00 – January 11, 00:00 (UTC)',
     until: 'Starts in', left: 'Ends in', days: 'd', play: 'Play event', closed: 'Event ended',
     guest: 'Guest rewards stay in this browser. Sign in before playing to sync across devices.',
     badge: 'Polar Star Medal and Winter Guardian title', unlocked: 'Rewards unlocked',
     win: 'Challenge complete!', lose: 'Try again', menu: 'Back to menu', retry: 'Play again',
-    pool: 'Cosmetic collection', random: 'A successful run grants one cosmetic you do not already own.',
+    runLimit: 'Run time limit: {n} min.', pool: 'Cosmetic collection', random: 'A successful run grants one cosmetic you do not already own.',
     notEarned: 'Not earned', daily: 'Daily condition',
     rewardPending: 'Verifying your run and reward…', rewardRetry: 'Could not confirm your reward. You can try the check again.',
     rewardRejected: 'The server did not verify this run. No reward was granted.', rewardNone: 'No reward was granted.',
@@ -82,12 +85,12 @@ const rewardIds: readonly WinterReward[] = ['trail', 'color', 'arena'];
 const rewardLabels = {
   ru: {
     trail: ['Северное сияние', 'След'],
-    color: ['Морозное свечение', 'Цвет'],
+    color: ['Морозное свечение', 'Скин'],
     arena: ['Полярная ночь', 'Арена'],
   },
   en: {
     trail: ['Northern Lights', 'Trail'],
-    color: ['Frostglow', 'Color'],
+    color: ['Frostglow', 'Skin'],
     arena: ['Polar Night', 'Arena'],
   },
 } as const;
@@ -123,10 +126,23 @@ function RewardPool({ lang, collected }: { lang: Lang; collected: readonly Winte
 }
 
 const winterBosses = [
-  { ru: 'Ледяной страж', en: 'Frost Sentinel', phases: 2 },
-  { ru: 'Полярный кузнец', en: 'Polar Smith', phases: 2 },
-  { ru: 'Злой Санта', en: 'Evil Santa', phases: 3 },
+  { ru: 'Ледяной страж', en: 'Frost Sentinel', phases: WINTER_PHASES[0], def: WINTER_BOSS },
+  { ru: 'Полярный кузнец', en: 'Polar Smith', phases: WINTER_PHASES[1], def: POLAR_FORGER },
+  { ru: 'Злой Санта', en: 'Evil Santa', phases: WINTER_PHASES[2], def: EVIL_SANTA },
 ] as const;
+
+const bossAdvice = {
+  ru: [
+    'Уходи из подсвеченных ледяных кругов; во второй фазе оставляй больше места для манёвра.',
+    'Выходи поперёк линии удара. Во второй фазе ищи проход между рядами.',
+    'В первой фазе обходи подарки, во второй ищи разрыв в кольце, в третьей меняй направление между залпами. В каждой фазе появляются разные прислужники.',
+  ],
+  en: [
+    'Leave the marked frost circles. Give yourself more space to move in phase two.',
+    'Step sideways out of the strike line. In phase two, use the channel between rows.',
+    'Dodge the gifts in phase one, look for the gap in the ring in phase two, and change direction between volleys in phase three. Each phase summons different minions.',
+  ],
+} as const;
 
 type Goals = {
   crystals: number;
@@ -167,79 +183,98 @@ function WinterObjectives({ lang, ...goals }: Goals & { lang: Lang }) {
   </div>;
 }
 
-export function WinterMenu({ lang, owned, collection, modifier, goal, signedIn, choosing, onBack, onStart, dayChanged, serverOpen }: {
-  lang: Lang; owned: boolean; collection: readonly WinterReward[]; modifier: WinterModifier; goal: number; signedIn: boolean; choosing: boolean;
-  onBack: () => void; onStart: (winter: boolean) => void; dayChanged?: boolean; serverOpen?: boolean;
+export function WinterMenu({ lang, available, now, choosing, onBack, onStart, dayChanged }: {
+  lang: Lang; available: boolean; now: number; choosing: boolean;
+  onBack: () => void; onStart: (winter: boolean) => void; dayChanged?: boolean;
 }) {
   const x = text[lang];
-  const [now, setNow] = useState(Date.now);
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    // Read wall time on every tick: background tabs may skip seconds or the launch itself.
-    let timer: number;
-    const refresh = () => {
-      window.clearTimeout(timer);
-      const time = Date.now();
-      setNow(time);
-      if (time < WINTER_CLOSES) timer = window.setTimeout(refresh, 1000 - time % 1000);
-    };
-    refresh();
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current;
     if (!choosing || !dialog) return;
+    const opener = document.activeElement;
     dialog.showModal();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
   }, [choosing]);
 
+  const { days, clock } = winterCountdown(now);
+  return <>
+    {now < WINTER_CLOSES && <div className="winter-event-banner mx-auto mb-4 flex max-w-lg flex-wrap items-center justify-center gap-x-4 gap-y-1 rounded-xl border border-sky-300/30 bg-sky-400/10 px-4 py-2 text-center text-sm text-sky-100">
+      <strong>❄ {x.title}</strong>
+      <span role="timer" className="tnum whitespace-nowrap">{winterOpen(now) ? x.left : x.until} · {days > 0 && days + ' ' + x.days + ' '}{clock}</span>
+    </div>}
+    {choosing && <dialog ref={ref} aria-labelledby="mode-title" onCancel={e => { e.preventDefault(); onBack(); }}
+    className="winter-mode-picker glass anim-in m-auto max-h-[92dvh] w-[min(29rem,92vw)] space-y-3 overflow-auto rounded-3xl border border-cyan-300/30 p-5 text-center text-slate-100 backdrop:bg-[#030813]/85">
+    <h2 id="mode-title" className="mb-1 font-display text-xl font-bold text-cyan-100">{x.choose}</h2>
+    <button type="button" className={button + ' w-full'} onClick={() => onStart(false)}>{x.normal}</button>
+    <button type="button" className={button + ' winter-mode-event w-full'} disabled={!available}
+      onClick={() => onStart(true)}><span aria-hidden="true">❄ </span>{x.play}</button>
+    {dayChanged && <p role="status" className="sr-only">{x.dayChanged}</p>}
+    <button type="button" className="min-h-11 w-full rounded-xl border border-white/15 text-sm hover:bg-white/10" onClick={onBack}>{x.menu}</button>
+    </dialog>}
+  </>;
+}
+
+export type WinterGuideState = {
+  owned: boolean; collection: readonly WinterReward[]; modifier: WinterModifier; goal: number; signedIn: boolean;
+  now: number; dayChanged?: boolean; serverOpen?: boolean;
+};
+
+export function WinterGuide({ lang, event }: { lang: Lang; event: WinterGuideState }) {
+  const { owned, collection, modifier, goal, signedIn, now, dayChanged, serverOpen } = event;
+  const x = text[lang];
   const open = winterOpen(now);
   const ended = now >= WINTER_CLOSES;
   const { days, clock } = winterCountdown(now);
-  const countdown = ended ? x.closed : <span role="timer" className="tnum whitespace-nowrap">
-    {open ? x.left : x.until} · {days > 0 && days + ' ' + x.days + ' '}{clock}
-  </span>;
-
-  return <>
-    {!ended && <div className="winter-event-banner mx-auto mb-4 flex max-w-lg flex-wrap items-center justify-center gap-x-4 gap-y-1 rounded-xl border border-sky-300/30 bg-sky-400/10 px-4 py-2 text-center text-sm text-sky-100">
-      <strong>❄ {x.title}</strong>
-      {!ended && countdown}
-    </div>}
-    {choosing && <dialog ref={ref} aria-labelledby="mode-title" onCancel={e => { e.preventDefault(); onBack(); }}
-      className="glass anim-in m-auto max-h-[92dvh] w-[min(33rem,92vw)] space-y-4 overflow-auto rounded-3xl border border-cyan-300/30 p-5 text-center text-slate-100 backdrop:bg-[#030813]/85">
-      <h2 id="mode-title" className="font-display text-xl font-bold text-cyan-100">{x.choose}</h2>
-      <button type="button" className={button + ' w-full'} onClick={() => onStart(false)}>{x.normal}</button>
-      <section className="winter-event-panel space-y-3 rounded-2xl p-3 sm:p-4">
-        <h3 className="font-display font-bold">❄ {x.title}</h3>
-        <div className="text-sm text-cyan-200">{countdown}</div>
-        <p className="text-xs text-slate-300">{x.date}</p>
-        <p className="text-sm font-bold">{x.goal.replace('{goal}', String(goal)).replace('{bosses}', String(winterBosses.length))}</p>
-        <ol className="winter-boss-roster" aria-label={x.bossRoster}>
-          {winterBosses.map((boss, i) => <li key={boss.en}>
-            <span className="winter-boss-roster-index" aria-hidden="true">{i + 1}</span>
-            <strong>{boss[lang]}</strong>
-            <small>{x.maxPhases.replace('{n}', String(boss.phases))}</small>
-          </li>)}
-        </ol>
-        {open && <DailyCondition lang={lang} modifier={modifier} />}
-        {dayChanged && <p role="status" className="text-xs text-amber-200">{x.dayChanged}</p>}
-        {open && serverOpen === false && <p role="status" className="text-xs text-slate-200">{x.serverClosed}</p>}
-        <p className="text-xs text-slate-200">
-          <strong className="block text-amber-200">{x.badge}</strong>{owned ? x.earned : x.locked}
+  return <div className="winter-guide">
+    <section className="winter-guide-hero">
+      <svg viewBox="0 0 96 96" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+        <circle cx="48" cy="48" r="44" opacity=".34" strokeDasharray="3 5" />
+        <path d="M48 13v70M18 30l60 36M18 66l60-36M39 18l9 9 9-9M39 78l9-9 9 9M24 24l2 12-11 3M72 72l-2-12 11-3M15 57l11 3-2 12M81 39l-11-3 2-12" />
+      </svg>
+      <div>
+        <h3>{x.title}</h3>
+        <p>{x.date}</p>
+        <p className="winter-guide-clock tnum" role={ended ? undefined : 'timer'}>
+          {ended ? x.closed : <>{open ? x.left : x.until} · {days > 0 && days + ' ' + x.days + ' '}{clock}</>}
         </p>
-        <RewardPool lang={lang} collected={collection} />
-        {!signedIn && !ended && <p className="text-xs text-slate-300">{x.guest}</p>}
-        <button type="button" className={button + ' w-full'} disabled={!open || serverOpen === false} onClick={() => onStart(true)}>{x.play}</button>
-      </section>
-      <button type="button" className="min-h-11 w-full rounded-xl border border-white/15 text-sm hover:bg-white/10" onClick={onBack}>{x.menu}</button>
-    </dialog>}
-  </>;
+        {open && serverOpen === false && <p role="status">{x.serverClosed}</p>}
+      </div>
+    </section>
+    <section className="winter-guide-block">
+      <h4>{x.objectives}</h4>
+      <p>{x.goal.replace('{goal}', String(goal)).replace('{bosses}', String(winterBosses.length))}</p>
+      <strong className="winter-guide-tag">{x.runLimit.replace('{n}', String(WINTER_SECONDS / 60))}</strong>
+    </section>
+    <section className="winter-guide-block">
+      <h4>{x.bossRoster}</h4>
+      <ol className="winter-guide-bosses" aria-label={x.bossRoster}>
+        {winterBosses.map((boss, i) => <li key={boss.def.id} style={{ borderColor: boss.def.color + '55' }}>
+          <div className="winter-guide-boss-art" style={{ color: boss.def.color }}>
+            <svg viewBox="0 0 72 72" fill="none" stroke="currentColor" aria-hidden="true">
+              <circle cx="36" cy="36" r="32" opacity=".3" strokeDasharray="2.5 4" />
+              <polygon points={shapeVertices(36, 36, 26, boss.def.sides, -Math.PI / 2).join(' ')}
+                fill="currentColor" fillOpacity=".18" strokeWidth="1.65" />
+              <path d={['M36 22v28M24 29l24 14M24 43l24-14','M24 27h24v7l-6 7h-5v7h-6v-8l-7-6Z','M24 31l9 2m6 0 9-2m-23 13 5 4 6-4 6 4 5-4'][i]}
+                strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
+            </svg>
+          </div>
+          <div><strong>{boss[lang]}</strong><small>{x.maxPhases.replace('{n}', String(boss.phases))}</small>
+            <p>{bossAdvice[lang][i]}</p></div>
+        </li>)}
+      </ol>
+    </section>
+    {open && <DailyCondition lang={lang} modifier={modifier} />}
+    {dayChanged && <p role="status">{x.dayChanged}</p>}
+    <section className="winter-guide-block winter-guide-medal">
+      <span aria-hidden="true">✦</span><div><h4>{x.badge}</h4><p>{owned ? x.earned : x.locked}</p></div>
+    </section>
+    <div className="winter-guide-block"><RewardPool lang={lang} collected={collection} /></div>
+    {!signedIn && <p className="winter-guide-guest">{x.guest}</p>}
+  </div>;
 }
 
 export function WinterResult({ lang, won, owned, newlyEarned, claim, onRetryClaim, open, onRetry, onQuit, ...goals }: Goals & {
