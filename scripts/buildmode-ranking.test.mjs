@@ -11,7 +11,7 @@ import { headlessGame, replay } from '../server/replay.mjs';
 import { canKeepCore } from '../src/game/defs.ts';
 import { buildStartConfig } from '../src/game/meta.ts';
 import { blankProgress } from '../src/account/progress.ts';
-import { buildMainRules, swapBuildMainRules, legacyBuildMainRules, rules, RunLog, command, radix } from '../src/ranking/run.ts';
+import { buildMainRules, fixedCoreMainRules, swapBuildMainRules, legacyBuildMainRules, rules, RunLog, command, radix } from '../src/ranking/run.ts';
 
 function play(ticket, keepCore = false) {
   const game = headlessGame();
@@ -57,7 +57,7 @@ function play(ticket, keepCore = false) {
   return proof;
 }
 
-test('Issued classic and build tickets coexist with the new fixed-core rules', async t => {
+test('Issued classic, build and fixed-core tickets coexist with the new combo rules', async t => {
   let api;
   let now = Date.now();
   const server = createServer((req, res) => api.handle(req, res));
@@ -113,7 +113,11 @@ test('Issued classic and build tickets coexist with the new fixed-core rules', a
   assert.equal(archived.rules, rules);
   assert.equal(candidate.rules, buildMainRules);
   assert.equal(candidate.adminAllowed, undefined);
-  const [oldProof, archivedProof, newProof] = [existing, archived, candidate].map(ticket => play(ticket));
+  await player('runs/start', { ...start, rules: fixedCoreMainRules }, 400);
+  const fixedCore = { ...oldTicket(candidate.seed), rules: fixedCoreMainRules, config: candidate.config };
+  fixtures.prepare('UPDATE main_runs SET rules=?,config=? WHERE id=?')
+    .run(fixedCore.rules, JSON.stringify(fixedCore.config), fixedCore.runId);
+  const [oldProof, archivedProof, newProof, fixedCoreProof] = [existing, archived, candidate, fixedCore].map(ticket => play(ticket));
   now += 1_000_000;
   const publish = proof => player('runs/finish', { userId: user.id, mode: 'main', ...proof });
   const accepted = await publish(oldProof);
@@ -144,8 +148,11 @@ test('Issued classic and build tickets coexist with the new fixed-core rules', a
   assert.equal(previousReceipt.board, 'build');
   const previousSwapProof = play(previousSwap);
   assert.equal((await publish(previousSwapProof)).board, 'build');
+  const fixedCoreReceipt = await publish(fixedCoreProof);
+  assert.equal(fixedCoreReceipt.accepted, true);
+  assert.equal(fixedCoreReceipt.board, 'build');
   assert.equal((await player('leaderboard', { board: 'build' })).mine.score,
-    Math.max(newProof.outcome.score, previousBuildProof.outcome.score, previousSwapProof.outcome.score));
+    Math.max(newProof.outcome.score, previousBuildProof.outcome.score, previousSwapProof.outcome.score, fixedCoreProof.outcome.score));
   assert.equal((await player('leaderboard')).mine.score, Math.max(oldProof.outcome.score, archivedProof.outcome.score));
 });
 

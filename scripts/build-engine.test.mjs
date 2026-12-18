@@ -5,7 +5,7 @@ import { BOSS_IDS, UPGRADES, SHAPE_ORDER } from '../src/game/defs.ts';
 import { WINTER_BOSS } from '../src/game/winterEvent.ts';
 import { CORE_CASE_TABLE, applyCoreCase, readCoreCollection } from '../src/game/cores.ts';
 import { buildCoreStartConfig, buildStartConfig, newMeta } from '../src/game/meta.ts';
-import { buildMainRules, swapBuildMainRules, legacyBuildMainRules, portableMainRules, RunLog, command, radix } from '../src/ranking/run.ts';
+import { buildMainRules, fixedCoreMainRules, swapBuildMainRules, legacyBuildMainRules, portableMainRules, RunLog, command, radix } from '../src/ranking/run.ts';
 
 const ticket = { runId: 'local-build-mechanics', seed: 1361, rules: swapBuildMainRules };
 const defs = new Map(UPGRADES.map(d => [d.id, d]));
@@ -332,4 +332,56 @@ test('Core case odds match shape order, Circle is included and repeats reach a b
   assert.equal(applyCoreCase({ equipped: 'circle', copies: { circle: 4 } }, 0).collection.copies.circle, 4);
   assert.deepEqual(applyCoreCase(empty, 999).reward, { id: 'cross', rank: 1, duplicate: false });
   assert.equal(readCoreCollection({ equipped: 'cross', copies: {} }).equipped, 'circle');
+});
+
+
+test('Ordinary kill points grow through long combo chains and reset when the timer expires', () => {
+  const combos = [1, 2, 10, 50, 80, 81, 100, 200, 999, 1000];
+  const gains = [];
+  const [g] = setup({ ...ticket, rules: buildMainRules });
+  g.spawnT = g.bossT = 100;
+  const getKill = () => {
+    const before = g.score;
+    const bonus = g.comboScoreBonus;
+    const enemy = g.spawnEnemy('ecircle', g.px + 80, g.py, 1);
+    const base = enemy.score;
+    g.killEnemy(enemy);
+    const points = (g.score - before) / base;
+    assert.ok(Math.abs(points - (1 + bonus)) < 1e-10);
+    return points;
+  };
+  for (let n = 1; n <= 1000; n++) {
+    const gain = getKill();
+    if (combos.includes(n)) gains.push(gain);
+    assert.equal(g.combo, n);
+  }
+  assert.ok(gains.every((gain, i) => !i || gain > gains[i - 1]));
+  assert.equal(gains[0], 1);
+  assert.ok(Math.abs(gains[1] - 1.06) < 1e-10);
+  assert.ok(gains[8] > 8 && gains[9] < 8.2);
+  // Avoid unrelated pickup and combat effects; expire through the real loop.
+  for (const p of g.pickups) p.active = false;
+  for (let i = 0; i < 145; i++) g.frame(1 / 60);
+  assert.equal(g.combo, 0);
+  assert.ok(Math.abs(getKill() - 1) < 1e-10);
+});
+
+test('Combo Engine and guest bonuses use the same curve, while old tickets and winter retain their cap', () => {
+  const [guest] = setup(null, false, true);
+  const [current] = setup({ ...ticket, rules: buildMainRules });
+  const [old] = setup({ ...ticket, rules: fixedCoreMainRules });
+  const [winter] = setup({ ...ticket, rules: buildMainRules }, true);
+  for (const g of [guest, current, old, winter]) g.combo = 100;
+  assert.equal(guest.comboScoreBonus, current.comboScoreBonus);
+  assert.equal(guest.showsComboBonus, true);
+  assert.equal(old.comboScoreBonus, 5);
+  assert.equal(winter.comboScoreBonus, 5);
+  assert.equal(old.showsComboBonus, false);
+  assert.equal(winter.showsComboBonus, false);
+  assert.ok(old.availableChoices().every(choice => choice.def.kind !== 'shape'));
+  const regular = current.comboScoreBonus;
+  add(current, 'combo');
+  assert.ok(current.comboScoreBonus > regular);
+  killAt(current, 'ecircle', current.px + 100, current.py);
+  assert.ok(current.comboT > 2.1);
 });

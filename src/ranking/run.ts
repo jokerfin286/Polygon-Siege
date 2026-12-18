@@ -8,10 +8,12 @@ export const legacyMainRules = 1;
 export const portableMainRules = 2;
 export const legacyBuildMainRules = 3;
 export const swapBuildMainRules = 4;
-export const buildMainRules = 5;
-export const isBuildMainRules = (version: number | undefined) =>
-  version === legacyBuildMainRules || version === swapBuildMainRules || version === buildMainRules;
-export const isChoiceSwapRules = (version: number | undefined) => version === swapBuildMainRules || version === buildMainRules;
+export const fixedCoreMainRules = 5;
+export const buildMainRules = 6;
+export const buildWorldRules = [legacyBuildMainRules, swapBuildMainRules, fixedCoreMainRules, buildMainRules] as const;
+export const isFixedCoreRules = (version: number | undefined) => version === fixedCoreMainRules || version === buildMainRules;
+export const isChoiceSwapRules = (version: number | undefined) => version === swapBuildMainRules || isFixedCoreRules(version);
+export const isBuildMainRules = (version: number | undefined) => version === legacyBuildMainRules || isChoiceSwapRules(version);
 export const buildOfferSize = 3;
 export const buildSlotLimit = 6;
 export const rules = portableMainRules;
