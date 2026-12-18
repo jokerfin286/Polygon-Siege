@@ -635,6 +635,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [coreBusy, setCoreBusy] = useState(false);
   const [coreError, setCoreError] = useState('');
   const [coreReward, setCoreReward] = useState<CoreReward>();
+  const [coreReveal, setCoreReveal] = useState(false);
   const coreLock = useRef(false);
   const openRequest = useRef<string | null>(null);
   const coreCollection = readCoreCollection(meta.coreCollection);
@@ -655,6 +656,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       if (action.kind === 'open' && typeof result === 'object') {
         openRequest.current = null;
         setCoreReward(result);
+        setCoreReveal(true);
       }
     } catch {
       setCoreError(lang === 'ru' ? 'Не удалось сохранить изменение. Попробуй ещё раз.' : 'Could not save the change. Try again.');
@@ -998,6 +1000,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onProfileChange={updateMeta} onClose={() => setAccountOpen(false)} />}
       {st.phase === 'menu' && shopOpen && (
         <ShopModal lang={lang} meta={meta} coreCollection={coreCollection} coreBusy={coreBusy} coreRetry={cloud?.hasPendingCoreOpen} coreError={coreError} coreReward={coreReward}
+          coreReveal={coreReveal} onDismissCoreReveal={() => setCoreReveal(false)}
           onOpenCoreCase={() => { void changeCore(); }} onEquipCore={id => { void changeCore(id); }} signedIn={!!cloud} onReset={resetShop} onPrestige={updatePrestige} onAppearance={updateAppearance} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
       )}
       {st.phase === 'clear' && <CampaignClearScreen lang={lang} st={st} onContinue={continueEndless} onQuit={quit} />}

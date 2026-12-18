@@ -26,7 +26,7 @@ const copy = {
 
 const totalWeight = CORE_CASE_TABLE.reduce((sum, item) => sum + item.weight, 0);
 
-function CoreGlyph({ id }: { id: string }) {
+export function CoreGlyph({ id }: { id: string }) {
   const shape = SHAPES[id];
   if (!shape) return null;
   return <svg className="shop-core-glyph" aria-hidden="true" viewBox="0 0 42 42" stroke="currentColor"
@@ -63,7 +63,7 @@ export function CoreCollectionPanel({ lang, collection, coins, busy, retry, erro
       <div>
         <h3>{x.title}</h3>
         <p>{x.description}</p>
-        <button type="button" className="shop-price" disabled={busy || (!affordable && !retry) || !onOpen} onClick={onOpen}>
+        <button type="button" className="shop-price" data-open-core-case disabled={busy || (!affordable && !retry) || !onOpen} onClick={onOpen}>
           <span>{busy ? x.working : retry ? x.retry : x.open}</span>{!retry && <span className="shop-core-cost">{price(CORE_CASE_PRICE)}</span>}
         </button>
         {!affordable && !retry && <small className="shop-core-unaffordable">{x.low}</small>}

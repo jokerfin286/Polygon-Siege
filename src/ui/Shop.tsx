@@ -9,6 +9,7 @@ import { ResetPanel } from './ResetPanel';
 import { StylePanel } from './StylePanel';
 import type { CoreCollection } from '../game/cores';
 import { CoreCollectionPanel, type CoreCaseReward } from './CoreCollectionPanel';
+import { CoreCaseReveal } from './CoreCaseReveal';
 import './shop.css';
 
 const tabs = ['shop', 'cores', 'reroll', 'color', 'location', 'style', 'reset'] as const;
@@ -130,8 +131,9 @@ function hexPts(cx: number, cy: number, r: number) {
 
 type AppearanceKind = 'skin' | 'arena' | 'trail';
 
-export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onReset, onPrestige, onAppearance, coreCollection, coreBusy, coreRetry, coreError, coreReward, onOpenCoreCase, onEquipCore }: {
+export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onReset, onPrestige, onAppearance, coreCollection, coreBusy, coreRetry, coreError, coreReward, coreReveal, onDismissCoreReveal, onOpenCoreCase, onEquipCore }: {
   onPrestige: (id: string, action: PrestigeAction) => Promise<boolean>;
+  coreReveal?: boolean; onDismissCoreReveal?: () => void;
   coreCollection?: CoreCollection; coreBusy?: boolean; coreRetry?: boolean; coreError?: string; coreReward?: CoreCaseReward;
   onOpenCoreCase?: () => void; onEquipCore?: (id: string) => void;
   onAppearance: (kind: AppearanceKind, id: string) => Promise<boolean>;
@@ -207,6 +209,16 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
   const arenaOverride = !!meta.resetEquipped?.arena;
   const winterArenaActive = !arenaOverride && hasWinterArena && meta.winterArenaEquipped === true;
   const modal = useRef<HTMLDialogElement>(null);
+  const closeReveal = () => {
+    onDismissCoreReveal?.();
+    // If the last paid case consumed the balance, its trigger is now disabled.
+    requestAnimationFrame(() => {
+      const shop = modal.current;
+      if (!shop?.open) return;
+      const opener = shop.querySelector<HTMLButtonElement>('[data-open-core-case]:not(:disabled)');
+      (opener ?? shop.querySelector<HTMLButtonElement>('.shop-tabs [aria-pressed="true"]'))?.focus({ preventScroll: true });
+    });
+  };
   useEffect(() => {
     const dialog = modal.current;
     dialog?.showModal();
@@ -241,7 +253,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
         <div key={tab} className="shop-content" aria-busy={savingAppearance || !!coreBusy}>
           {appearanceError && <p className="shop-hint shop-action-error" role="alert">{x.appearanceError}</p>}
           {tab === 'cores' && coreCollection && <CoreCollectionPanel lang={lang} collection={coreCollection} coins={meta.coins}
-            busy={savingAppearance || !!coreBusy} retry={coreRetry} error={coreError} reward={coreReward} price={price}
+            busy={savingAppearance || !!coreBusy} retry={coreRetry} error={coreError} reward={coreReveal ? undefined : coreReward} price={price}
             onOpen={onOpenCoreCase} onEquip={onEquipCore} />}
           {tab === 'style' && <>
             <p className="shop-hint">{x.trails}</p>
@@ -356,6 +368,7 @@ export function ShopModal({ lang, meta, onChange, onClose, onLang, signedIn, onR
           <button className="shop-done" type="button" onClick={close}>{x.done}</button>
         </footer>
       </div>
+      {coreReveal && coreReward && <CoreCaseReveal lang={lang} reward={coreReward} onClose={closeReveal} />}
     </dialog>
   );
 }
