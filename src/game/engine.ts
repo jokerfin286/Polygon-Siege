@@ -7,9 +7,10 @@ import {
   SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CORE_LEVEL_INTERVAL, UPGRADES, buildPool, canKeepCore,
   type EnemyDef, type WeaponId, type UpgDef, type PoolEntry,
 } from './defs.ts';
+import { CORE_BONUS } from './cores.ts';
 import { FX } from './fx.ts';
 import { winterMath } from './winterMath.ts';
-import { adminTestRules, buildMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, portableMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
+import { adminTestRules, buildMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, portableMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
 import { sfx } from './sfx.ts';
 import { savePendingResult, settleResult, type RunResult } from './storage.ts';
 import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
@@ -202,6 +203,8 @@ export class Game {
   mods: Record<string, number> = {};
   owned: Record<string, number> = {};
   private buildMode = false;
+  private fixedCore = false;
+  private startCore?: StartConfig['startCore'];
   private choiceReplacement = false;
   private buildOfferSeed = 0;
   private buildTokenSerial = 0;
@@ -274,6 +277,7 @@ export class Game {
 
   applyMeta(cfg: StartConfig) {
     this.startMods = { ...cfg.mods };
+    this.startCore = cfg.startCore;
     this.rerollTokens = cfg.rerollTokens;
     this.coinMul = cfg.coinMul;
     this.playerColor = cfg.color;
@@ -448,7 +452,8 @@ export class Game {
   reset(ticket?: Ticket, winter = false, modifier?: WinterModifier, enableGuestBuild = false) {
     this.portableMain = !winter && (ticket?.rules === portableMainRules || isBuildMainRules(ticket?.rules));
     this.buildMode = !winter && (ticket ? isBuildMainRules(ticket.rules) : enableGuestBuild);
-    this.choiceReplacement = this.buildMode && (!ticket || ticket.rules === buildMainRules);
+    this.choiceReplacement = this.buildMode && (!ticket || isChoiceSwapRules(ticket.rules));
+    this.fixedCore = this.buildMode && (!ticket || ticket.rules === buildMainRules);
     this.buildOfferSeed = ticket?.seed ?? (this.choiceReplacement ? Math.floor(Math.random() * 0x100000000) : 0);
     this.buildTokenSerial = 0;
     this.buildSlots = [];
@@ -484,10 +489,15 @@ export class Game {
     for (const h of this.helpers) h.active = false;
     for (const m of this.mines) m.active = false;
     for (const h of this.hazards) h.active = false;
-    this.shapeId = 'circle';
-    this.weapons = ['disc'];
+    const core = this.fixedCore ? this.startCore : undefined;
+    this.shapeId = core && Object.prototype.hasOwnProperty.call(SHAPES, core.id) ? core.id : 'circle';
+    this.weapons = [SHAPES[this.shapeId].weapon];
     this.wcd = [0];
     this.mods = { ...this.startMods };
+    const bonus = CORE_BONUS[this.shapeId];
+    if (core && bonus && core.id === this.shapeId && (core.rank === 2 || core.rank === 3)) {
+      this.mods[bonus.stat] = (this.mods[bonus.stat] ?? 0) + bonus.step * (core.rank - 1);
+    }
     if (this.buildMode) this.buildStartMods = { ...this.mods };
     this.owned = {};
     this.coinsEarned = 0;
@@ -683,6 +693,7 @@ export class Game {
     const out: Choice[] = [];
     for (const p of this.pool) {
       const d = p.def;
+      if (this.fixedCore && d.kind === 'shape') continue;
       if ((lv[d.id] || 0) !== p.level - 1) continue;
       if (replacing) {
         if (p.level !== 1 || !isBuildCard(d)) continue;
@@ -856,6 +867,7 @@ export class Game {
   }
 
   applyUpgrade(d: UpgDef) {
+    if (this.fixedCore && d.kind === 'shape') return;
     if ((this.owned[d.id] || 0) >= d.max) return;
     if (d.forShape && d.forShape !== this.shapeId) return;
     if (d.kind === 'weapon' && d.weapon && (this.weapons.includes(d.weapon) || this.weapons.length >= this.stats!.wslot)) return;

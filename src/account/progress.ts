@@ -1,3 +1,4 @@
+import { readCoreCollection } from '../game/cores.ts';
 import { readPrestige } from '../game/prestige.ts';
 import { COLORS, SHOP, THEMES, REROLL_MAX, newMeta, preserveWinterMeta, readResetRecord, readWinterRecord, type Meta } from '../game/meta.ts';
 import { SHAPES } from '../game/defs.ts';
@@ -37,6 +38,7 @@ export interface Account {
   updatedAt: number;
   progress: Progress | null;
   resetEpoch?: string;
+  coreCaseRevision?: number;
   cosmetics?: AccountCosmetics;
   admin?: AccountAdmin;
   betaMedal?: true;
@@ -56,6 +58,7 @@ export function hasProgress(p: Progress) {
   const m = p.meta;
   return !!(p.best || p.scores.length || m.coins || m.rerollStock || Object.values(m.upgrades).some(Boolean)
     || m.lastReset || m.shopSpent || m.winter2026 === true || m.winterTrail2026 === true || m.winterColor2026 === true || m.winterArena2026 === true || m.colorId !== 'teal' || m.themeId !== 'nebula'
+    || (m.coreCollection && (m.coreCollection.equipped !== 'circle' || Object.entries(m.coreCollection.copies).some(([id, n]) => n > (id === 'circle' ? 1 : 0))))
     || COLORS.some(c => c.cost && m.unlockedColors.includes(c.id))
     || THEMES.some(t => t.cost && m.unlockedThemes.includes(t.id)));
 }
@@ -94,6 +97,7 @@ export function readProgress(input: unknown): Progress | null {
     coins: m.coins, colorId: m.colorId, themeId: m.themeId,
     unlockedColors, unlockedThemes, upgrades, rerollStock: m.rerollStock,
   };
+  if (m.coreCollection !== undefined) meta.coreCollection = readCoreCollection(m.coreCollection);
   const prestige = readPrestige(m);
   if (!prestige) return null;
   Object.assign(meta, prestige);
@@ -129,4 +133,13 @@ export function readProgress(input: unknown): Progress | null {
 export function preserveWinter(progress: Progress, other: Progress | null, keepOtherChoices = false): Progress {
   const meta = preserveWinterMeta(progress.meta, other?.meta, keepOtherChoices);
   return meta === progress.meta ? progress : { ...progress, meta };
+}
+
+
+// Cloud-owned core rights are never imported or taken from a client snapshot.
+export function preserveCoreCollection(progress: Progress, server: Progress | null): Progress {
+  if (progress.meta.coreCollection === server?.meta.coreCollection) return progress;
+  const { coreCollection: _untrusted, ...meta } = progress.meta;
+  const trusted = server?.meta.coreCollection;
+  return { ...progress, meta: trusted === undefined ? meta : { ...meta, coreCollection: readCoreCollection(trusted) } };
 }

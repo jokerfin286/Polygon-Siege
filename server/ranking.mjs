@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
-import { buildStartConfig } from '../src/game/meta.ts';
+import { buildCoreStartConfig } from '../src/game/meta.ts';
 import { adminTestRules, buildMainRules, isBuildMainRules, hz, legacyMainRules, portableMainRules } from '../src/ranking/run.ts';
 import { validProof } from './replay.mjs';
 
@@ -186,7 +186,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
       const ticket = { runId: randomUUID(), seed: randomBytes(4).readUInt32LE(), rules: data.rules };
       // Freeze the current loadout for new tickets. Older proofs always
       // retain their own already-saved configuration.
-      const config = buildStartConfig(account.progress.meta);
+      const config = buildCoreStartConfig(account.progress.meta);
       const adminAllowed = canAdmin(id) && canStartAdmin(id);
       issueRun.run(ticket.runId, id, now, ticket.rules, ticket.seed, JSON.stringify(config));
       if (adminAllowed) allowAdmin.run(ticket.runId, adminTestRules);

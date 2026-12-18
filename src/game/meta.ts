@@ -1,3 +1,5 @@
+import { applyCoreCase, CORE_CASE_PRICE, CORE_CASE_WEIGHT, coreRank, readCoreCollection, type CoreAction, type CoreCollection, type CoreReward } from './cores.ts';
+import { SHAPE_ORDER } from './defs.ts';
 import { PRESTIGE, applyPrestige, drawPrestige, prestigeArena, prestigeSkin, readPrestige, type PrestigeFields, type PrestigeAction } from './prestige.ts';
 
 /* Persistent meta-progression: coins, shop upgrades, reroll tokens, cosmetics. */
@@ -131,6 +133,7 @@ export function rerollCost(stock: number): number {
 
 export interface Meta extends PrestigeFields {
   coins: number;
+  coreCollection?: CoreCollection;
   colorId: string;
   themeId: string;
   unlockedColors: string[];
@@ -206,6 +209,7 @@ export function loadMeta(): Meta {
       unlockedColors: Array.from(new Set([...def.unlockedColors, ...(m.unlockedColors || [])])),
       unlockedThemes: Array.from(new Set([...def.unlockedThemes, ...(m.unlockedThemes || [])])),
       upgrades,
+      ...(m.coreCollection ? { coreCollection: readCoreCollection(m.coreCollection) } : {}),
       rerollStock: Math.max(0, Math.min(REROLL_MAX, Math.floor(m.rerollStock ?? migrated))),
       ...(Number.isSafeInteger(m.shopSpent) && m.shopSpent >= 0 ? { shopSpent: m.shopSpent } : {}),
       ...readResetRecord(m),
@@ -295,6 +299,7 @@ export function getColor(m: Meta): string {
 }
 
 export interface StartConfig {
+  startCore?: { id: string; rank: number };
   mods: Record<string, number>;
   /** tokens carried into the run — consumed permanently when used */
   rerollTokens: number;
@@ -338,6 +343,30 @@ export function buildStartConfig(m: Meta, prestigeUpgrades = true): StartConfig 
     color: getColor(m),
     theme: getTheme(m),
   };
+}
+
+export function buildCoreStartConfig(m: Meta): StartConfig {
+  const start = buildStartConfig(m);
+  const c = readCoreCollection(m.coreCollection);
+  const rank = coreRank(c.copies[c.equipped]);
+  return c.equipped === 'circle' && rank === 1 ? start : { ...start, startCore: { id: c.equipped, rank } };
+}
+
+export async function changeGuestCore(action: CoreAction): Promise<{ meta: Meta; reward?: CoreReward } | null> {
+  const commit = () => {
+    const current = loadMeta();
+    const collection = readCoreCollection(current.coreCollection);
+    if (action.kind === 'equip') {
+      if (!SHAPE_ORDER.includes(action.id) || !collection.copies[action.id]) return null;
+      const meta = { ...current, coreCollection: { ...collection, equipped: action.id } };
+      return saveMeta(meta) ? { meta } : null;
+    }
+    if (current.coins < CORE_CASE_PRICE) return null;
+    const { collection: next, reward } = applyCoreCase(collection, Math.floor(Math.random() * CORE_CASE_WEIGHT));
+    const meta = { ...current, coins: current.coins - CORE_CASE_PRICE, coreCollection: next };
+    return saveMeta(meta) ? { meta, reward } : null;
+  };
+  return globalThis.navigator?.locks ? navigator.locks.request(KEY, commit) : commit();
 }
 
 /* Collectible emblems are private cosmetics, never gameplay modifiers. */

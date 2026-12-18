@@ -1,5 +1,8 @@
+import { WINTER_COLOR } from './meta';
+
 /** Visual-only motifs. Cosmetics never feed the simulation or replay rules. */
 const skins = {
+  [WINTER_COLOR.id]: { motif: 'frost', ink: WINTER_COLOR.hex, light: '#f5fbff', aura: '#2276b1' },
   'pr-jade':    { motif: 'jade', ink: '#69ffc0', light: '#ddff97', aura: '#18b783' },
   'pr-fuchsia': { motif: 'quartz', ink: '#ff77ad', light: '#ffebfa', aura: '#e949a5' },
   'pr-chrome':  { motif: 'chrome', ink: '#d3e2ed', light: '#64caff', aura: '#4865d9' },
@@ -22,6 +25,62 @@ function polygon(ctx: CanvasRenderingContext2D, x: number, y: number, r: number,
   ctx.closePath();
 }
 
+const FROST_BULBS = ['#ffc66d', '#fb758e', '#81ffe3', '#ffc66d', '#fb758e', '#81ffe3'] as const;
+
+function paintFrostGarland(ctx: CanvasRenderingContext2D, r: number, time: number, dim: boolean) {
+  // A fine broken wire avoids making the outline look like a gameplay shield.
+  const orbit = r * 1.46;
+  const drift = time * .24 - Math.PI / 3;
+  const fade = dim ? .45 : 1;
+  ctx.lineWidth = Math.max(.85, r * .078);
+  ctx.strokeStyle = '#7acbc8';
+  ctx.globalAlpha = fade * .56;
+  ctx.beginPath();
+  for (let i = 0; i < FROST_BULBS.length; i++) {
+    const a = i * TAU / FROST_BULBS.length + drift;
+    ctx.moveTo(Math.cos(a + .12) * orbit, Math.sin(a + .12) * orbit);
+    ctx.arc(0, 0, orbit, a + .12, a + TAU / FROST_BULBS.length - .12);
+  }
+  ctx.stroke();
+
+  for (let i = 0; i < FROST_BULBS.length; i++) {
+    const a = i * TAU / FROST_BULBS.length + drift;
+    const x = Math.cos(a) * orbit, y = Math.sin(a) * orbit;
+    const pulse = .9 + .1 * Math.sin(time * 2.4 - i);
+    const size = r * (i === 0 || i === 3 ? .24 : .18);
+    ctx.fillStyle = FROST_BULBS[i];
+    ctx.globalAlpha = fade * pulse * .21;
+    ctx.beginPath();
+    ctx.arc(x, y, size * 1.75, 0, TAU);
+    ctx.fill();
+    ctx.globalAlpha = fade * pulse;
+    polygon(ctx, x, y, size, 4, a + .13);
+    ctx.fill();
+  }
+}
+
+/** Fixed snowflake badge, drawn upright inside every equipped figure. */
+export function paintFrostBadge(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1, r * .082);
+  ctx.strokeStyle = '#ffffff';
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = i * TAU / 6 - Math.PI / 2;
+    const dx = Math.cos(a), dy = Math.sin(a);
+    const x0 = dx * r * .3, y0 = dy * r * .3;
+    ctx.moveTo(0, 0);
+    ctx.lineTo(dx * r * .53, dy * r * .53);
+    ctx.moveTo(x0 - dy * r * .13 + dx * r * .11, y0 + dx * r * .13 + dy * r * .11);
+    ctx.lineTo(x0, y0);
+    ctx.lineTo(x0 + dy * r * .13 + dx * r * .11, y0 - dx * r * .13 + dy * r * .11);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function paintSkinHalo(ctx: CanvasRenderingContext2D, art: SkinArt, x: number, y: number, r: number, time: number, dim: boolean) {
   ctx.save();
   ctx.translate(x, y);
@@ -30,6 +89,11 @@ export function paintSkinHalo(ctx: CanvasRenderingContext2D, art: SkinArt, x: nu
   ctx.lineWidth = Math.max(1.2, r * .12);
   ctx.globalAlpha = dim ? .28 : .7;
   const { motif } = art;
+  if (motif === 'frost') {
+    paintFrostGarland(ctx, r, time, dim);
+    ctx.restore();
+    return;
+  }
   ctx.beginPath();
   if (motif === 'jade') {
     polygon(ctx, 0, 0, r * 1.62, 3, time * .24);
@@ -68,7 +132,13 @@ export function paintSkinHalo(ctx: CanvasRenderingContext2D, art: SkinArt, x: nu
 
 export function skinBody(ctx: CanvasRenderingContext2D, art: SkinArt, x: number, y: number, r: number) {
   const gradient = ctx.createLinearGradient(x - r, y - r, x + r, y + r);
-  if (art.motif === 'chrome') {
+  if (art.motif === 'frost') {
+    gradient.addColorStop(0, '#acebff');
+    gradient.addColorStop(.31, '#438fb4');
+    gradient.addColorStop(.47, '#16435d');
+    gradient.addColorStop(.68, '#153050');
+    gradient.addColorStop(1, '#62a9cb');
+  } else if (art.motif === 'chrome') {
     gradient.addColorStop(0, '#f1fbff');
     gradient.addColorStop(.38, '#687aab');
     gradient.addColorStop(.52, '#182743');

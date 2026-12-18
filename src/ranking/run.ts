@@ -7,8 +7,11 @@ import type { RunResult } from '../game/storage.ts';
 export const legacyMainRules = 1;
 export const portableMainRules = 2;
 export const legacyBuildMainRules = 3;
-export const buildMainRules = 4;
-export const isBuildMainRules = (version: number | undefined) => version === legacyBuildMainRules || version === buildMainRules;
+export const swapBuildMainRules = 4;
+export const buildMainRules = 5;
+export const isBuildMainRules = (version: number | undefined) =>
+  version === legacyBuildMainRules || version === swapBuildMainRules || version === buildMainRules;
+export const isChoiceSwapRules = (version: number | undefined) => version === swapBuildMainRules || version === buildMainRules;
 export const buildOfferSize = 3;
 export const buildSlotLimit = 6;
 export const rules = portableMainRules;

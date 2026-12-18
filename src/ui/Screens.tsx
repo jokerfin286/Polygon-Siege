@@ -2,8 +2,9 @@ import { BuildSummary, buildUpgradeDescription, type ReplacementScreenProps } fr
 import { useEffect, type ReactNode } from 'react';
 import { Leaderboard, RankNotice } from './Leaderboard';
 import type { RankStatus } from '../ranking/client';
-import { BOSS_IDS, CORE_LEVEL_INTERVAL, SHAPES, WEAPONS, SHAPE_ORDER, ENEMIES, TOTAL_TIERS, UPGRADES, shapeVertices, canKeepCore, type UpgDef, type ShapeDef } from '../game/defs';
+import { BOSS_IDS, SHAPES, WEAPONS, SHAPE_ORDER, ENEMIES, TOTAL_TIERS, UPGRADES, shapeVertices, canKeepCore, type UpgDef, type ShapeDef } from '../game/defs';
 import type { PublicState } from '../game/engine';
+import type { CoreCollection } from '../game/cores';
 import type { RunResult, ScoreRow } from '../game/storage';
 import {
   t, type Lang, shapeName, shapeBlurb, enemyName, weaponName, upgName, upgDesc,
@@ -59,8 +60,8 @@ export function LangToggle({ lang, onChange, className = '' }: { lang: Lang; onC
 
 /* ------------------------------------------------------- */
 
-export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, onPlay, onShop, onLang, onGuide, onSettings }: {
-  online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; worldRecordScore?: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode;
+export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, coreCollection, onPlay, onShop, onLang, onGuide, onSettings }: {
+  online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; worldRecordScore?: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode; coreCollection?: CoreCollection;
   profile: ReactNode;
   lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
   onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
@@ -86,7 +87,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
           </div>
           <h1 className="font-display title-shine text-4xl font-black leading-none sm:text-6xl">{t(lang, 'title1')}</h1>
           <h1 className="font-display title-shine -mt-1 text-4xl font-black leading-none sm:text-6xl">{t(lang, 'title2')}</h1>
-          <p className="mx-auto mt-3 max-w-md text-sm text-slate-300/80 sm:text-base">{t(lang, 'intro')}</p>
+          <p className="mx-auto mt-3 max-w-md text-sm text-slate-300/80 sm:text-base">{lang === 'ru' ? 'Выбери ядро, ставь оружие и нанимай помощников. Красные наступают.' : 'Equip a core, mount weapons and recruit helpers. The red ones are coming.'}</p>
         </div>
 
         <div className="mt-5 flex flex-col items-center gap-3">
@@ -143,7 +144,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <div className="rounded-2xl border border-white/10 bg-black/25 p-4">
             <h3 className="font-display text-xs tracking-[0.25em] text-cyan-300/80">{t(lang, 'yourCores')}</h3>
-            <p className="mt-2 text-xs leading-snug text-slate-400">{t(lang, 'coreInterval', { n: CORE_LEVEL_INTERVAL })}</p>
+            <p className="mt-2 text-xs leading-snug text-slate-400">{lang === 'ru' ? 'Выбирай фигуру в Арсенале перед обычным забегом. Новые ядра выпадают из кейса.' : 'Equip a shape in the Armory before a Normal run. Discover new cores in the Core Case.'}</p>
             <div className="mt-3 space-y-1.5">
               {SHAPE_ORDER.map((id) => {
                 const s = SHAPES[id];
@@ -151,7 +152,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
                   <div key={id} className="flex items-center gap-2.5 rounded-lg bg-white/[0.03] px-2 py-1.5">
                     <ShapeGlyph id={id} size={22} />
                     <div className="min-w-0 flex-1">
-                      <div className="text-[13px] font-bold leading-tight" style={{ color: s.color }}>{shapeName(lang, id, s.name)}</div>
+                      <div className="text-[13px] font-bold leading-tight" style={{ color: s.color }}>{shapeName(lang, id, s.name)}{coreCollection?.equipped === id && <span className="ml-1 text-[10px] text-slate-300">{lang === 'ru' ? '· Выбрано' : '· Equipped'}</span>}</div>
                       <div className="text-[11px] leading-tight text-slate-400">{shapeBlurb(lang, id, s.blurb)}</div>
                     </div>
                     <div className="shrink-0 text-right text-[9.5px] leading-tight text-slate-500">

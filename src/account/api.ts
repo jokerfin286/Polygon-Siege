@@ -1,3 +1,4 @@
+import { CORE_CASE_TABLE, type CoreReward, type CoreAction } from '../game/cores.ts';
 import type { AppearanceKind } from '../game/meta.ts';
 import { RESET_UNLOCK_TERMS, type PrestigeAction } from '../game/prestige.ts';
 import { MAX_ADMIN_CREDIT, isCosmeticTitle, readProgress, type Account, type AccountAdmin, type AdminRankRecord, type AdminRankingBoard, type AdminJournalEntry, type CosmeticTitle, type Progress } from './progress.ts';
@@ -53,7 +54,9 @@ function readAdmin(value: unknown): AccountAdmin | undefined {
 
 export function checkAccount(data: Account): Account {
   if (!data?.user || typeof data.user.login !== 'string' || typeof data.user.id !== 'string' ||
-      !Number.isSafeInteger(data.revision) || data.revision < 0 || !Number.isFinite(data.updatedAt)) {
+      !Number.isSafeInteger(data.revision) || data.revision < 0 || !Number.isFinite(data.updatedAt) ||
+      (data.coreCaseRevision !== undefined && (!Number.isSafeInteger(data.coreCaseRevision) ||
+        data.coreCaseRevision <= 0 || data.coreCaseRevision > data.revision))) {
     throw new AccountError('unavailable');
   }
   const title = data.cosmetics?.title;
@@ -92,8 +95,24 @@ export const api = {
   async authenticate(mode: 'login' | 'register', credentials: Credentials) {
     return checkAccount(await request(mode, credentials));
   },
-  async save(userId: string, revision: number, progress: Progress, resetEpoch = progress.meta.lastReset?.id ?? null) {
-    return checkAccount(await request('progress', { userId, revision, progress, winterChoices: 2, resetEpoch }));
+  async save(userId: string, revision: number, progress: Progress, resetEpoch = progress.meta.lastReset?.id ?? null, coreCaseRevision = 0) {
+    return checkAccount(await request('progress', {
+      userId, revision, progress, winterChoices: 2, resetEpoch, ...(coreCaseRevision ? { coreCaseRevision } : {}),
+    }));
+  },
+  async changeCore(userId: string, revision: number, action: CoreAction): Promise<{ account: Account; reward?: CoreReward }> {
+    const data = await request('shop/core', { userId, revision, ...action });
+    const account = checkAccount(data?.account);
+    if (action.kind === 'equip') {
+      if ((account.progress?.meta.coreCollection?.equipped ?? 'circle') !== action.id) throw new AccountError('unavailable');
+      return { account };
+    }
+    const reward = data?.reward as CoreReward | undefined;
+    if (!reward || !CORE_CASE_TABLE.some(entry => entry.id === reward.id) ||
+        !Number.isInteger(reward.rank) || reward.rank < 1 || reward.rank > 3 || typeof reward.duplicate !== 'boolean') {
+      throw new AccountError('unavailable');
+    }
+    return { account, reward };
   },
   async updateAppearance(userId: string, revision: number, kind: AppearanceKind, itemId: string) {
     return checkAccount(await request('shop/appearance', { userId, revision, kind, itemId }));

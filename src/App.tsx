@@ -1,3 +1,4 @@
+import { readCoreCollection, type CoreAction, type CoreReward } from './game/cores';
 import { prestigeTrail, type PrestigeAction } from './game/prestige';
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -13,7 +14,7 @@ import {
   loadScores, loadMuted, saveMuted, loadBest, loadShakeEnabled, saveShakeEnabled,
   addResult, clearPendingResult, loadPendingResult, savePendingResult, settleResult, type RunResult, type ScoreRow,
 } from './game/storage';
-import { loadMeta, saveMeta, buildStartConfig, withWinterAppearance, shopSpent, resetGuest, changeGuestPrestige, changeGuestAppearance, type AppearanceKind, type Meta } from './game/meta';
+import { loadMeta, saveMeta, buildStartConfig, buildCoreStartConfig, changeGuestCore, withWinterAppearance, WINTER_COLOR, shopSpent, resetGuest, changeGuestPrestige, changeGuestAppearance, type AppearanceKind, type Meta } from './game/meta';
 import { StartScreen, LevelUpScreen, PauseScreen, GameOverScreen, CampaignClearScreen, DashButton } from './ui/Screens';
 import {
   WINTER_CRYSTAL_GOAL, WINTER_REWARDS, buildWinterStartConfig, winterDay, winterModifier, winterOpen,
@@ -35,7 +36,7 @@ import { RunLog, command, type AdminTestAction } from './ranking/run';
 import { startRanked, Submissions, type RankedTicket, type RankStatus } from './ranking/client';
 
 function equipRenderMotifs(g: Game, meta: Meta) {
-  g.cosmeticSkinId = meta.resetEquipped?.skin ?? (meta.winterColor2026 && meta.winterColorEquipped ? undefined : meta.colorId);
+  g.cosmeticSkinId = meta.resetEquipped?.skin ?? (meta.winterColor2026 && meta.winterColorEquipped ? WINTER_COLOR.id : meta.colorId);
   g.cosmeticPrestigeTrailId = meta.resetEquipped?.trail;
   g.cosmeticPrestigeTrail = prestigeTrail(meta);
   g.cosmeticWinterTrail = meta.winterTrail2026 === true && meta.winterTrailEquipped === true;
@@ -570,7 +571,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     setWinterMedalEarned(false);
     setDayChanged(false);
     setRunModifier(winterSeed?.modifier);
-    const loadout = winter ? buildWinterStartConfig() : ticket?.config ?? buildStartConfig(metaRef.current);
+    const loadout = winter ? buildWinterStartConfig() : ticket?.config ?? buildCoreStartConfig(metaRef.current);
     g.applyMeta(withWinterAppearance(loadout, metaRef.current));
     g.reset(runTicket, winter, winterSeed?.modifier, !winter && !runTicket);
     if (document.hidden) g.pause();
@@ -630,6 +631,35 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const updatePrestige = useCallback(async (id: string, action: PrestigeAction) =>
     applyShopAppearance(cloud ? await cloud.updatePrestige(id, action) : await changeGuestPrestige(id, action)),
   [cloud, applyShopAppearance]);
+
+  const [coreBusy, setCoreBusy] = useState(false);
+  const [coreError, setCoreError] = useState('');
+  const [coreReward, setCoreReward] = useState<CoreReward>();
+  const coreLock = useRef(false);
+  const openRequest = useRef<string | null>(null);
+  const coreCollection = readCoreCollection(meta.coreCollection);
+  const changeCore = useCallback(async (id?: string) => {
+    if (coreLock.current) return;
+    coreLock.current = true;
+    setCoreBusy(true); setCoreError('');
+    try {
+      const action: CoreAction = id ? { kind: 'equip', id } : {
+        kind: 'open', requestId: openRequest.current ??= globalThis.crypto?.randomUUID?.() ??
+          Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
+      };
+      const guest = cloud ? null : await changeGuestCore(action);
+      const result = cloud ? await cloud.changeCore(action) : guest ? guest.reward ?? true : null;
+      const latest = cloud?.progress?.meta ?? guest?.meta ?? null;
+      if (!result || !latest) throw new Error('Core update not confirmed');
+      applyShopAppearance(latest);
+      if (action.kind === 'open' && typeof result === 'object') {
+        openRequest.current = null;
+        setCoreReward(result);
+      }
+    } catch {
+      setCoreError(lang === 'ru' ? 'Не удалось сохранить изменение. Попробуй ещё раз.' : 'Could not save the change. Try again.');
+    } finally { coreLock.current = false; setCoreBusy(false); }
+  }, [cloud, lang, applyShopAppearance]);
 
   const changeLang = useCallback((l: Lang) => {
     saveLang(l);
@@ -937,7 +967,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {st.phase === 'playing' && !!st.owned.dash && <DashButton onPress={dash} ringRef={dashRing} fillRef={dashFill} />}
 
       {st.phase === 'menu' && !shopOpen && !guideOpen && (
-        <StartScreen lang={lang} best={best} scores={scores} coins={meta.coins} recovered={recovered}
+        <StartScreen lang={lang} coreCollection={coreCollection} best={best} scores={scores} coins={meta.coins} recovered={recovered}
           online={available} signedIn={!!cloud} publicAppearance={publicAppearance} boardRevision={boardRevision} status={rankStatus} worldRecordScore={menuWorldRecord}
           adminControl={adminAccount?.enabled && <button type="button" ref={mainAdminButton} onClick={openAdminMenu}
             className="min-h-11 rounded-xl border border-cyan-300/40 bg-cyan-300/10 px-4 py-2.5 text-xs font-bold text-cyan-100 focus-visible:outline focus-visible:outline-cyan-300"
@@ -967,7 +997,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {accountOpen && <AccountDialog lang={lang} cloud={cloud} available={available}
         guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onProfileChange={updateMeta} onClose={() => setAccountOpen(false)} />}
       {st.phase === 'menu' && shopOpen && (
-        <ShopModal lang={lang} meta={meta} signedIn={!!cloud} onReset={resetShop} onPrestige={updatePrestige} onAppearance={updateAppearance} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
+        <ShopModal lang={lang} meta={meta} coreCollection={coreCollection} coreBusy={coreBusy} coreRetry={cloud?.hasPendingCoreOpen} coreError={coreError} coreReward={coreReward}
+          onOpenCoreCase={() => { void changeCore(); }} onEquipCore={id => { void changeCore(id); }} signedIn={!!cloud} onReset={resetShop} onPrestige={updatePrestige} onAppearance={updateAppearance} onChange={updateMeta} onClose={closeShop} onLang={changeLang} />
       )}
       {st.phase === 'clear' && <CampaignClearScreen lang={lang} st={st} onContinue={continueEndless} onQuit={quit} />}
       {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onKeepCore={keepCore} onReroll={reroll} onQuit={quit} />}

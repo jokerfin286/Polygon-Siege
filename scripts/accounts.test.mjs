@@ -562,3 +562,95 @@ test('Authenticated appearance revisions make a lost reply and other devices saf
   await assert.rejects(api.save(user.id, revision, base), { code: 'conflict' });
   assert.deepEqual(await api.session(), normal);
 });
+
+test('Core case rights and paid draws are account-bound, atomic, idempotent and reset-safe', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ps-cores-'));
+  const database = join(dir, 'test.sqlite');
+  let backend;
+  const server = createServer((req, res) => backend.handle(req, res));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const start = () => createApi({ origin, database, cosmeticOwnerLogin: '', betaTesterLogins: '' });
+  backend = start();
+  const network = globalThis.fetch;
+  let cookie = '', lost = 0, dropResponses = 0;
+  globalThis.fetch = async (path, opts) => {
+    const response = await network(origin + path, { ...opts, headers: { ...opts.headers, origin, cookie } });
+    if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
+    if (path === '/api/shop/core' && response.ok && dropResponses > 0) {
+      --dropResponses;
+      ++lost;
+      await response.text();
+      throw new TypeError('simulated dropped response');
+    }
+    return response;
+  };
+  t.after(async () => {
+    globalThis.fetch = network;
+    await new Promise(resolve => server.close(resolve));
+    backend.close(); rmSync(dir, { recursive: true, force: true });
+  });
+
+  mockStorage();
+  const { user } = await api.authenticate('register', { login: 'CoreCaseTest', password: randomUUID(), remember: false });
+  const startProgress = example(15_000);
+  startProgress.meta.coreCollection = { equipped: 'cross', copies: { circle: 4, cross: 4 } };
+  const initial = await api.save(user.id, 0, startProgress);
+  assert.equal(initial.progress.meta.coreCollection, undefined, 'generic import cannot award cores');
+  await assert.rejects(api.changeCore('other-player', initial.revision, { kind: 'open', requestId: 'stale-account' }), { code: 'expired' });
+  await assert.rejects(api.changeCore(user.id, initial.revision, { kind: 'equip', id: 'cross' }), { code: 'badSave' });
+  await assert.rejects(api.changeCore(user.id, initial.revision, { kind: 'equip', id: 'constructor' }), { code: 'badSave' });
+  await assert.rejects(api.changeCore(user.id, initial.revision + 1, { kind: 'open', requestId: 'stale-revision' }), { code: 'conflict' });
+
+  const cloud = new CloudSave(initial);
+  dropResponses = 2;
+  assert.equal(await cloud.changeCore({ kind: 'open', requestId: 'same-request' }), null);
+  const reopened = new CloudSave(await api.session());
+  const reward = await reopened.changeCore({ kind: 'open', requestId: 'must-resume' });
+  assert.equal(lost, 2);
+  assert.ok(reward && typeof reward === 'object');
+  const current = await api.session();
+  assert.equal(current.progress.meta.coins, 10_000);
+  assert.equal(current.revision, initial.revision + 1);
+  assert.equal(current.coreCaseRevision, current.revision);
+  assert.equal(current.progress.meta.coreCollection.copies.circle >= 1, true);
+  assert.equal(current.progress.meta.coreCollection.copies[reward.id], reward.duplicate ? 2 : 1);
+  assert.equal(reward.rank, reward.duplicate ? 2 : 1);
+
+  const same = await api.changeCore(user.id, initial.revision, { kind: 'open', requestId: 'same-request' });
+  assert.deepEqual(same, { account: current, reward });
+  cloud.change(initial.progress);
+  await cloud.flush();
+  assert.equal(cloud.snapshot().status, 'conflict');
+  assert.equal(cloud.staleInventory, true);
+  await assert.rejects(cloud.chooseDevice(), { code: 'badSave' });
+  assert.deepEqual(await api.session(), current);
+  cloud.chooseServer();
+
+  const active = new CloudSave(current);
+  assert.equal(await active.changeCore({ kind: 'equip', id: reward.id }), true);
+  const equipped = await api.session();
+  assert.equal(equipped.progress.meta.coreCollection.equipped, reward.id);
+  const secondDevice = new CloudSave(current);
+  await secondDevice.refreshAfterExternalReset();
+  assert.deepEqual(secondDevice.progress, equipped.progress);
+
+  const tampered = { ...equipped.progress, meta: { ...equipped.progress.meta, coreCollection: startProgress.meta.coreCollection } };
+  await assert.rejects(api.save(user.id, equipped.revision, startProgress), { code: 'conflict' });
+  assert.equal((await api.session()).progress.meta.coins, 10_000);
+  const saved = await api.save(user.id, equipped.revision, tampered, null, equipped.coreCaseRevision);
+  assert.deepEqual(saved.progress.meta.coreCollection, equipped.progress.meta.coreCollection);
+  const results = await Promise.allSettled(['different-a', 'different-b'].map(requestId =>
+    api.changeCore(user.id, saved.revision, { kind: 'open', requestId })));
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  const beforeReset = await api.session();
+  assert.equal(beforeReset.progress.meta.coins, 5000);
+  const after = await api.resetShop(user.id, beforeReset.revision, 'core-reset');
+  assert.equal(after.progress.meta.coins, 0);
+  assert.deepEqual(after.progress.meta.coreCollection, beforeReset.progress.meta.coreCollection);
+  assert.equal(after.coreCaseRevision, beforeReset.coreCaseRevision);
+  backend.close(); backend = start();
+  assert.deepEqual(await api.changeCore(user.id, initial.revision, { kind: 'open', requestId: 'same-request' }), { account: after, reward });
+  await assert.rejects(api.changeCore(user.id, after.revision, { kind: 'open', requestId: 'no-coins' }), { code: 'badSave' });
+  assert.deepEqual(await api.session(), after);
+});

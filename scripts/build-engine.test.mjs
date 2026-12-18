@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { headlessGame } from '../server/replay.mjs';
-import { BOSS_IDS, UPGRADES } from '../src/game/defs.ts';
+import { BOSS_IDS, UPGRADES, SHAPE_ORDER } from '../src/game/defs.ts';
 import { WINTER_BOSS } from '../src/game/winterEvent.ts';
-import { buildStartConfig, newMeta } from '../src/game/meta.ts';
-import { buildMainRules, legacyBuildMainRules, portableMainRules, RunLog, command, radix } from '../src/ranking/run.ts';
+import { CORE_CASE_TABLE, applyCoreCase, readCoreCollection } from '../src/game/cores.ts';
+import { buildCoreStartConfig, buildStartConfig, newMeta } from '../src/game/meta.ts';
+import { buildMainRules, swapBuildMainRules, legacyBuildMainRules, portableMainRules, RunLog, command, radix } from '../src/ranking/run.ts';
 
-const ticket = { runId: 'local-build-mechanics', seed: 1361, rules: buildMainRules };
+const ticket = { runId: 'local-build-mechanics', seed: 1361, rules: swapBuildMainRules };
 const defs = new Map(UPGRADES.map(d => [d.id, d]));
 const cards = ['dmg', 'rate', 'hp', 'spd', 'pspd', 'crit'];
 function setup(run = ticket, winter = false, guestBuild = false, tweaks = {}) {
@@ -286,4 +287,49 @@ test('Old build tickets retain one-step swaps; limited pools give only real elig
   assert.equal(g.replaceBuildCard('dmg', 0), false);
   assert.equal(g.owned.dmg, 1);
   assert.equal(state().build.token, true);
+});
+
+test('New runs lock the selected shape and rank; winter and existing tickets stay on their original rules', () => {
+  const shape = { ...newMeta(), coreCollection: { equipped: 'octagon', copies: { octagon: 4 } } };
+  const enabled = { ...ticket, rules: buildMainRules };
+  const actual = headlessGame();
+  actual.applyMeta(buildCoreStartConfig(shape));
+  actual.reset(enabled);
+  assert.equal(actual.shapeId, 'octagon');
+  assert.deepEqual(actual.weapons, ['shell']);
+  assert.equal(actual.maxHp, 318);
+  assert.ok(actual.availableChoices().every(choice => choice.def.kind !== 'shape'));
+  actual.applyUpgrade(defs.get('shape_square'));
+  assert.equal(actual.shapeId, 'octagon');
+  assert.equal(actual.owned.shape_square, undefined);
+  for (const [t, winter] of [[ticket, false], [enabled, true]]) {
+    actual.reset(t, winter);
+    assert.equal(actual.shapeId, 'circle');
+    assert.equal(actual.maxHp, 120);
+    assert.ok(actual.availableChoices().some(choice => choice.def.kind === 'shape'));
+  }
+  actual.reset(undefined, false, undefined, true);
+  assert.equal(actual.shapeId, 'octagon');
+  assert.equal(actual.maxHp, 318);
+});
+
+test('Core case odds match shape order, Circle is included and repeats reach a bounded rank', () => {
+  const empty = readCoreCollection(null);
+  assert.deepEqual(empty, { equipped: 'circle', copies: { circle: 1 } });
+  assert.deepEqual(CORE_CASE_TABLE.map(item => item.id), SHAPE_ORDER);
+  assert.equal(CORE_CASE_TABLE.reduce((sum, item) => sum + item.weight, 0), 1000);
+  assert.ok(CORE_CASE_TABLE.every((item, index, list) => index === 0 || item.weight < list[index-1].weight));
+  let offset = 0;
+  for (const item of CORE_CASE_TABLE) {
+    for (const roll of [offset, offset + item.weight - 1]) {
+      assert.equal(applyCoreCase(empty, roll).reward.id, item.id);
+    }
+    offset += item.weight;
+  }
+  const circle = applyCoreCase(empty, 0);
+  assert.deepEqual(circle.reward, { id: 'circle', rank: 2, duplicate: true });
+  assert.equal(applyCoreCase(applyCoreCase(circle.collection, 0).collection, 0).reward.rank, 3);
+  assert.equal(applyCoreCase({ equipped: 'circle', copies: { circle: 4 } }, 0).collection.copies.circle, 4);
+  assert.deepEqual(applyCoreCase(empty, 999).reward, { id: 'cross', rank: 1, duplicate: false });
+  assert.equal(readCoreCollection({ equipped: 'cross', copies: {} }).equipped, 'circle');
 });

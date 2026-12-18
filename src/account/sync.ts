@@ -1,9 +1,10 @@
+import type { CoreAction, CoreReward } from '../game/cores.ts';
 import type { AdminRankingBoard } from './progress.ts';
 import type { AppearanceKind } from '../game/meta.ts';
 import { legacySafePrestige, type PrestigeAction } from '../game/prestige.ts';
 import { canReset, sameReset } from '../game/meta.ts';
 import { AccountError, api, codeOf } from './api.ts';
-import { preserveWinter, readProgress, type Account, type AccountAdmin, type AccountCosmetics, type CosmeticTitle, type Progress } from './progress.ts';
+import { preserveWinter, preserveCoreCollection, readProgress, type Account, type AccountAdmin, type AccountCosmetics, type CosmeticTitle, type Progress } from './progress.ts';
 
 type Status = 'synced' | 'saving' | 'offline' | 'expired' | 'conflict' | 'badSave';
 export interface SyncView {
@@ -31,6 +32,8 @@ export class CloudSave {
   private sending: Promise<void> | null = null;
   private resetRead: Promise<void> | null = null;
   private fullResetId: string | null;
+  private coreCaseRevision: number;
+  private readonly coreOpenKey: string;
   private transport: Pick<typeof api, 'save'>;
   progress: Progress | null;
   private accountCosmetics: AccountCosmetics | undefined;
@@ -51,6 +54,8 @@ export class CloudSave {
     this.user = account.user;
     this.key = 'polygon-siege-queue-v1:' + this.user.id;
     this.revision = account.revision;
+    this.coreOpenKey = this.key + ':open-core';
+    this.coreCaseRevision = account.coreCaseRevision ?? 0;
     this.fullResetId = account.resetEpoch ?? null;
     this.transport = transport;
     this.progress = account.progress;
@@ -63,10 +68,12 @@ export class CloudSave {
       const queued = JSON.parse(localStorage.getItem(this.key) || 'null');
       if (!queued) return;
       const parsed = readProgress(queued.progress);
-      const progress = parsed && preserveWinter(parsed, account.progress, queued.winterChoices !== 2);
+      const progress = parsed && preserveCoreCollection(
+        preserveWinter(parsed, account.progress, queued.winterChoices !== 2), account.progress);
       if (!progress || typeof queued.id !== 'string' || !Number.isSafeInteger(queued.revision) || queued.revision < 0) return;
       this.pending = { id: queued.id, progress, revision: queued.revision, winterChoices: 2 };
-      if (queued.revision < account.revision && account.progress && !sameReset(progress.meta, account.progress.meta)) {
+      if (queued.revision < account.revision && account.progress &&
+          (!sameReset(progress.meta, account.progress.meta) || queued.revision < this.coreCaseRevision)) {
         this.view = { status: 'conflict', updatedAt: account.updatedAt, conflict: account };
         return;
       }
@@ -154,6 +161,7 @@ export class CloudSave {
     if (adoptProgress && !this.arsenalInFlight && !this.pending && !this.sending && !this.view.conflict && account.revision > this.revision) {
       this.progress = account.progress;
       this.revision = account.revision;
+      this.coreCaseRevision = account.coreCaseRevision ?? this.coreCaseRevision;
       this.view = { status: 'synced', updatedAt: account.updatedAt };
       this.notify('synced');
     } else if (updated) this.notify(this.view.status, this.view.conflict);
@@ -262,7 +270,7 @@ export class CloudSave {
 
   change(progress: Progress) {
     if (this.progress?.meta.lastReset && !sameReset(progress.meta, this.progress.meta)) return false;
-    progress = preserveWinter(progress, this.progress);
+    progress = preserveCoreCollection(preserveWinter(progress, this.progress), this.progress);
     if (this.progress) progress = { ...progress, meta: legacySafePrestige(progress.meta, this.progress.meta) };
     this.progress = progress;
     const id = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
@@ -286,10 +294,11 @@ export class CloudSave {
       const item: Queued = this.pending;
       const epoch = this.fullResetId;
       try {
-        const saved = await this.transport.save(this.user.id, item.revision, item.progress, epoch);
+        const saved = await this.transport.save(this.user.id, item.revision, item.progress, epoch, this.coreCaseRevision);
         if (saved.user.id !== this.user.id) throw new AccountError('expired');
         if (epoch !== this.fullResetId || saved.revision < this.revision || !this.pending) return;
         this.revision = saved.revision;
+        this.coreCaseRevision = saved.coreCaseRevision ?? this.coreCaseRevision;
         this.view = { status: 'saving', updatedAt: saved.updatedAt };
         if (this.pending === item) {
           this.progress = saved.progress;
@@ -298,7 +307,7 @@ export class CloudSave {
         } else {
           // A purchase or another result arrived while this write was in flight.
           this.pending.revision = this.revision;
-          this.pending.progress = preserveWinter(this.pending.progress, saved.progress);
+          this.pending.progress = preserveCoreCollection(preserveWinter(this.pending.progress, saved.progress), saved.progress);
           this.progress = this.pending.progress;
           this.persist();
         }
@@ -333,6 +342,7 @@ export class CloudSave {
     this.pending = null;
     this.progress = saved.progress;
     this.revision = saved.revision;
+    this.coreCaseRevision = saved.coreCaseRevision ?? this.coreCaseRevision;
     this.view = { status: 'synced', updatedAt: saved.updatedAt };
     this.notify('synced');
     return true;
@@ -342,7 +352,16 @@ export class CloudSave {
     if (this.view.status === 'expired' || this.arsenalInFlight || this.resetRead) return this.resetRead;
     this.resetRead = api.session().then(async account => {
       await this.sending;
-      if (!this.arsenalInFlight) this.adoptNewReset(account);
+      if (this.arsenalInFlight || this.adoptNewReset(account) || account.user.id !== this.user.id ||
+          !account.progress || account.revision < this.revision || this.view.status === 'expired') return;
+      if (this.view.status === 'offline' && !this.pending && this.pendingCoreOpen()) {
+        this.acceptArsenalSnapshot(account);
+        return;
+      }
+      if (account.revision === this.revision) return;
+      const newerCase = (account.coreCaseRevision ?? 0) > this.coreCaseRevision;
+      const equipChanged = JSON.stringify(account.progress.meta.coreCollection) !== JSON.stringify(this.progress?.meta.coreCollection);
+      if (newerCase || equipChanged) this.acceptArsenalSnapshot(account);
     }).catch(() => { /* An offline read never replaces the local generation. */ })
       .finally(() => { this.resetRead = null; });
     return this.resetRead;
@@ -358,6 +377,7 @@ export class CloudSave {
     }
     this.progress = saved.progress;
     this.revision = saved.revision;
+    this.coreCaseRevision = saved.coreCaseRevision ?? this.coreCaseRevision;
     this.view = { status: 'synced', updatedAt: saved.updatedAt };
     this.notify('synced');
     return true;
@@ -407,6 +427,51 @@ export class CloudSave {
     return this.writeArsenal(revision => api.updatePrestige(this.user.id, revision, itemId, action));
   }
 
+  get hasPendingCoreOpen() { return !!this.pendingCoreOpen(); }
+
+  private pendingCoreOpen() {
+    try {
+      const id = localStorage.getItem(this.coreOpenKey);
+      return id && /^[a-z0-9-]{1,80}$/i.test(id) ? id : null;
+    } catch { return null; }
+  }
+
+  async changeCore(action: CoreAction): Promise<CoreReward | true | null> {
+    if (action.kind === 'open' && this.view.status === 'offline' && this.pendingCoreOpen()) {
+      await this.refreshAfterExternalReset();
+    }
+    let reward: CoreReward | undefined;
+    const accepted = await this.writeArsenal(async revision => {
+      // Retain an ambiguous paid operation across retries and page reloads.
+      // This id is account-scoped and the server binds its result to that id.
+      if (action.kind === 'open') {
+        try {
+          const previous = this.pendingCoreOpen();
+          if (previous) action = { kind: 'open', requestId: previous };
+          localStorage.setItem(this.coreOpenKey, action.requestId);
+        } catch { /* Idempotency still applies to the immediate retry. */ }
+      }
+      const clearOpen = () => {
+        if (action.kind !== 'open') return;
+        try {
+          if (localStorage.getItem(this.coreOpenKey) === action.requestId) localStorage.removeItem(this.coreOpenKey);
+        } catch { /* storage disabled */ }
+      };
+      try {
+        const response = await api.changeCore(this.user.id, revision, action);
+        const account = response.account;
+        if (account.user.id !== this.user.id) throw new AccountError('expired');
+        clearOpen();
+        reward = response.reward;
+        return account;
+      } catch (error) {
+        if (codeOf(error) !== 'unavailable') clearOpen();
+        throw error;
+      }
+    });
+    return accepted ? reward ?? true : null;
+  }
+
   async adoptWinterReceipt(account: Account) {
     if (account.user.id !== this.user.id) throw new AccountError('expired');
     if (!account.progress) return;
@@ -421,7 +486,7 @@ export class CloudSave {
     if (this.adoptNewReset(account)) return;
     if (this.pending || this.view.conflict) {
       if (this.pending) {
-        this.pending.progress = preserveWinter(this.pending.progress, account.progress);
+        this.pending.progress = preserveCoreCollection(preserveWinter(this.pending.progress, account.progress), account.progress);
         this.progress = this.pending.progress;
         this.persist();
       }
@@ -431,13 +496,17 @@ export class CloudSave {
     }
     this.progress = account.progress;
     this.revision = account.revision;
+    this.coreCaseRevision = account.coreCaseRevision ?? this.coreCaseRevision;
     this.view = { status: 'synced', updatedAt: account.updatedAt };
     this.notify('synced');
   }
 
   get staleInventory() {
     const latest = this.view.conflict?.progress?.meta;
-    return !!(latest && (latest.lastReset || this.view.conflict?.resetEpoch) && this.pending && !sameReset(this.pending.progress.meta, latest));
+    return !!(this.pending && this.view.conflict && (
+      (this.view.conflict.coreCaseRevision ?? 0) > this.pending.revision ||
+      latest && (latest.lastReset || this.view.conflict.resetEpoch) && !sameReset(this.pending.progress.meta, latest)
+    ));
   }
 
   // A conflict is resolved only by an explicit choice in the profile dialog.
@@ -452,7 +521,7 @@ export class CloudSave {
     const latest = this.view.conflict;
     if (!latest || !this.pending) return;
     if (this.staleInventory) throw new AccountError('badSave');
-    this.pending.progress = preserveWinter(this.pending.progress, latest.progress);
+    this.pending.progress = preserveCoreCollection(preserveWinter(this.pending.progress, latest.progress), latest.progress);
     this.progress = this.pending.progress;
     this.pending.revision = this.revision = latest.revision;
     this.persist();

@@ -2,8 +2,8 @@ import { BOSS_IDS, SHAPES, WEAPONS, polyPath, shapeVertices, type ShapeDef } fro
 import type { BossPattern } from './bossPatterns';
 import { t as tr, shapeName, weaponName, enemyName } from '../i18n';
 import type { Game } from './engine';
-import { WINTER_ARENA, WINTER_COLOR } from './meta';
-import { paintArenaArt, paintSkinHalo, skinArt, skinBody } from './cosmeticArt';
+import { WINTER_ARENA } from './meta';
+import { paintArenaArt, paintFrostBadge, paintSkinHalo, skinArt, skinBody } from './cosmeticArt';
 import { EVIL_SANTA, POLAR_FORGER, WINTER_BOSS_MINIONS } from './winterBosses';
 
 let bgGrad: CanvasGradient | null = null;
@@ -1244,7 +1244,7 @@ function drawPlayer(g: Game, ctx: CanvasRenderingContext2D, t: number) {
   const sh = SHAPES[g.shapeId];
   const art = skinArt(g.cosmeticSkinId);
   const col = art?.ink ?? (g.playerColor || sh.color);
-  const acc = art?.light ?? (g.playerColor === WINTER_COLOR.hex ? '#aa9fff' : g.playerColor || sh.accent);
+  const acc = art?.light ?? (g.playerColor || sh.accent);
   const inv = g.invuln > 0 && Math.floor(g.invuln * 20) % 2 === 0;
   const vel = Math.hypot(g.pvx, g.pvy);
   let rot = Math.atan2(g.pvy, g.pvx) + (vel > 20 ? 0 : t * 0.7);
@@ -1281,9 +1281,13 @@ function drawPlayer(g: Game, ctx: CanvasRenderingContext2D, t: number) {
   corePath(ctx, sh, g.px, g.py, r, rot);
   ctx.fill(); ctx.stroke();
 
-  ctx.fillStyle = art?.light ?? (sh.outline ? sh.color : col);
-  corePath(ctx, sh, g.px, g.py, r * 0.42, sh.outline ? rot : -rot * 1.6 + t);
-  ctx.fill();
+  if (art?.motif === 'frost') {
+    paintFrostBadge(ctx, g.px, g.py, r);
+  } else {
+    ctx.fillStyle = art?.light ?? (sh.outline ? sh.color : col);
+    corePath(ctx, sh, g.px, g.py, r * 0.42, sh.outline ? rot : -rot * 1.6 + t);
+    ctx.fill();
+  }
   ctx.globalAlpha = 1;
 
   for (let wi = g.weapons.length - 1; wi >= 0; wi--) {

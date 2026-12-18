@@ -11,7 +11,7 @@ import { headlessGame, replay } from '../server/replay.mjs';
 import { canKeepCore } from '../src/game/defs.ts';
 import { buildStartConfig } from '../src/game/meta.ts';
 import { blankProgress } from '../src/account/progress.ts';
-import { buildMainRules, legacyBuildMainRules, rules, RunLog, command, radix } from '../src/ranking/run.ts';
+import { buildMainRules, swapBuildMainRules, legacyBuildMainRules, rules, RunLog, command, radix } from '../src/ranking/run.ts';
 
 function play(ticket, keepCore = false) {
   const game = headlessGame();
@@ -57,7 +57,7 @@ function play(ticket, keepCore = false) {
   return proof;
 }
 
-test('Issued v2 and v3 tickets verify independently, including old ticket finished after new result', async t => {
+test('Issued classic and build tickets coexist with the new fixed-core rules', async t => {
   let api;
   let now = Date.now();
   const server = createServer((req, res) => api.handle(req, res));
@@ -102,7 +102,14 @@ test('Issued v2 and v3 tickets verify independently, including old ticket finish
   await player('runs/start', { ...start, rules: legacyBuildMainRules }, 400);
   const previousBuild = { ...oldTicket(18), rules: legacyBuildMainRules };
   fixtures.prepare('UPDATE main_runs SET rules=? WHERE id=?').run(previousBuild.rules, previousBuild.runId);
+  await player('runs/start', { ...start, rules: swapBuildMainRules }, 400);
+  const previousSwap = { ...oldTicket(21), rules: swapBuildMainRules };
+  fixtures.prepare('UPDATE main_runs SET rules=? WHERE id=?').run(previousSwap.rules, previousSwap.runId);
+  // Seed the durable collection in the isolated account database.
+  progress.meta.coreCollection = { equipped: 'octagon', copies: { circle: 1, octagon: 4 } };
+  fixtures.prepare('UPDATE players SET progress=? WHERE id=?').run(JSON.stringify(progress), user.id);
   const candidate = await player('runs/start', { ...start, rules: buildMainRules });
+  assert.deepEqual(candidate.config.startCore, { id: 'octagon', rank: 3 });
   assert.equal(archived.rules, rules);
   assert.equal(candidate.rules, buildMainRules);
   assert.equal(candidate.adminAllowed, undefined);
@@ -123,6 +130,7 @@ test('Issued v2 and v3 tickets verify independently, including old ticket finish
   assert.deepEqual(await player('leaderboard'), oldSnapshot);
   const newSnapshot = await player('leaderboard', { board: 'build' });
   assert.equal(newSnapshot.mine.score, newProof.outcome.score);
+  assert.equal(newSnapshot.mine.shape, 'octagon');
   assert.deepEqual(await profile('build'), await profile('archive'));
   assert.deepEqual(Object.keys((await profile('build')).profile).sort(), ['medals','runs','title']);
   assert.deepEqual(await guest('leaderboard', { board: 'build' }), { top: newSnapshot.top, mine: null });
@@ -134,8 +142,10 @@ test('Issued v2 and v3 tickets verify independently, including old ticket finish
   const previousReceipt = await publish(previousBuildProof);
   assert.equal(previousReceipt.accepted, true);
   assert.equal(previousReceipt.board, 'build');
+  const previousSwapProof = play(previousSwap);
+  assert.equal((await publish(previousSwapProof)).board, 'build');
   assert.equal((await player('leaderboard', { board: 'build' })).mine.score,
-    Math.max(newProof.outcome.score, previousBuildProof.outcome.score));
+    Math.max(newProof.outcome.score, previousBuildProof.outcome.score, previousSwapProof.outcome.score));
   assert.equal((await player('leaderboard')).mine.score, Math.max(oldProof.outcome.score, archivedProof.outcome.score));
 });
 
@@ -143,7 +153,7 @@ test('A natural ranked run can keep its core and replay with exact results', () 
   const progress = blankProgress();
   progress.meta.upgrades = { s_hp: 8, s_dmg: 8, s_regen: 6, s_rate: 6, s_armor: 5, s_xp: 6, s_pickup: 5 };
   const config = buildStartConfig(progress.meta);
-  const ticket = { runId: 'keep-core-ranked', seed: 1, rules: buildMainRules, config };
+  const ticket = { runId: 'keep-core-ranked', seed: 1, rules: swapBuildMainRules, config };
   assert.ok(play(ticket, true), 'a real core offer was declined');
 });
 
@@ -151,7 +161,7 @@ test('A natural boss token run selects a particular replacement and replays exac
   const progress = blankProgress();
   progress.meta.upgrades = { s_hp: 8, s_dmg: 8, s_regen: 6, s_rate: 6, s_armor: 5, s_xp: 6, s_pickup: 5 };
   const config = buildStartConfig(progress.meta);
-  const ticket = { runId: 'chosen-replacement', seed: 2, rules: buildMainRules };
+  const ticket = { runId: 'chosen-replacement', seed: 2, rules: swapBuildMainRules };
   const g = headlessGame();
   const log = new RunLog(ticket);
   g.applyMeta(config);

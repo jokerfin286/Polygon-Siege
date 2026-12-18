@@ -1,5 +1,5 @@
 import { Game } from '../src/game/engine.ts';
-import { adminTestRules, decodeAdminTestAction, buildMainRules, legacyBuildMainRules, isBuildMainRules, buildOfferSize, buildSlotLimit, portableMainRules, hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
+import { adminTestRules, decodeAdminTestAction, isChoiceSwapRules, legacyBuildMainRules, isBuildMainRules, buildOfferSize, buildSlotLimit, portableMainRules, hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
 import { WINTER_CRYSTAL_GOAL } from '../src/game/winterEvent.ts';
 
 const noop = () => {};
@@ -41,7 +41,7 @@ function apply(game, code, adminAllowed, tick, rules) {
     const id = game.buildCardId(code - command.replaceBuild);
     return id !== undefined && game.replaceBuildCard(id);
   } else if (code >= command.chooseReplacement && code < command.chooseReplacement + buildSlotLimit * buildOfferSize) {
-    if (rules !== buildMainRules || game.phase !== 'playing') return false;
+    if (!isChoiceSwapRules(rules) || game.phase !== 'playing') return false;
     const offset = code - command.chooseReplacement;
     const id = game.buildCardId(Math.floor(offset / buildOfferSize));
     return id !== undefined && game.replaceBuildCard(id, offset % buildOfferSize);

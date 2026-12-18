@@ -8,12 +8,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { isIP } from 'node:net';
 import { applyPrestige, legacySafePrestige, RESET_UNLOCK_TERMS } from '../src/game/prestige.ts';
 import { applyAppearance, resetPurchases, sameReset, shopSpent } from '../src/game/meta.ts';
+import { applyCoreCase, CORE_CASE_PRICE, CORE_CASE_WEIGHT, readCoreCollection } from '../src/game/cores.ts';
 import { ranking } from './ranking.mjs';
 import { adminTools } from './admin.mjs';
 import { protectWinterProgress, winter } from './winter.mjs';
 import { winterDay, winterModifier, winterOpen } from '../src/game/winterEvent.ts';
 import { awardedCosmeticMedalKinds, projectPublicProfile } from './public-profile.mjs';
-import { loginPattern, passwordMin, passwordMax, readProgress, maxSaveBytes } from '../src/account/progress.ts';
+import { loginPattern, passwordMin, passwordMax, readProgress, preserveCoreCollection, maxSaveBytes } from '../src/account/progress.ts';
 
 const derive = promisify(scrypt);
 const hashPassword = (password, salt) =>
@@ -30,6 +31,7 @@ const adminCoinsPath = adminPath + '/coins';
 const adminRemovePath = adminPath + '/remove-test';
 const adminPaths = new Set([adminPath, adminEnablePath, adminCoinsPath, adminRemovePath]);
 const appearancePath = '/api/shop/appearance';
+const corePath = '/api/shop/core';
 const visibilityPath = '/api/profile/visibility';
 const publicProfilePath = '/api/profile/public';
 const winterDailyPath = '/api/winter/daily';
@@ -37,7 +39,7 @@ const winterStartPath = '/api/winter/start';
 const winterFinishPath = '/api/winter/finish';
 const cosmeticTitles = new Set(['admin', 'creator', 'beta']);
 const normalizeLogin = value => value.trim().normalize('NFKC');
-const paths = new Set([...authPaths, ...adminPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset', '/api/shop/prestige', appearancePath,
+const paths = new Set([...authPaths, ...adminPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset', '/api/shop/prestige', appearancePath, corePath,
   '/api/leaderboard', '/api/runs/start', '/api/runs/finish', titlePath, visibilityPath, publicProfilePath,
   winterDailyPath, winterStartPath, winterFinishPath]);
 
@@ -81,6 +83,9 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     'CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE, expires INTEGER NOT NULL) STRICT;',
     'CREATE TABLE IF NOT EXISTS shop_reset_receipts (player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,',
     'request_id TEXT NOT NULL, PRIMARY KEY(player_id, request_id)) STRICT;',
+    'CREATE TABLE IF NOT EXISTS core_case_receipts (player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,',
+    'request_id TEXT NOT NULL, revision INTEGER NOT NULL, reward TEXT NOT NULL, PRIMARY KEY(player_id, request_id)) STRICT;',
+    'CREATE INDEX IF NOT EXISTS core_case_receipts_revision ON core_case_receipts(player_id,revision DESC);',
     'CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);',
     'CREATE TABLE IF NOT EXISTS full_reset_epochs (player_id TEXT PRIMARY KEY NOT NULL',
     'REFERENCES players(id) ON DELETE CASCADE, reset_id TEXT NOT NULL) STRICT;',
@@ -147,6 +152,9 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   const insertPlayer = db.prepare(`INSERT INTO players (id,login,login_key,salt,password_hash)
     VALUES (?,?,?,?,?) ON CONFLICT(login_key) DO NOTHING`);
   const update = db.prepare('UPDATE players SET progress=?, revision=revision+1, updated_at=? WHERE id=? AND revision=?');
+  const coreReceipt = db.prepare('SELECT reward FROM core_case_receipts WHERE player_id=? AND request_id=?');
+  const logCoreReceipt = db.prepare('INSERT INTO core_case_receipts(player_id,request_id,revision,reward) VALUES(?,?,?,?)');
+  const coreCaseRevision = db.prepare('SELECT revision FROM core_case_receipts WHERE player_id=? ORDER BY revision DESC LIMIT 1');
   const knownReset = db.prepare('SELECT 1 FROM shop_reset_receipts WHERE player_id=? AND request_id=?');
   const resetEpoch = db.prepare('SELECT reset_id FROM full_reset_epochs WHERE player_id=?');
   const advanceResetEpoch = db.prepare(`INSERT INTO full_reset_epochs (player_id,reset_id) VALUES (?,?)
@@ -159,10 +167,12 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     const row = selectUser.get(id);
     const adminState = admin.state(id);
     const epoch = resetEpoch.get(id)?.reset_id;
+    const caseRevision = coreCaseRevision.get(id)?.revision;
     return { user: { id, login: row.login }, revision: row.revision, updatedAt: row.updated_at,
       progress: row.progress ? JSON.parse(row.progress) : null,
       profilePublic: !!optedIn.get(id),
       ...(epoch ? { resetEpoch: epoch } : {}),
+      ...(caseRevision ? { coreCaseRevision: caseRevision } : {}),
       ...(adminState ? { admin: adminState } : {}),
       ...(mayChooseTitle(row) || isBeta(row) ? { cosmetics: { title: readTitle(row) } } : {}),
       ...(!mayChooseTitle(row) && isBeta(row) ? { betaMedal: true } : {}) };
@@ -412,6 +422,56 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
         throw error;
       }
     }
+    if (route === corePath) {
+      const open = data.kind === 'open';
+      const equip = data.kind === 'equip';
+      if ((!open && !equip) || !Number.isSafeInteger(data.revision) || data.revision < 0 ||
+          open && (typeof data.requestId !== 'string' || !/^[a-z0-9-]{1,80}$/i.test(data.requestId)) ||
+          equip && typeof data.id !== 'string') return fail(400, 'badSave');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const current = account(id);
+        const receipt = open ? coreReceipt.get(id, data.requestId) : null;
+        let status = 200, body;
+        if (receipt) {
+          body = { account: current, reward: JSON.parse(receipt.reward) };
+        } else if (!current.progress) {
+          status = 400; body = { error: 'badSave' };
+        } else if (current.revision !== data.revision) {
+          status = 409; body = { error: 'conflict', latest: current };
+        } else if (throttle(corePath + ':' + id, 30)) {
+          status = 429; body = { error: 'rate' };
+        } else {
+          const meta = { ...current.progress.meta };
+          const collection = readCoreCollection(meta.coreCollection);
+          if (open && meta.coins < CORE_CASE_PRICE ||
+              equip && (!Object.hasOwn(collection.copies, data.id) || !collection.copies[data.id])) {
+            status = 400; body = { error: 'badSave' };
+          } else if (equip && data.id === collection.equipped) {
+            body = { account: current };
+          } else {
+            let reward;
+            if (open) {
+              const result = applyCoreCase(collection, randomInt(CORE_CASE_WEIGHT));
+              reward = result.reward;
+              meta.coreCollection = result.collection;
+              meta.coins -= CORE_CASE_PRICE;
+            } else meta.coreCollection = { ...collection, equipped: data.id };
+            const next = readProgress({ ...current.progress, meta });
+            if (!next || update.run(JSON.stringify(next), clock(), id, current.revision).changes !== 1) {
+              throw new Error('Core transaction did not update player');
+            }
+            if (reward) logCoreReceipt.run(id, data.requestId, current.revision + 1, JSON.stringify(reward));
+            body = { account: account(id), ...(reward ? { reward } : {}) };
+          }
+        }
+        db.exec('COMMIT');
+        return send(res, status, body);
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    }
     if (route === appearancePath) {
       if (!Number.isSafeInteger(data.revision) || data.revision < 0 || !previous.progress) return fail(400, 'badSave');
       const current = previous.progress.meta;
@@ -441,15 +501,17 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     const progress = readProgress(data.progress);
     if (!progress || !Number.isSafeInteger(data.revision) || data.revision < 0) return fail(400, 'badSave');
     // A stale tab, an old offline queue or a pre-reset file must never
-    // resurrect the surrendered inventory via ordinary snapshot writes.
+    // resurrect surrendered inventory or refund an already paid core case
+    // via ordinary snapshot writes, even when an older client learns the revision.
     const epoch = resetEpoch.get(id)?.reset_id;
     if ((epoch && data.resetEpoch !== epoch) ||
+        (previous.coreCaseRevision && data.coreCaseRevision !== previous.coreCaseRevision) ||
         (previous.progress && (epoch || previous.progress.meta.lastReset) && !sameReset(progress.meta, previous.progress.meta))) {
       return send(res, 409, { error: 'conflict', latest: previous });
     }
     // Seasonal ownership is server-only. Older clients preserve choices they
     // cannot represent; a save/import can never award an item.
-    const protectedProgress = { ...progress, meta: legacySafePrestige(progress.meta, previous.progress?.meta) };
+    const protectedProgress = preserveCoreCollection({ ...progress, meta: legacySafePrestige(progress.meta, previous.progress?.meta) }, previous.progress);
     const canonical = readProgress(protectWinterProgress(protectedProgress, previous.progress, data.winterChoices));
     if (!canonical) return fail(400, 'badSave');
     const json = JSON.stringify(canonical);
