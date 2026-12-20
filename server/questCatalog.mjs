@@ -133,6 +133,29 @@ function describe(metric, target, rule) {
     return [lang, action + qualification + '.' + filterSentence + bossRule];
   }));
 }
+const plurals = {
+  kills: ['врага', 'врагов', 'врагов'], bosses: ['босса', 'боссов', 'боссов'],
+  runs: ['забег', 'забега', 'забегов'], beacons: ['маяк', 'маяка', 'маяков'],
+};
+const plural = (n, forms) => forms[n % 100 >= 11 && n % 100 <= 14 ? 2 : n % 10 === 1 ? 0 : n % 10 >= 2 && n % 10 <= 4 ? 1 : 2];
+function summarize(metric, target, rule, world = false) {
+  const ru = number(target, 'ru'), en = number(target, 'en');
+  const count = (verb, word) => verb + ' ' + en + ' ' + word + (target === 1 ? '' : 's');
+  if (metric === 'runs' && target === 1 && rule?.minimum && !world) {
+    return bi('Забег от ' + time(rule.minimum, 'ru'), 'Run of at least ' + time(rule.minimum, 'en'));
+  }
+  switch (metric) {
+    case 'score': return bi((world ? 'Вместе наберите ' : 'Набери ') + ru + ' очков', (world ? 'Together, score ' : 'Score ') + en + ' points');
+    case 'kills': return bi((world ? 'Вместе победите ' : 'Победи ') + ru + ' ' + plural(target, plurals.kills), (world ? 'Together, defeat ' : 'Defeat ') + en + (target === 1 ? ' enemy' : ' enemies'));
+    case 'bosses': return bi((world ? 'Вместе одолейте ' : 'Победи ') + ru + ' ' + plural(target, plurals.bosses), (world ? 'Together, defeat ' : 'Defeat ') + en + (target === 1 ? ' boss' : ' bosses'));
+    case 'runs': return bi((world ? 'Вместе завершите ' : 'Заверши ') + ru + ' ' + plural(target, plurals.runs), count(world ? 'Together, finish' : 'Finish', 'run'));
+    case 'duration': return bi((world ? 'Проведите в бою ' : 'Проведи в бою ') + time(target, 'ru'), (world ? 'Together, spend ' : 'Spend ') + time(target, 'en') + ' in combat');
+    case 'level': return bi('Достигни уровня ' + ru, 'Reach level ' + en);
+    case 'combo': return bi('Достигни комбо ×' + ru, 'Reach a ×' + en + ' combo');
+    case 'beacons': return bi((world ? 'Вместе выдержите ' : 'Выдержи ') + ru + ' ' + plural(target, plurals.beacons), count(world ? 'Together, survive' : 'Survive', 'cursed beacon'));
+    default: throw new Error('Unknown quest metric');
+  }
+}
 const heading = (head, place, annotation) => Object.fromEntries(['ru','en'].map(lang =>
   [lang, head[lang] + ' · ' + place[lang] + (annotation ? ' · ' + annotation[lang] : '')]));
 function personal(id, metric, target, title, tipIndex, rule, vignette) {
@@ -140,7 +163,7 @@ function personal(id, metric, target, title, tipIndex, rule, vignette) {
   const advice = vignette ? bi(tip.ru + ' ' + vignette.ru, tip.en + ' ' + vignette.en) : tip;
   const objective = describe(metric, target, rule);
   const description = bi(objective.ru + ' ' + advice.ru, objective.en + ' ' + advice.en);
-  return { ...make(id, metric, target, title, description, rule), objective };
+  return { ...make(id, metric, target, title, description, rule), objective, summary: summarize(metric, target, rule) };
 }
 function dailyObjective(index, column) {
   // Interleave objectives across days so arena-entry quests and mastery quests do not bunch together.
@@ -250,6 +273,6 @@ export const WORLD_QUESTS = Object.freeze(worldCampaigns.flatMap(([arc, quests],
       worldFinishes[metric].en + ': ' + goal('en') + (metric === 'score' ? ' points' : '') + (rule ? ' lasting at least 1 min 30 sec each' : '') + '. Player contributions add up.' + (metric === 'bosses' ? ' Each boss type counts once per run.' : ''),
     );
     const objective = bi(description.ru.replace(' Вклад игроков складывается.', ''), description.en.replace(' Player contributions add up.', ''));
-    return { ...make('world-' + (chapter * 5 + slot + 1), metric, target, title, description, rule), objective };
+    return { ...make('world-' + (chapter * 5 + slot + 1), metric, target, title, description, rule), objective, summary: summarize(metric, target, rule, true) };
   }),
 ));

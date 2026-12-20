@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { accountSite } from '../account/migration';
 import type { Lang } from '../i18n';
 import './quest-text.css';
 
 type Copy = { ru: string; en: string };
-type Quest = { id: string; objective: Copy; target: number; progress: number; completed: boolean; unit?: 'seconds' };
+type Quest = { id: string; title: Copy; objective: Copy; summary?: Copy; target: number; progress: number; completed: boolean; unit?: 'seconds' };
 type Rotation = { endsAt: number; quests: Quest[] };
+type Scope = 'daily' | 'weekly' | 'world';
 type QuestSnapshot = {
   authenticated: boolean;
   daily: Rotation;
@@ -20,11 +21,11 @@ const copy = {
   ru: { title: 'Квесты', daily: 'Сегодня', weekly: 'На неделю', world: 'Мировой квест',
     signedOut: 'Войди, чтобы выполнять квесты.', loading: 'Загрузка…', unavailable: 'Квесты пока недоступны.',
     stale: 'Прогресс на момент последней загрузки.', done: 'Выполнено', next: 'Следующая цель:',
-    onlineLink: 'Квесты в онлайн-версии' },
+    onlineLink: 'Квесты в онлайн-версии', all: 'Все', collapse: 'Свернуть', details: 'Подробности', hide: 'Скрыть подробности' },
   en: { title: 'Quests', daily: 'Today', weekly: 'This week', world: 'World quest',
     signedOut: 'Sign in to complete quests.', loading: 'Loading…', unavailable: 'Quests are unavailable right now.',
     stale: 'Progress as of the last update.', done: 'Completed', next: 'Next goal:',
-    onlineLink: 'Quests in the online game' },
+    onlineLink: 'Quests in the online game', all: 'All', collapse: 'Collapse', details: 'Details', hide: 'Hide details' },
 } as const;
 
 function object(value: unknown): Record<string, unknown> {
@@ -44,11 +45,13 @@ function asCopy(input: unknown, max: number): Copy {
   return { ru: asText(ru, max), en: asText(en, max) };
 }
 function asQuest(input: unknown): Quest {
-  const { id, objective, description, target, progress, completed, unit } = object(input);
+  const { id, title, objective, summary, description, target, progress, completed, unit } = object(input);
   const max = asNatural(target, 1);
   if (typeof completed !== 'boolean') throw new Error('Invalid quest status');
+  const condition = asCopy(objective ?? description, 640);
   return {
-    id: asText(id, 120), objective: asCopy(objective ?? description, 640), unit: unit === 'seconds' ? 'seconds' : undefined,
+    id: asText(id, 120), title: title === undefined ? condition : asCopy(title, 240), objective: condition,
+    summary: summary === undefined ? undefined : asCopy(summary, 160), unit: unit === 'seconds' ? 'seconds' : undefined,
     target: max, progress: Math.min(max, asNatural(progress)), completed,
   };
 }
@@ -147,15 +150,45 @@ function amount(value: number, quest: Quest, lang: Lang) {
   return value.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US');
 }
 
-function QuestLines({ quests, lang }: { quests: Quest[]; lang: Lang }) {
-  return <ul className="quest-lines">
-    {quests.map(quest => <li key={quest.id} className="quest-line" data-complete={quest.completed}>
-      <span className="quest-objective">{quest.objective[lang]}</span>
-      <span className="quest-count">
-        {quest.completed && <><span aria-hidden="true">✓&nbsp; </span><span className="sr-only">{copy[lang].done}: </span></>}
-        {amount(quest.progress, quest, lang)} / {amount(quest.target, quest, lang)}
-      </span>
-    </li>)}
+function compactTitle(quest: Quest, lang: Lang, scope: Scope) {
+  if (quest.summary) return quest.summary[lang];
+  const full = quest.title[lang];
+  const parts = full.split(' · ');
+  // The backend's series title includes a location. Keep the distinguishing
+  // weekly task kind visible, with the full name and conditions on disclosure.
+  return parts.length >= 3 && scope === 'weekly'
+    ? [parts[0], ...parts.slice(2)].join(' · ')
+    : scope === 'daily' && parts.length === 2 ? parts[0] : full;
+}
+
+function QuestLines({ quests, lang, scope, expanded, id }: {
+  quests: Quest[]; lang: Lang; scope: Scope; expanded: boolean; id: string;
+}) {
+  const c = copy[lang];
+  return <ul className="quest-lines" id={id}>
+    {quests.map((quest, index) => {
+      const title = compactTitle(quest, lang, scope);
+      const full = quest.title[lang];
+      const count = amount(quest.progress, quest, lang) + ' / ' + amount(quest.target, quest, lang);
+      const progressId = `${id}-${index}-name`;
+      return <li key={quest.id} className="quest-line" data-complete={quest.completed}>
+        <div className="quest-line-head">
+          <span className="quest-objective" id={progressId} title={full}>{title}</span>
+          <span className="quest-count">
+            {quest.completed && <><span aria-hidden="true">✓&nbsp; </span><span className="sr-only">{c.done}: </span></>}
+            {count}
+          </span>
+        </div>
+        {!quest.completed && <div className="quest-progress-line">
+          <progress value={quest.progress} max={quest.target} aria-labelledby={progressId} aria-valuetext={count} />
+          <span className="quest-percent" aria-hidden="true">{Math.min(99, Math.floor(quest.progress / quest.target * 100))}%</span>
+        </div>}
+        {expanded && <div className="quest-condition">
+          {title !== full && <strong>{full}</strong>}
+          {quest.objective[lang] !== title && <p>{quest.objective[lang]}</p>}
+        </div>}
+      </li>;
+    })}
   </ul>;
 }
 
@@ -173,33 +206,52 @@ export function QuestText({ lang, online, signedIn, boardRevision }: {
   const personal = signedIn && data?.authenticated ? data : null;
   const world = data?.world.quest;
   const incomplete = network === 'offline' || network === 'unavailable';
+  const id = useId();
+  const [detail, setDetail] = useState<Partial<Record<Scope, boolean>>>({});
+  const groups = [
+    { scope: 'daily', quests: personal?.daily.quests ?? [] },
+    { scope: 'weekly', quests: personal?.weekly.quests ?? [] },
+    { scope: 'world', quests: world ? [world] : [] },
+  ] as const;
+  const visible = groups.filter(group => group.quests.length);
+  const expandedAll = visible.length > 0 && visible.every(group => detail[group.scope]);
+  const toggleAll = () => setDetail({ daily: !expandedAll, weekly: !expandedAll, world: !expandedAll });
+  const chevron = (expanded: boolean) => <svg className="quest-chevron" data-expanded={expanded} viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>;
 
   return <section aria-label={c.title} data-quest-text className="quest-text">
     {!online ? <a href={accountSite} className="quest-online">{c.onlineLink}</a> : <>
-      <h2 className="quest-title">
-        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.25" aria-hidden="true">
-          <path d="M8 1.75 14.25 8 8 14.25 1.75 8 8 1.75Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/>
-        </svg>
-        {c.title}
-      </h2>
+      <header className="quest-header">
+        <h2 className="quest-title">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.25" aria-hidden="true">
+            <path d="M8 1.75 14.25 8 8 14.25 1.75 8 1.75Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/>
+          </svg>
+          {c.title}
+        </h2>
+        {!!visible.length && <button className="quest-all" type="button" aria-expanded={expandedAll} aria-controls={id + '-groups'} onClick={toggleAll}>
+          {expandedAll ? c.collapse : c.all}{chevron(expandedAll)}
+        </button>}
+      </header>
       {!data && <p className="quest-note">{incomplete ? c.unavailable : c.loading}</p>}
-      {personal && <>
-        <div className="quest-group">
-          <h3>{c.daily}</h3>
-          <QuestLines quests={personal.daily.quests} lang={lang} />
-        </div>
-        <div className="quest-group">
-          <h3>{c.weekly}</h3>
-          <QuestLines quests={personal.weekly.quests} lang={lang} />
-        </div>
-      </>}
-      {world && <div className="quest-group">
-        <h3>{c.world}</h3>
-        <div className="min-w-0">
-          <QuestLines quests={[world]} lang={lang} />
-          {data.world.nextAt !== null && <p className="quest-note">{c.next} {nextDate(data.world.nextAt, lang)}</p>}
-        </div>
-      </div>}
+      <div id={id + '-groups'} className="quest-groups">
+        {visible.map(({ scope, quests }) => {
+          const key = id + '-' + scope;
+          const expanded = !!detail[scope];
+          return <div key={scope} className="quest-group" data-expanded={expanded} aria-labelledby={key + '-title'}>
+            <div className="quest-group-head">
+              <h3 id={key + '-title'}>{c[scope]}</h3>
+              <button type="button" className="quest-reveal" aria-expanded={expanded} aria-controls={key + '-list'}
+                aria-label={(expanded ? c.hide : c.details) + ': ' + c[scope]}
+                onClick={() => setDetail(prev => ({ ...prev, [scope]: !prev[scope] }))}>
+                {scope === 'weekly' && quests.length > 1 && <span aria-hidden="true">{quests.length}</span>}{chevron(expanded)}
+              </button>
+            </div>
+            <div className="quest-group-body">
+              <QuestLines quests={quests} lang={lang} scope={scope} expanded={expanded} id={key + '-list'} />
+              {scope === 'world' && data?.world.nextAt != null && <p className="quest-note">{c.next} {nextDate(data.world.nextAt, lang)}</p>}
+            </div>
+          </div>;
+        })}
+      </div>
       {data && incomplete && <p className="quest-note">{c.stale}</p>}
       {data && !personal && <p className="quest-note">{c.signedOut}</p>}
     </>}

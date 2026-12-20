@@ -49,3 +49,13 @@ test('world opens with an attainable community goal and uses only aggregatable m
   assert.equal(WORLD_QUESTS[0].target,1000);
   assert.ok(WORLD_QUESTS.every(q=>q.metric!=='level'&&q.metric!=='combo'&&!q.rule?.single));
 });
+
+test('dashboard summaries show the real objective without replacing full conditions', () => {
+  assert.equal(DAILY_QUESTS[0].summary.ru, 'Забег от 1 мин');
+  assert.match(DAILY_QUESTS[0].objective.ru, /длительностью/);
+  assert.match(WEEKLY_QUESTS[0].summary.ru, /^Набери 110\s000 очков$/);
+  assert.match(WORLD_QUESTS[0].summary.en, /^Together, defeat 1,000 enemies$/);
+  for (const quest of [...DAILY_QUESTS, ...WEEKLY_QUESTS, ...WORLD_QUESTS]) {
+    for (const lang of ['ru', 'en']) assert.ok(quest.summary[lang].length > 0 && quest.summary[lang].length <= 160);
+  }
+});

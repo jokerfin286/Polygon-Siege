@@ -1,7 +1,9 @@
 import { QuestText } from './QuestText';
 import { offeredElementalPair } from '../game/elementalPairs';
 import { BuildSummary, buildUpgradeDescription, type ReplacementScreenProps } from './BuildMode';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useId, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { MenuIcon } from './MenuIcon';
+import './start-dashboard.css';
 import { Leaderboard, RankNotice } from './Leaderboard';
 import type { RankStatus } from '../ranking/client';
 import { SHAPES, WEAPONS, TOTAL_TIERS, UPGRADES, shapeVertices, canKeepCore, type UpgDef, type ShapeDef } from '../game/defs';
@@ -47,7 +49,7 @@ export function LangToggle({ lang, onChange, className = '' }: { lang: Lang; onC
       {(['en', 'ru'] as Lang[]).map((l) => (
         <button
           key={l}
-          onClick={() => onChange(l)}
+          type="button" aria-pressed={lang === l} onClick={() => onChange(l)}
           className={`px-2.5 py-1.5 font-display text-[11px] font-bold tracking-wider transition ${
             lang === l ? 'bg-cyan-400/25 text-cyan-100' : 'text-slate-400 hover:text-slate-200'
           }`}
@@ -71,15 +73,34 @@ function CoreMilestoneNotice({ lang, scores }: { lang: Lang; scores?: readonly n
   </div>;
 }
 
-export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, coreMilestones, freeCoreCases = 0, onCoreShop, arsenalHasNews, onPlay, onShop, onLang, onGuide, onSettings }: {
+const dashboardCopy = {
+  ru: { play: 'Играть', pitch: 'Выбери ядро, ставь оружие и нанимай помощников.', upgrades: 'Улучшений', armory: 'Арсенал', guide: 'Справочник', settings: 'Настройки', quests: 'Квесты', records: 'Рекорды', overview: 'Прогресс', menu: 'Главное меню', sound: 'Звук', coins: 'Монеты' },
+  en: { play: 'Play', pitch: 'Equip a core, mount weapons and recruit helpers.', upgrades: 'Upgrades', armory: 'Armory', guide: 'Field Guide', settings: 'Settings', quests: 'Quests', records: 'Records', overview: 'Progress', menu: 'Main menu', sound: 'Sound', coins: 'Coins' },
+} as const;
+
+const dashboardPanels = ['quests', 'records'] as const;
+type DashboardPanel = typeof dashboardPanels[number];
+
+export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, coreMilestones, freeCoreCases = 0, onCoreShop, arsenalHasNews, onPlay, onShop, onLang, onGuide, onSettings, muted, onMute }: {
   online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; worldRecordScore?: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode; coreMilestones?: readonly number[]; freeCoreCases?: number; onCoreShop?: () => void; arsenalHasNews?: boolean;
   profile: ReactNode;
-  lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
-  onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
+  lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null; muted: boolean;
+  onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void; onMute: () => void;
 }) {
+  const x = dashboardCopy[lang];
+  const [panel, setPanel] = useState<DashboardPanel>('quests');
+  const [compact, setCompact] = useState(() => matchMedia('(max-width: 760px)').matches);
+  useEffect(() => {
+    const media = matchMedia('(max-width: 760px)');
+    const resize = () => setCompact(media.matches);
+    resize();
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, []);
+  const id = useId();
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (e.repeat || (e.target instanceof HTMLElement && e.target.closest('button, input, select'))) return;
+      if (e.repeat || (e.target instanceof HTMLElement && e.target.closest('button, input, select, a, summary, [contenteditable], [tabindex]'))) return;
       if (document.querySelector('dialog[open]')) return;
       if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); onPlay(); }
     };
@@ -87,84 +108,100 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
     return () => window.removeEventListener('keydown', h);
   }, [onPlay]);
 
-  return (
-    <div className="absolute inset-0 flex items-center justify-center overflow-hidden px-3 py-4">
-      {menuDecor}
-      <div className="glass scroll-thin anim-in max-h-full w-full max-w-4xl overflow-y-auto rounded-3xl border border-cyan-400/20 p-5 shadow-[0_0_80px_rgba(56,245,224,0.12)] sm:p-8">
-        {eventCard}
-        <div className="text-center">
-          <div className="mb-1 font-display text-[10px] tracking-[0.35em] text-cyan-300/70">
-            {t(lang, 'tagline', { n: TOTAL_TIERS })}
-          </div>
-          <h1 className="font-display title-shine text-4xl font-black leading-none sm:text-6xl">{t(lang, 'title1')}</h1>
-          <h1 className="font-display title-shine -mt-1 text-4xl font-black leading-none sm:text-6xl">{t(lang, 'title2')}</h1>
-          <p className="mx-auto mt-3 max-w-md text-sm text-slate-300/80 sm:text-base">{lang === 'ru' ? 'Выбери ядро, ставь оружие и нанимай помощников. Красные наступают.' : 'Equip a core, mount weapons and recruit helpers. The red ones are coming.'}</p>
-        </div>
+  function keyTab(event: ReactKeyboardEvent<HTMLButtonElement>, current: DashboardPanel) {
+    const target = event.key === 'Home' ? 'quests' : event.key === 'End' ? 'records' :
+      event.key === 'ArrowLeft' || event.key === 'ArrowRight' ? (current === 'quests' ? 'records' : 'quests') : null;
+    if (!target) return;
+    event.preventDefault();
+    setPanel(target);
+    document.getElementById(id + '-' + target)?.focus();
+  }
 
-        <div className="mt-5 flex flex-col items-center gap-3">
-          {recovered && (
-            <div role="status" className="rounded-2xl border border-emerald-300/30 bg-emerald-400/10 px-5 py-3 text-center text-sm text-emerald-100">
-              <p className="font-semibold">{t(lang, 'recoveredRun')}</p>
-              <p className="tnum mt-1 text-xs tracking-wide">
-                {t(lang, 'score')} {recovered.score.toLocaleString()} · {t(lang, 'coinsEarned', { n: recovered.coins.toLocaleString() })}
-              </p>
-            </div>
-          )}
-          <button
-            onClick={onPlay}
-            className="anim-pulse group relative w-full max-w-xs rounded-2xl border border-cyan-300/60 bg-gradient-to-b from-cyan-400/25 to-cyan-600/10 px-8 py-4 font-display text-xl font-black tracking-widest text-cyan-100 transition active:scale-[0.97] hover:from-cyan-300/35"
-          >
-            {t(lang, 'play')}
-            <span className="mt-0.5 block text-[10px] font-semibold tracking-[0.3em] text-cyan-200/60">
-              {best > 0 ? t(lang, 'best', { n: best.toLocaleString() }) : t(lang, 'firstRun')}
-            </span>
-          </button>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <button
-              onClick={onShop}
-              className="flex items-center gap-2 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-5 py-2.5 font-display text-sm font-bold tracking-widest text-amber-200 transition active:scale-95 hover:bg-amber-400/20"
-            >
-              {t(lang, 'armory')}
-              {arsenalHasNews && <><span className="arsenal-new-dot" aria-hidden="true" /><span className="sr-only">
-                {lang === 'ru' ? 'Есть новое' : 'New items available'}
-              </span></>}
-            </button>
-            <div className="flex items-center gap-1.5 rounded-2xl border border-white/10 bg-black/30 px-4 py-2.5">
-              <span className="text-base">🪙</span>
-              <span className="tnum font-display text-sm font-bold text-amber-300">{coins.toLocaleString()}</span>
-            </div>
-            <LangToggle lang={lang} onChange={onLang} />
+  function tools() {
+    return <>
+      <LangToggle lang={lang} onChange={onLang} className="dash-language" />
+      <button type="button" className="dash-sound" aria-label={x.sound} aria-pressed={!muted} onClick={onMute}>
+        <MenuIcon name={muted ? 'muted' : 'sound'} />
+      </button>
+    </>;
+  }
+  function navigation(className: string) {
+    return <nav className={className + ' dash-nav'} aria-label={x.menu}>
+      <button type="button" onClick={onShop} className="dash-nav-armory">
+        <MenuIcon name="cart" />{x.armory}
+        {arsenalHasNews && <><span className="arsenal-new-dot" aria-hidden="true" /><span className="sr-only">
+          {lang === 'ru' ? 'Есть новое' : 'New items available'}
+        </span></>}
+      </button>
+      <button type="button" onClick={onGuide}><MenuIcon name="book" />{x.guide}</button>
+      <button type="button" onClick={onSettings}><MenuIcon name="settings" />{x.settings}</button>
+    </nav>;
+  }
+
+  return <div className="dash-viewport scroll-thin">
+    <div className="dash-scenery" aria-hidden="true"><i /><i /><i /><i /><i /></div>
+    {menuDecor}
+    <main className="dash-shell" aria-label={x.menu}>
+      <header className="dash-header">
+        <div className="dash-profile">{profile}{adminControl}</div>
+        <div className="dash-coins">
+          <MenuIcon name="coin" /><span className="sr-only">{x.coins}: </span>
+          <strong className="tnum">{coins.toLocaleString(lang)}</strong>
+        </div>
+        <div className="dash-desktop-tools">{tools()}</div>
+      </header>
+
+      <div className="dash-body">
+        <section className="dash-hero" aria-labelledby={id + '-title'}>
+          {eventCard}
+          <div className="dash-intro">
+            <p className="dash-tagline">
+              <span className="dash-tagline-long">{lang === 'ru' ? 'Геометрическое выживание' : 'Geometric survival'} · </span>
+              <strong className="font-display">{TOTAL_TIERS}</strong> {x.upgrades}
+            </p>
+            <h1 className="dash-title" id={id + '-title'}><span>{t(lang, 'title1')}</span><span>{t(lang, 'title2')}</span></h1>
+            <p className="dash-pitch">{x.pitch}</p>
           </div>
-          {freeCoreCases > 0 && onCoreShop && <button type="button" onClick={onCoreShop}
-            className="min-h-11 rounded-xl border border-emerald-300/35 bg-emerald-300/10 px-4 py-2 text-sm font-bold text-emerald-100 hover:bg-emerald-300/20">
+          <button type="button" className="dash-play" onClick={onPlay}>
+            <strong><MenuIcon name="play" />{x.play}</strong>
+            <span className="tnum">{best > 0 ? t(lang, 'best', { n: best.toLocaleString(lang) }) : t(lang, 'firstRun')}</span>
+          </button>
+          <div className="dash-mobile-tools">{tools()}</div>
+          {recovered && <div role="status" className="dash-recovered">
+            <p>{t(lang, 'recoveredRun')}</p><small className="tnum">{t(lang, 'score')} {recovered.score.toLocaleString(lang)} · {t(lang, 'coinsEarned', { n: recovered.coins.toLocaleString(lang) })}</small>
+          </div>}
+          {status !== 'worldRecord' && <RankNotice lang={lang} status={status} />}
+          <CoreMilestoneNotice lang={lang} scores={coreMilestones} />
+          {freeCoreCases > 0 && onCoreShop && <button type="button" className="dash-free" onClick={onCoreShop}>
             {lang === 'ru' ? 'Бесплатные кейсы' : 'Free core cases'} · {freeCoreCases.toLocaleString(lang)}
           </button>}
-          <div className="flex flex-wrap justify-center gap-2">
-            {profile}
-            {adminControl}
-            <button onClick={onGuide} className="rounded-xl border border-cyan-300/25 bg-cyan-300/5 px-4 py-2.5 font-display text-[11px] tracking-wider text-cyan-200 hover:bg-cyan-300/10">
-              {t(lang, 'fieldGuide')}
-            </button>
-            <button onClick={onSettings} className="rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 font-display text-[11px] tracking-wider text-slate-200 hover:bg-white/10">
-              {t(lang, 'settings')}
-            </button>
+          {navigation('dash-desktop-nav')}
+          <div className="dash-controls">
+            <span><kbd>WASD</kbd> {t(lang, 'move')}</span>
+            <span><kbd>SPACE</kbd> {t(lang, 'dash')}</span>
+            <span><kbd>ESC</kbd> {t(lang, 'pause')}</span>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
-            <span><kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-cyan-200">WASD</kbd> / <kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-cyan-200">↑↓←→</kbd> {t(lang, 'move')}</span>
-            <span><kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-cyan-200">SPACE</kbd> {t(lang, 'dash')}</span>
-            <span><kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-cyan-200">ESC</kbd> {t(lang, 'pause')}</span>
-            <span className="text-cyan-300/80">{t(lang, 'touchHint')}</span>
+        </section>
+
+        <aside className="dash-overview" aria-label={x.overview}>
+          <div className="dash-panel-tabs" role="tablist" aria-label={x.overview}>
+            {dashboardPanels.map(key => <button type="button" key={key} id={id + '-' + key} role="tab"
+              aria-selected={panel === key} aria-controls={id + '-panel-' + key} tabIndex={panel === key ? 0 : -1}
+              onClick={() => setPanel(key)} onKeyDown={event => keyTab(event, key)}>
+              <MenuIcon name={key === 'quests' ? 'diamond' : 'trophy'} />{x[key]}
+            </button>)}
           </div>
-        </div>
-
-        {status !== 'worldRecord' && <RankNotice lang={lang} status={status} />}
-        <CoreMilestoneNotice lang={lang} scores={coreMilestones} />
-        <QuestText lang={lang} online={online} signedIn={signedIn} boardRevision={boardRevision} />
-        <Leaderboard lang={lang} scores={scores} online={online} signedIn={signedIn} publicAppearance={publicAppearance} boardRevision={boardRevision} worldRecordScore={worldRecordScore} />
-
+          <div className="dash-panel" id={id + '-panel-quests'} data-active={panel === 'quests'} data-panel="quests" role={compact ? 'tabpanel' : undefined} aria-labelledby={compact ? id + '-quests' : undefined}>
+            <QuestText lang={lang} online={online} signedIn={signedIn} boardRevision={boardRevision} />
+          </div>
+          <div className="dash-panel" id={id + '-panel-records'} data-active={panel === 'records'} data-panel="records" role={compact ? 'tabpanel' : undefined} aria-labelledby={compact ? id + '-records' : undefined}>
+            <Leaderboard lang={lang} scores={scores} online={online} signedIn={signedIn} publicAppearance={publicAppearance} boardRevision={boardRevision} worldRecordScore={worldRecordScore} />
+          </div>
+        </aside>
+        {navigation('dash-mobile-nav')}
       </div>
-    </div>
-  );
+    </main>
+  </div>;
 }
 
 export function HighScores({ lang, scores, highlight = -1 }: { lang: Lang; scores: ScoreRow[]; highlight?: number }) {

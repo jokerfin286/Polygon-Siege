@@ -55,12 +55,14 @@ export function ProfileButton({ lang, cloud, open }: Pick<Props, 'lang' | 'cloud
   const meta = cloud?.progress?.meta;
   const cosmetic = cloud?.cosmetics?.title ?? undefined;
   const title = cosmetic ? cosmeticNames[lang][cosmetic] : meta?.winter2026 && meta.winterTitle ? c.winterTitle : null;
-  return <button type="button" onClick={open} className="flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl border border-cyan-300/20 bg-cyan-300/5 px-4 py-2 text-sm text-cyan-100 transition hover:border-cyan-300/50 hover:bg-cyan-400/10">
+  return <button type="button" onClick={open} className="dash-account-button flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl border border-cyan-300/20 bg-cyan-300/5 px-4 py-2 text-sm text-cyan-100 transition hover:border-cyan-300/50 hover:bg-cyan-400/10">
     <ProfileIcon />
-    <span className="min-w-0 max-w-40 truncate font-bold"><TitleText variant={cosmetic}>{cloud?.user.login ?? c.account}</TitleText></span>
-    {title && <span className={'rounded-full border px-2 py-0.5 text-xs font-semibold ' +
+    <span className="dash-account-name min-w-0 max-w-40 truncate font-bold"><TitleText variant={cosmetic}>{cloud?.user.login ?? c.account}</TitleText></span>
+    {title && <span className={'dash-account-title rounded-full border px-2 py-0.5 text-xs font-semibold ' +
       (cosmetic ? 'border-white/20 bg-white/5' : 'border-amber-300/30 bg-amber-300/10 text-amber-100')}><TitleText variant={cosmetic}>{title}</TitleText></span>}
-    {view && <span className={'text-xs ' + (view.status === 'synced' ? 'text-emerald-300' : 'text-amber-200')}>{c[view.status]}</span>}
+    {view && <span className={'dash-account-sync ' + (view.status === 'synced' ? 'text-emerald-300' : 'text-amber-200')}>
+      <span aria-hidden="true">{view.status === 'synced' ? '✓' : '•'}</span><span>{c[view.status]}</span>
+    </span>}
   </button>;
 }
 

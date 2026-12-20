@@ -203,6 +203,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [shopOpen, setShopOpen] = useState(false);
   const [shopInitialTab, setShopInitialTab] = useState<'shop' | 'cores'>('shop');
   const [guideOpen, setGuideOpen] = useState(false);
+  const [guideInitial, setGuideInitial] = useState<'bosses' | 'event'>('bosses');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const overlayRef = useRef(false);
   overlayRef.current = buildOpen || adminOpen || adminMenuOpen || choosingMode || shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
@@ -687,7 +688,8 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const openShop = useCallback(() => { sfx.resume(); sfx.select(); setShopInitialTab('shop'); setShopOpen(true); }, []);
   const openCoreShop = useCallback(() => { sfx.resume(); sfx.select(); setShopInitialTab('cores'); setShopOpen(true); }, []);
   const closeShop = useCallback(() => { setShopOpen(false); }, []);
-  const openGuide = useCallback(() => { gameRef.current?.keys.clear(); sfx.select(); setGuideOpen(true); }, []);
+  const openGuide = useCallback((section: 'bosses' | 'event' = 'bosses') => { gameRef.current?.keys.clear(); sfx.select(); setGuideInitial(section); setGuideOpen(true); }, []);
+  const openMainGuide = useCallback(() => openGuide(), [openGuide]);
   const closeGuide = useCallback(() => setGuideOpen(false), []);
   const openSettings = useCallback(() => {
     gameRef.current?.keys.clear();
@@ -961,17 +963,6 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         </div>
       )}
 
-      {!inGame && (
-        <button
-          onClick={toggleMute}
-          className="absolute right-3 top-3 z-20 flex h-9 w-9 items-center justify-center rounded-xl border border-white/12 bg-black/45 text-sm text-slate-300 backdrop-blur-sm active:scale-95"
-          aria-label={t(lang, 'sound')}
-          aria-pressed={!muted}
-        >
-          {muted ? '🔇' : '🔊'}
-        </button>
-      )}
-
       {winterRun && st.phase === 'playing' && <div className="pointer-events-none absolute inset-x-0 top-2 z-20 text-center"><WinterTimer lang={lang} elapsed={st.time} crystals={st.winterCrystals} goal={st.winterCrystalGoal}
         modifier={runModifier} bossesDefeated={st.winterBossesDefeated} bossIndex={st.winterBossIndex} phase={st.winterBossPhase} /></div>}
       {st.phase === 'playing' && st.cursedBeacon && <div className="curse-hud" data-build-hud>
@@ -994,7 +985,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {st.phase === 'playing' && !!st.owned.dash && <DashButton onPress={dash} ringRef={dashRing} fillRef={dashFill} />}
 
       {st.phase === 'menu' && !shopOpen && (
-        <StartScreen lang={lang} freeCoreCases={freeCoreCases} onCoreShop={openCoreShop} arsenalHasNews={armoryNews.unread.length > 0}
+        <StartScreen lang={lang} muted={muted} onMute={toggleMute} freeCoreCases={freeCoreCases} onCoreShop={openCoreShop} arsenalHasNews={armoryNews.unread.length > 0}
           coreMilestones={coreMilestoneNotice && coreMilestoneNotice.runId === currentRankedRun.current ? coreMilestoneNotice.scores : undefined} best={best} scores={scores} coins={meta.coins} recovered={recovered}
           online={available} signedIn={!!cloud} publicAppearance={publicAppearance} boardRevision={boardRevision} status={rankStatus} worldRecordScore={menuWorldRecord}
           adminControl={adminAccount?.enabled && <button type="button" ref={mainAdminButton} onClick={openAdminMenu}
@@ -1003,7 +994,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
             {lang === 'ru' ? 'Админ' : 'Admin'}
           </button>}
           menuDecor={<WinterMenuDecor active={winterAvailable} lowGraphics={!shakeEnabled} />}
-          eventCard={<WinterMenu lang={lang} now={winterClock} available={winterAvailable} choosing={choosingMode} dayChanged={dayChanged}
+          eventCard={<WinterMenu lang={lang} now={winterClock} available={winterAvailable} choosing={choosingMode} dayChanged={dayChanged} onDetails={() => openGuide('event')}
             onBack={() => setChoosingMode(false)}
             onStart={winter => { setChoosingMode(false); void launch(winter); }} />}
           profile={<>
@@ -1019,7 +1010,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
             <ProfileButton lang={lang} cloud={cloud} open={() => setAccountOpen(true)} />
             {unreachable && <span className="w-full text-center text-xs text-amber-200">{copy(lang).sessionFailed}</span>}
           </>}
-          onPlay={chooseMode} onShop={openShop} onLang={changeLang} onGuide={openGuide} onSettings={openSettings} />
+          onPlay={chooseMode} onShop={openShop} onLang={changeLang} onGuide={openMainGuide} onSettings={openSettings} />
       )}
       {accountOpen && <AccountDialog lang={lang} cloud={cloud} available={available}
         guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onProfileChange={updateMeta} onClose={() => setAccountOpen(false)} />}
@@ -1031,7 +1022,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {st.phase === 'clear' && <CampaignClearScreen lang={lang} st={st} onContinue={continueEndless} onQuit={quit} />}
       {st.phase === 'levelup' && <LevelUpScreen lang={lang} st={st} onPick={pick} onKeepCore={keepCore} onReroll={reroll} onQuit={quit} />}
       {adminPanel}
-      {st.phase === 'paused' && !adminOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openGuide} onSettings={openSettings} />}
+      {st.phase === 'paused' && !adminOpen && <PauseScreen lang={lang} st={st} onResume={resume} onRestart={winterRun ? playWinter : play} restartDisabled={winterRun && !winterAvailable} onQuit={quit} onGuide={openMainGuide} onSettings={openSettings} />}
       {adminMenuOpen && st.phase === 'menu' && adminAccount?.enabled && <AdminMenu lang={lang} eligible balance={meta.coins}
         maxCredit={cloud?.progress ? Math.min(MAX_ADMIN_CREDIT, Number.MAX_SAFE_INTEGER - meta.coins) : 0}
         testScore={adminAccount.testScore} restoredScore={adminAccount.officialScore} testVersion={adminAccount.testVersion}
@@ -1044,7 +1035,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
           nextRun: inGame && !winterRun && adminGame?.adminAllowed === false,
           onChange: enabled => { void changeAdminPreference(enabled); } } : undefined}
         onShake={changeShake} onLang={changeLang} onClose={() => setSettingsOpen(false)} />}
-      {guideOpen && <FieldGuide lang={lang} equippedCore={coreCollection.equipped} onClose={closeGuide}
+      {guideOpen && <FieldGuide lang={lang} initialTab={guideInitial} equippedCore={coreCollection.equipped} onClose={closeGuide}
         event={{ owned: winterOwned, collection: winterCollection, goal: WINTER_CRYSTAL_GOAL, signedIn: !!cloud,
           modifier: shownModifier, now: winterClock, dayChanged, serverOpen: serverWinter?.open }} />}
       {st.phase === 'dead' && (winterRun

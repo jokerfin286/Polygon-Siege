@@ -7,6 +7,7 @@ import { WINTER_BOSS } from '../game/winterEvent';
 import { EVIL_SANTA, POLAR_FORGER } from '../game/winterBosses';
 import { shapeVertices } from '../game/defs';
 import './winter-event.css';
+import { MenuIcon } from './MenuIcon';
 
 const text = {
   ru: {
@@ -183,9 +184,9 @@ function WinterObjectives({ lang, ...goals }: Goals & { lang: Lang }) {
   </div>;
 }
 
-export function WinterMenu({ lang, available, now, choosing, onBack, onStart, dayChanged }: {
+export function WinterMenu({ lang, available, now, choosing, onDetails, onBack, onStart, dayChanged }: {
   lang: Lang; available: boolean; now: number; choosing: boolean;
-  onBack: () => void; onStart: (winter: boolean) => void; dayChanged?: boolean;
+  onBack: () => void; onDetails: () => void; onStart: (winter: boolean) => void; dayChanged?: boolean;
 }) {
   const x = text[lang];
   const ref = useRef<HTMLDialogElement>(null);
@@ -202,10 +203,11 @@ export function WinterMenu({ lang, available, now, choosing, onBack, onStart, da
 
   const { days, clock } = winterCountdown(now);
   return <>
-    {now < WINTER_CLOSES && <div className="winter-event-banner mx-auto mb-4 flex max-w-lg flex-wrap items-center justify-center gap-x-4 gap-y-1 rounded-xl border border-sky-300/30 bg-sky-400/10 px-4 py-2 text-center text-sm text-sky-100">
-      <strong>❄ {x.title}</strong>
-      <span role="timer" className="tnum whitespace-nowrap">{winterOpen(now) ? x.left : x.until} · {days > 0 && days + ' ' + x.days + ' '}{clock}</span>
-    </div>}
+    {now < WINTER_CLOSES && <button type="button" className="winter-event-banner dash-event" aria-haspopup="dialog" onClick={onDetails}>
+      <strong><MenuIcon name="snow" />{x.title}</strong>
+      <span role="timer" className="tnum"><span className="sr-only">{winterOpen(now) ? x.left : x.until}: </span>{days > 0 && days + ' ' + x.days + ' '}{clock}</span>
+      <span className="dash-event-arrow"><MenuIcon name="chevron" /></span>
+    </button>}
     {choosing && <dialog ref={ref} aria-labelledby="mode-title" onCancel={e => { e.preventDefault(); onBack(); }}
     className="winter-mode-picker glass anim-in m-auto max-h-[92dvh] w-[min(29rem,92vw)] space-y-3 overflow-auto rounded-3xl border border-cyan-300/30 p-5 text-center text-slate-100 backdrop:bg-[#030813]/85">
     <h2 id="mode-title" className="mb-1 font-display text-xl font-bold text-cyan-100">{x.choose}</h2>

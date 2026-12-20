@@ -1,3 +1,4 @@
+import './dashboard-records.css';
 import { watchLeaderboard } from './leaderboard-refresh';
 import { useEffect, useId, useRef, useState } from 'react';
 import { request } from '../account/api';
@@ -85,7 +86,7 @@ function duration(ms: number) {
   return (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + two(Math.floor(s / 60) % 60) + ':' + two(s % 60);
 }
 
-const grid = 'grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-2 px-2.5 sm:grid-cols-[3rem_minmax(0,1fr)_8.75rem_7.5rem_3rem_5.25rem] sm:px-4';
+const grid = 'dashboard-records__grid';
 
 function Row({ row, lang, mine = false, onOpen }: {
   row: Entry; lang: Lang; mine?: boolean; onOpen?: (name: string, opener: HTMLButtonElement) => void;
@@ -93,20 +94,20 @@ function Row({ row, lang, mine = false, onOpen }: {
   const detailsId = useId();
   const core = SHAPES[row.shape];
   const shape = shapeName(lang, row.shape, core.name);
-  const css = grid + ' tnum gap-y-0.5 py-2 text-xs sm:text-sm ' +
+  const css = grid + ' dashboard-records__row tnum ' +
     (mine ? 'border-t border-cyan-300/30 bg-cyan-400/10' : 'border-t border-white/5 even:bg-white/[0.025]');
   const fields = <>
-    <span className={'row-span-2 font-mono font-bold sm:row-span-1 ' +
+    <span className={'dashboard-records__rank font-mono font-bold ' +
       (row.rank === 1 ? 'text-amber-300' : row.rank <= 3 ? 'text-cyan-200' : 'text-slate-400')}>{row.rank}</span>
     <span className="min-w-0">
       {mine && <span className="block text-[10px] font-bold uppercase tracking-wider text-cyan-300">{lang === 'ru' ? 'Моё место' : 'My rank'}</span>}
       <span className={'block truncate font-semibold ' + (onOpen ? 'text-cyan-100 group-hover:underline group-focus-visible:underline' : 'text-slate-100')} title={row.name}><TitleText variant={onOpen ? row.titleTone : undefined}>{row.name}</TitleText></span>
     </span>
-    <span className="text-right font-bold text-amber-200">{row.score.toLocaleString(lang)}</span>
-    <span className="col-span-2 flex items-center justify-between gap-1 text-[11px] text-slate-400 sm:contents">
-      <span className="truncate sm:pl-3 sm:text-xs" style={{ color: core.color }}>{shape}</span>
-      <span className="sm:text-right"><span className="sm:hidden">{t(lang, 'lv')} </span>{row.level}</span>
-      <span className="font-mono sm:text-right">{duration(row.ms)}</span>
+    <span className="dashboard-records__score text-right font-bold text-amber-200">{row.score.toLocaleString(lang)}</span>
+    <span className="dashboard-records__details">
+      <span className="dashboard-records__shape truncate" style={{ color: core.color }}>{shape}</span>
+      <span className="dashboard-records__level"><span className="dashboard-records__level-label">{t(lang, 'lv')} </span>{row.level}</span>
+      <span className="dashboard-records__time font-mono">{duration(row.ms)}</span>
     </span>
   </>;
   return onOpen ? <button type="button" className={css + ' group box-border min-h-11 w-full cursor-pointer text-left hover:bg-cyan-200/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-200'}
@@ -202,11 +203,17 @@ export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, 
     : !board ? (ru ? 'Загрузка…' : 'Loading…')
     : (ru ? 'В мировом рейтинге пока нет подтверждённых рекордов.' : 'No verified World records yet.');
 
-  return <section data-leaderboard-board={tab} aria-label={t(lang, 'highScores')} className="mt-5 overflow-hidden rounded-2xl border border-cyan-300/20 bg-[#050b18]/75">
-    <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 sm:px-4">
-      <div className="flex items-center rounded-xl border border-white/10 bg-black/30 p-1">
+  return <section data-leaderboard-board={tab} aria-label={t(lang, 'highScores')} className="dashboard-records">
+    <div className="dashboard-records__head">
+      <h3 className="dashboard-records__title">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M8 3h8v6a4 4 0 0 1-8 0V3ZM8 5H3v2a4 4 0 0 0 5 4m8-6h5v2a4 4 0 0 1-5 4m-4 2v5m-4 3h8m-7 0v-3h6v3"/>
+        </svg>
+        <span>{t(lang, 'highScores')}</span>
+      </h3>
+      <div className="dashboard-records__tabs">
         {tabs.map(id => <button key={id} type="button" ref={tab === id ? activeBoardButton : undefined} aria-pressed={tab === id} onClick={() => switchBoard(id)}
-          className={'flex min-h-11 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition focus-visible:outline focus-visible:outline-cyan-200 sm:px-5 sm:text-sm ' +
+          className={'dashboard-records__tab font-bold transition focus-visible:outline focus-visible:outline-cyan-200 ' +
             (tab === id ? 'bg-cyan-300/15 text-cyan-200 ring-1 ring-cyan-300/25' : 'text-slate-400 hover:text-white')}>
           {id === 'build' && <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" className="shrink-0">
             <circle cx="10" cy="10" r="8.5"/><ellipse cx="10" cy="10" rx="4" ry="8.5"/><path d="M1 10h18"/>
@@ -214,11 +221,11 @@ export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, 
           {tabLabels[id]}
         </button>)}
       </div>
-      {publicBoard ? <div className="ml-auto flex items-center gap-2 text-xs font-bold text-amber-200">
+    </div>
+    {publicBoard && <div className="dashboard-records__tools text-amber-200">
         {publicBoard === 'build' && <span className="hidden sm:inline">{ru ? 'Основная игра' : 'Main game'} · </span>}{ru ? 'Топ-100' : 'Top 100'}
         {online && <button type="button" ref={refreshButton} aria-busy={refreshing || undefined} aria-label={ru ? 'Обновить' : 'Refresh'} className="h-11 w-11 rounded-lg border border-white/10 text-lg text-cyan-200 hover:bg-white/10" onClick={refresh}>↻</button>}
-      </div> : <h3 className="text-xs font-bold text-amber-200">{t(lang, 'highScores')}</h3>}
-    </div>
+    </div>}
     {showWorldRecord && <RankNotice lang={lang} status="worldRecord" />}
     {publicBoard && !!board?.top.length && <p className="px-4 pb-2 text-xs text-slate-300">
       {ru ? 'Нажми на строку игрока, чтобы открыть его публичную карточку.' : 'Select a row to open the player’s public profile.'}
@@ -226,10 +233,10 @@ export function Leaderboard({ lang, scores, online, signedIn, publicAppearance, 
     {publicBoard && failed && board && <p role="status" className="px-4 pb-2 text-xs text-amber-200">
       {ru ? 'Не удалось обновить рейтинг. Показаны последние загруженные данные.' : 'Could not refresh the leaderboard. Showing the last loaded data.'}
     </p>}
-    {entries?.length ? <div className="scroll-thin max-h-[min(42dvh,22rem)] overflow-y-auto">
-      <div className={grid + ' sticky top-0 z-10 hidden bg-[#111c2c] py-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 sm:grid'}>
+    {entries?.length ? <div className="dashboard-records__scroll scroll-thin" tabIndex={0} role="group" aria-label={t(lang, 'highScores')}>
+      <div className={grid + ' dashboard-records__columns font-bold uppercase tracking-wider'}>
         <span>#</span><span>{publicBoard ? (ru ? 'Игрок' : 'Player') : (ru ? 'Дата' : 'Date')}</span>
-        <span className="text-right">{ru ? 'Очки' : 'Score'}</span><span className="pl-3">{ru ? 'Форма' : 'Shape'}</span>
+        <span className="text-right">{ru ? 'Очки' : 'Score'}</span><span className="dashboard-records__shape">{ru ? 'Форма' : 'Shape'}</span>
         <span className="text-right">{ru ? 'Ур.' : 'Lvl'}</span><span className="text-right">{ru ? 'Время' : 'Time'}</span>
       </div>
       {entries.map((row, i) => <Row key={publicBoard ? publicBoard + ':' + row.name : i} row={row} lang={lang} mine={mine?.name === row.name} onOpen={publicBoard ? openPublic : undefined} />)}

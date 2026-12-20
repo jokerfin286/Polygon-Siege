@@ -80,9 +80,9 @@ const sectionCopy = {
   en: { title: 'Field Guide', brand: 'POLYGON SIEGE', cores: 'Cores', equipped: 'Equipped', coreTip: 'Equip a core in the Armory before a Normal run. Discover new cores in Core Cases.', speed: 'Speed', attack: 'Attack', masteries: 'Mastery', upgrades: 'Upgrades', enemies: 'Enemies', bosses: 'Bosses', event: 'Event', records: 'Entries found', collection: 'Campaign', allForms: 'All shapes', search: 'Search the guide' },
 } as const;
 
-export function FieldGuide({ lang, equippedCore, onClose, event }: { lang: Lang; equippedCore: string; onClose: () => void; event: WinterGuideState }) {
+export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose, event }: { lang: Lang; equippedCore: string; initialTab?: Tab; onClose: () => void; event: WinterGuideState }) {
   const x = sectionCopy[lang];
-  const [tab, setTab] = useState<Tab>('bosses');
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [shape, setShape] = useState('all');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState('b_eclipse');
