@@ -183,9 +183,9 @@ function WinterObjectives({ lang, ...goals }: Goals & { lang: Lang }) {
   </div>;
 }
 
-export function WinterMenu({ lang, available, now, choosing, onBack, onStart, dayChanged }: {
+export function WinterMenu({ lang, available, now, choosing, onBack, onStart, onCoop, dayChanged }: {
   lang: Lang; available: boolean; now: number; choosing: boolean;
-  onBack: () => void; onStart: (winter: boolean) => void; dayChanged?: boolean;
+  onBack: () => void; onStart: (winter: boolean) => void; onCoop?: () => void; dayChanged?: boolean;
 }) {
   const x = text[lang];
   const ref = useRef<HTMLDialogElement>(null);
@@ -212,6 +212,7 @@ export function WinterMenu({ lang, available, now, choosing, onBack, onStart, da
     <button type="button" className={button + ' w-full'} onClick={() => onStart(false)}>{x.normal}</button>
     <button type="button" className={button + ' winter-mode-event w-full'} disabled={!available}
       onClick={() => onStart(true)}><span aria-hidden="true">❄ </span>{x.play}</button>
+    {onCoop && <button type="button" className={button + ' w-full'} onClick={onCoop}>{lang === 'ru' ? 'Кооп на двоих · тест' : 'Two-player co-op · test'}</button>}
     {dayChanged && <p role="status" className="sr-only">{x.dayChanged}</p>}
     <button type="button" className="min-h-11 w-full rounded-xl border border-white/15 text-sm hover:bg-white/10" onClick={onBack}>{x.menu}</button>
     </dialog>}

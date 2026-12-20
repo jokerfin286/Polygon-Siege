@@ -1,0 +1,60 @@
+.coop-dialog {
+  color:#e8f4ff;background:#0b1528;border:1px solid #456080;
+  border-radius:20px;box-shadow:0 20px 85px #000b;padding:0;
+  position:fixed;inset:0;margin:auto;width:min(960px,calc(100vw - 28px));
+  max-width:none;max-height:calc(100dvh - 28px);overflow:auto;
+  overscroll-behavior:contain;color-scheme:dark;
+}
+.coop-dialog::backdrop {background:#02071be0;backdrop-filter:blur(5px)}
+.coop-dialog button:focus-visible,.coop-dialog input:focus-visible {outline:2px solid #b1f5ff;outline-offset:3px}
+.coop-shell {display:grid;gap:12px;padding:clamp(10px,2.4vw,25px)}
+.coop-header {display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid #2c435d;padding-bottom:8px}
+.coop-header p {color:#abd7f0;font:700 10px/1.1 monospace;letter-spacing:.18em}
+.coop-header h2 {margin-top:4px;font-size:clamp(18px,3vw,30px);line-height:1.15;font-weight:800}
+.coop-dialog button {min-height:44px;touch-action:manipulation;cursor:pointer}
+.coop-dialog button:disabled {opacity:.55;cursor:not-allowed}
+.coop-close,.coop-dash {border:1px solid #567293;background:#152947;color:#e5faff;border-radius:12px;min-width:44px}
+.coop-close {font-size:25px;line-height:1}
+.coop-lobby {display:grid;gap:12px;margin:0 auto;width:min(100%,450px)}
+.coop-lobby p,.coop-help,.coop-lobby label {color:#bdd0e7;font-size:13px}
+.coop-lobby h3 {font-weight:750}
+.coop-primary,.coop-choices button {border:1px solid #5cc5db;background:#173851;color:#e7fbff;border-radius:9px;padding:8px 13px;font-weight:700}
+.coop-join>div,.coop-share {display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:8px}
+.coop-join label {display:block;margin-bottom:4px}
+.coop-lobby input {min-width:0;width:100%;height:44px;border:1px solid #58758d;background:#090f21;border-radius:8px;padding:7px 10px;color:#e8f5ff;font:700 16px/1 monospace;letter-spacing:.12em}
+.coop-share input {cursor:text}
+.coop-error {border:1px solid #ad506c;background:#3d152a;color:#ffadbe;padding:8px 11px;border-radius:8px;font-size:13px}
+.coop-connection,.coop-stats {display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;color:#b9cee8;font-size:12px}
+.coop-roles {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.coop-role {padding:6px 9px;border:1px solid #2a5975;background:#0a2638;border-radius:9px;color:#b9f4ff;min-width:0}
+.coop-role[data-element=lightning] {border-color:#684a8d;background:#261b42;color:#efdcff}
+.coop-role strong {font-size:13px}
+.coop-role-values {display:flex;justify-content:space-between;gap:3px;font-size:11px}
+.coop-role progress {display:block;width:100%;height:5px;margin-top:3px;accent-color:#7beafe}
+.coop-role[data-element=lightning] progress {accent-color:#cea5ff}
+.coop-stats {color:#f9ddad;font-weight:700}
+.coop-field {position:relative;max-width:min(100%,calc((100dvh - 225px) * 1.6));width:100%;margin-inline:auto}
+.coop-arena {display:block;width:100%;height:auto;aspect-ratio:8/5;border-radius:8px;touch-action:none;user-select:none}
+.coop-dash {position:absolute;right:9px;bottom:9px;background:#102e4cdd;font-size:24px;padding:0 8px}
+.coop-help {text-align:center;line-height:1.2}
+.coop-help span+span {display:none}
+.coop-choices {display:grid;gap:5px;padding:7px 9px;border-radius:10px;background:#222040;border:1px solid #6c579f;font-size:13px}
+.coop-choices>div {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.coop-choices button {font-size:12px;padding-inline:5px;line-height:1.15;overflow-wrap:anywhere}
+.coop-result {position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:10px;text-align:center;background:#02081cdf;border-radius:8px;padding:12px}
+.coop-result strong {font-size:clamp(18px,4vw,36px);color:#ffd69a}
+@media (pointer:coarse) {
+ .coop-help span:first-child {display:none}
+ .coop-help span+span {display:inline}
+}
+@media (max-width:620px) {
+ .coop-dialog {width:calc(100vw - 12px);max-height:calc(100dvh - 12px);border-radius:13px}
+ .coop-shell {gap:7px}
+ .coop-field {max-width:100%}
+}
+@media (max-height:500px) and (orientation:landscape) {
+ .coop-shell {gap:5px}
+ .coop-field {max-width:min(100%,calc(max(160px,100dvh - 183px) * 1.6))}
+ .coop-header {padding-bottom:2px}
+ .coop-header p {display:none}
+}
