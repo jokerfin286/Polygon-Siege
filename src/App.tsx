@@ -994,7 +994,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       {st.phase === 'playing' && !!st.owned.dash && <DashButton onPress={dash} ringRef={dashRing} fillRef={dashFill} />}
 
       {st.phase === 'menu' && !shopOpen && (
-        <StartScreen lang={lang} coreCollection={coreCollection} freeCoreCases={freeCoreCases} onCoreShop={openCoreShop} arsenalHasNews={armoryNews.unread.length > 0}
+        <StartScreen lang={lang} freeCoreCases={freeCoreCases} onCoreShop={openCoreShop} arsenalHasNews={armoryNews.unread.length > 0}
           coreMilestones={coreMilestoneNotice && coreMilestoneNotice.runId === currentRankedRun.current ? coreMilestoneNotice.scores : undefined} best={best} scores={scores} coins={meta.coins} recovered={recovered}
           online={available} signedIn={!!cloud} publicAppearance={publicAppearance} boardRevision={boardRevision} status={rankStatus} worldRecordScore={menuWorldRecord}
           adminControl={adminAccount?.enabled && <button type="button" ref={mainAdminButton} onClick={openAdminMenu}
@@ -1044,7 +1044,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
           nextRun: inGame && !winterRun && adminGame?.adminAllowed === false,
           onChange: enabled => { void changeAdminPreference(enabled); } } : undefined}
         onShake={changeShake} onLang={changeLang} onClose={() => setSettingsOpen(false)} />}
-      {guideOpen && <FieldGuide lang={lang} onClose={closeGuide}
+      {guideOpen && <FieldGuide lang={lang} equippedCore={coreCollection.equipped} onClose={closeGuide}
         event={{ owned: winterOwned, collection: winterCollection, goal: WINTER_CRYSTAL_GOAL, signedIn: !!cloud,
           modifier: shownModifier, now: winterClock, dayChanged, serverOpen: serverWinter?.open }} />}
       {st.phase === 'dead' && (winterRun

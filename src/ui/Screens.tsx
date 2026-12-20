@@ -4,12 +4,11 @@ import { BuildSummary, buildUpgradeDescription, type ReplacementScreenProps } fr
 import { useEffect, type ReactNode } from 'react';
 import { Leaderboard, RankNotice } from './Leaderboard';
 import type { RankStatus } from '../ranking/client';
-import { CAMPAIGN_BOSS_IDS, SHAPES, WEAPONS, SHAPE_ORDER, ENEMIES, TOTAL_TIERS, UPGRADES, shapeVertices, canKeepCore, type UpgDef, type ShapeDef } from '../game/defs';
+import { SHAPES, WEAPONS, TOTAL_TIERS, UPGRADES, shapeVertices, canKeepCore, type UpgDef, type ShapeDef } from '../game/defs';
 import type { PublicState } from '../game/engine';
-import type { CoreCollection } from '../game/cores';
 import type { RunResult, ScoreRow } from '../game/storage';
 import {
-  t, type Lang, shapeName, shapeBlurb, enemyName, weaponName, upgName, upgDesc,
+  t, type Lang, shapeName, weaponName, upgName, upgDesc,
 } from '../i18n';
 
 type OwnedEntry = { def: UpgDef; lv: number };
@@ -72,8 +71,8 @@ function CoreMilestoneNotice({ lang, scores }: { lang: Lang; scores?: readonly n
   </div>;
 }
 
-export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, coreCollection, coreMilestones, freeCoreCases = 0, onCoreShop, arsenalHasNews, onPlay, onShop, onLang, onGuide, onSettings }: {
-  online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; worldRecordScore?: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode; coreCollection?: CoreCollection; coreMilestones?: readonly number[]; freeCoreCases?: number; onCoreShop?: () => void; arsenalHasNews?: boolean;
+export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, coreMilestones, freeCoreCases = 0, onCoreShop, arsenalHasNews, onPlay, onShop, onLang, onGuide, onSettings }: {
+  online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; worldRecordScore?: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode; coreMilestones?: readonly number[]; freeCoreCases?: number; onCoreShop?: () => void; arsenalHasNews?: boolean;
   profile: ReactNode;
   lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
   onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
@@ -162,55 +161,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
         <CoreMilestoneNotice lang={lang} scores={coreMilestones} />
         <QuestText lang={lang} online={online} signedIn={signedIn} boardRevision={boardRevision} />
         <Leaderboard lang={lang} scores={scores} online={online} signedIn={signedIn} publicAppearance={publicAppearance} boardRevision={boardRevision} worldRecordScore={worldRecordScore} />
-        <div className="mt-6 grid gap-4 sm:grid-cols-2">
-          <div className="rounded-2xl border border-white/10 bg-black/25 p-4">
-            <h3 className="font-display text-xs tracking-[0.25em] text-cyan-300/80">{t(lang, 'yourCores')}</h3>
-            <p className="mt-2 text-xs leading-snug text-slate-400">{lang === 'ru' ? 'Выбирай фигуру в Арсенале перед обычным забегом. Новые ядра выпадают из кейса.' : 'Equip a shape in the Armory before a Normal run. Discover new cores in the Core Case.'}</p>
-            <div className="mt-3 space-y-1.5">
-              {SHAPE_ORDER.map((id) => {
-                const s = SHAPES[id];
-                return (
-                  <div key={id} className="flex items-center gap-2.5 rounded-lg bg-white/[0.03] px-2 py-1.5">
-                    <ShapeGlyph id={id} size={22} />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[13px] font-bold leading-tight" style={{ color: s.color }}>{shapeName(lang, id, s.name)}{coreCollection?.equipped === id && <span className="ml-1 text-[10px] text-slate-300">{lang === 'ru' ? '· Выбрано' : '· Equipped'}</span>}</div>
-                      <div className="text-[11px] leading-tight text-slate-400">{shapeBlurb(lang, id, s.blurb)}</div>
-                    </div>
-                    <div className="shrink-0 text-right text-[9.5px] leading-tight text-slate-500">
-                      <div>{t(lang, 'hp')} {s.hp}</div>
-                      <div>{s.speed.toFixed(0)} {t(lang, 'spd')}</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
 
-          <div className="flex flex-col gap-4">
-            <div className="rounded-2xl border border-white/10 bg-black/25 p-4">
-              <h3 className="font-display text-xs tracking-[0.25em] text-rose-300/80">{t(lang, 'theRedSiege')}</h3>
-              <div className="mt-3 grid grid-cols-2 gap-1.5">
-                {Object.values(ENEMIES).slice(0, 8).map((e) => (
-                  <div key={e.id} className="flex items-center gap-2 rounded-lg bg-white/[0.03] px-2 py-1.5">
-                    <ShapeIcon sides={e.sides} color={e.color} size={20} />
-                    <div className="min-w-0">
-                      <div className="truncate text-[11.5px] font-bold leading-tight" style={{ color: e.color }}>{enemyName(lang, e.id, e.name)}</div>
-                      <div className="text-[9.5px] leading-tight text-slate-500">{t(lang, 'atk_' + e.atk)}</div>
-                      <div className="flex items-center gap-0.5 text-[9.5px] font-bold leading-tight text-emerald-400">
-                        <span className="inline-block h-1.5 w-1.5 rotate-45 bg-emerald-400" />
-                        {e.xp} {t(lang, 'xpShort')}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <button onClick={onGuide} className="mt-3 w-full border-t border-white/10 pt-3 text-left text-xs text-rose-200 hover:text-white">
-                {t(lang, 'guideEnemies')} / {t(lang, 'guideBosses')} &gt;
-              </button>
-            </div>
-          </div>
-        </div>
-        <p className="mt-4 text-center text-[11px] text-slate-400">{t(lang, 'footer', { n: CAMPAIGN_BOSS_IDS.length })}</p>
       </div>
     </div>
   );

@@ -1,17 +1,17 @@
 import { buildUpgradeDescription } from './BuildMode';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { CAMPAIGN_BOSS_IDS, ENEMIES, SHAPES, SHAPE_ORDER, UPGRADES, shapeVertices, type EnemyDef, type UpgDef } from '../game/defs';
+import { CAMPAIGN_BOSS_IDS, ENEMIES, SHAPES, SHAPE_ORDER, UPGRADES, shapeVertices, type EnemyDef, type ShapeDef, type UpgDef } from '../game/defs';
 import { paintDistorter } from '../game/distorterArt';
-import { t, enemyName, enemyTactic, shapeName, upgName, upgDesc, type Lang } from '../i18n';
+import { t, enemyName, enemyTactic, shapeBlurb, shapeName, upgName, upgDesc, type Lang } from '../i18n';
 
 import { WinterGuide, type WinterGuideState } from './WinterEvent';
 import './field-guide.css';
 
-const tabs = ['masteries', 'upgrades', 'enemies', 'bosses', 'event'] as const;
+const tabs = ['cores', 'masteries', 'upgrades', 'enemies', 'bosses', 'event'] as const;
 type Tab = typeof tabs[number];
 interface Entry {
   id: string; name: string; desc: string; color: string; sides: number;
-  enemy?: EnemyDef; upgrade?: UpgDef;
+  enemy?: EnemyDef; upgrade?: UpgDef; core?: ShapeDef;
 }
 
 function DistorterPortrait({ large }: { large: boolean }) {
@@ -35,19 +35,20 @@ function Portrait({ entry, large = false }: { entry: Entry; large?: boolean }) {
   if (entry.id === 'distorter') return <DistorterPortrait large={large} />;
   const sides = entry.sides || 16;
   const shape = entry.upgrade?.forShape ?? entry.upgrade?.shape;
-  const points = shapeVertices(50, 50, 27, sides, -Math.PI / 2, shape ? SHAPES[shape].outline : undefined).join(' ');
+  const points = shapeVertices(50, 50, 27, sides, -Math.PI / 2, entry.core?.outline ?? (shape ? SHAPES[shape].outline : undefined)).join(' ');
   const motif = entry.enemy?.motif;
   return (
     <svg aria-hidden="true" viewBox="0 0 100 100" width={large ? 116 : 36} height={large ? 116 : 36} className={large ? 'guide-portrait' : 'shrink-0'}>
       <circle cx="50" cy="50" r="43" fill={entry.color} opacity="0.045" />
       {entry.enemy?.boss && <circle cx="50" cy="50" r="39" fill="none" stroke={entry.color} opacity="0.4" strokeDasharray="4 5" />}
-      <polygon points={points} fill={`${entry.color}18`} stroke={entry.color} strokeWidth="2" />
+      {entry.core?.sides === 0 ? <circle cx="50" cy="50" r="27" fill={`${entry.color}18`} stroke={entry.color} strokeWidth="2" />
+        : <polygon points={points} fill={`${entry.color}18`} stroke={entry.color} strokeWidth="2" />}
       {motif === 'shield' ? <path d="M76 16 A43 43 0 0 1 76 84" stroke={entry.color} strokeWidth="4" fill="none" />
         : motif === 'medic' ? <path d="M50 37 V63 M37 50 H63" stroke={entry.color} strokeWidth="4" />
         : motif === 'eclipse' ? <circle cx="50" cy="50" r="17" fill="#141127" stroke={entry.color} strokeWidth="3" />
         : motif === 'weaver' ? <path d="M35 32 L70 60 L27 50 L70 40 L35 68 L50 25 L50 75 Z" fill="none" stroke={entry.color} strokeWidth="1.8" />
         : motif === 'maw' ? <path d="M20 25 L72 35 L66 42 M20 75 L72 65 L66 58" fill="none" stroke={entry.color} strokeWidth="3" />
-        : <circle cx="50" cy="50" r="8" fill={entry.color} opacity="0.7" />}
+        : !entry.core && <circle cx="50" cy="50" r="8" fill={entry.color} opacity="0.7" />}
       {['prism', 'brood', 'seeker'].includes(motif || '') && [0, 1, 2].map((i) => (
         <circle key={i} cx={50 + Math.cos(i * Math.PI * 2 / 3) * 37} cy={50 + Math.sin(i * Math.PI * 2 / 3) * 37} r="3" fill={entry.color} />
       ))}
@@ -75,11 +76,11 @@ function AimDiagram({ lang }: { lang: Lang }) {
 }
 
 const sectionCopy = {
-  ru: { title: 'Справочник', brand: 'ОСАДА ПОЛИГОНОВ', masteries: 'Мастерство', upgrades: 'Улучшения', enemies: 'Враги', bosses: 'Боссы', event: 'Событие', records: 'Найдено записей', collection: 'Кампания', allForms: 'Все фигуры', search: 'Поиск в справочнике' },
-  en: { title: 'Field Guide', brand: 'POLYGON SIEGE', masteries: 'Mastery', upgrades: 'Upgrades', enemies: 'Enemies', bosses: 'Bosses', event: 'Event', records: 'Entries found', collection: 'Campaign', allForms: 'All shapes', search: 'Search the guide' },
+  ru: { title: 'Справочник', brand: 'ОСАДА ПОЛИГОНОВ', cores: 'Ядра', equipped: 'Выбрано', coreTip: 'Выбирай ядро в Арсенале перед обычным забегом. Новые ядра выпадают из кейсов.', speed: 'Скорость', attack: 'Атака', masteries: 'Мастерство', upgrades: 'Улучшения', enemies: 'Враги', bosses: 'Боссы', event: 'Событие', records: 'Найдено записей', collection: 'Кампания', allForms: 'Все фигуры', search: 'Поиск в справочнике' },
+  en: { title: 'Field Guide', brand: 'POLYGON SIEGE', cores: 'Cores', equipped: 'Equipped', coreTip: 'Equip a core in the Armory before a Normal run. Discover new cores in Core Cases.', speed: 'Speed', attack: 'Attack', masteries: 'Mastery', upgrades: 'Upgrades', enemies: 'Enemies', bosses: 'Bosses', event: 'Event', records: 'Entries found', collection: 'Campaign', allForms: 'All shapes', search: 'Search the guide' },
 } as const;
 
-export function FieldGuide({ lang, onClose, event }: { lang: Lang; onClose: () => void; event: WinterGuideState }) {
+export function FieldGuide({ lang, equippedCore, onClose, event }: { lang: Lang; equippedCore: string; onClose: () => void; event: WinterGuideState }) {
   const x = sectionCopy[lang];
   const [tab, setTab] = useState<Tab>('bosses');
   const [shape, setShape] = useState('all');
@@ -110,6 +111,10 @@ export function FieldGuide({ lang, onClose, event }: { lang: Lang; onClose: () =
       return `${entry.name} ${entry.desc} ${form ? shapeName(lang, form, SHAPES[form].name) : ''}`.toLocaleLowerCase(lang).includes(search);
     };
     if (tab === 'event') return [];
+    if (tab === 'cores') return SHAPE_ORDER.map(id => {
+      const core = SHAPES[id];
+      return { id, core, name: shapeName(lang, id, core.name), desc: shapeBlurb(lang, id, core.blurb), color: core.color, sides: core.sides };
+    }).filter(matches);
     if (tab === 'enemies' || tab === 'bosses') {
       const roster = tab === 'bosses' ? CAMPAIGN_BOSS_IDS.map(id => ENEMIES[id])
         : Object.values(ENEMIES).filter(e => !e.boss && e.id !== 'distorter_node');
@@ -133,14 +138,14 @@ export function FieldGuide({ lang, onClose, event }: { lang: Lang; onClose: () =
   const requirement = active?.upgrade?.req ? UPGRADES.find((u) => u.id === active.upgrade!.req) : undefined;
   const activeShape = active?.upgrade?.forShape;
   const activeShapeName = activeShape ? shapeName(lang, activeShape, SHAPES[activeShape].name) : x.allForms;
-  const portraitGrid = tab !== 'upgrades';
+  const portraitGrid = tab !== 'upgrades' && tab !== 'cores';
 
   function activate(next: Tab) {
     if (tab === next) return;
     setTab(next);
     setQuery('');
     setShape('all');
-    setSelected(next === 'bosses' ? 'b_eclipse' : '');
+    setSelected(next === 'bosses' ? 'b_eclipse' : next === 'cores' ? equippedCore : '');
   }
 
   function keyboard(event: KeyboardEvent<HTMLButtonElement>, current: Tab) {
@@ -205,10 +210,10 @@ export function FieldGuide({ lang, onClose, event }: { lang: Lang; onClose: () =
             <div ref={list} className="ps-guide-list scroll-thin" data-portraits={portraitGrid}>
               {tab === 'bosses' && entries.length > 0 && <p className="ps-guide-list-label">{x.collection}</p>}
               {entries.map(entry => <button type="button" key={entry.id} onClick={() => setSelected(entry.id)}
-                aria-pressed={active?.id === entry.id} aria-label={entry.name} title={entry.name}>
+                aria-pressed={active?.id === entry.id} aria-label={entry.core && entry.id === equippedCore ? entry.name + ' · ' + x.equipped : entry.name} title={entry.name}>
                 {entry.upgrade && !entry.upgrade.forShape ? <span className="ps-guide-list-icon" aria-hidden="true">{entry.upgrade.icon}</span>
                   : <Portrait entry={entry} />}
-                {!portraitGrid && <strong>{entry.name}</strong>}
+                {!portraitGrid && <strong>{entry.name}{entry.core && entry.id === equippedCore && <small className="ps-guide-equipped">{x.equipped}</small>}</strong>}
               </button>)}
               {!entries.length && <p className="ps-guide-list-label">{t(lang, 'guideNone')}</p>}
             </div>
@@ -217,7 +222,10 @@ export function FieldGuide({ lang, onClose, event }: { lang: Lang; onClose: () =
               <div className="ps-guide-stage">
                 {active.upgrade && !active.upgrade.forShape ? <span aria-hidden="true">{active.upgrade.icon}</span> : <Portrait entry={active} large />}
               </div>
-              {active.enemy ? <dl className="ps-guide-stats">
+              {active.core ? <dl className="ps-guide-stats" data-core-stats>
+                <div><dt>{t(lang, 'guideBaseHp')}</dt><dd>{active.core.hp}</dd></div>
+                <div><dt>{x.speed}</dt><dd>{active.core.speed.toFixed(0)}</dd></div>
+              </dl> : active.enemy ? <dl className="ps-guide-stats">
                 <div><dt>{t(lang, 'guideBaseHp')}</dt><dd>{active.enemy.hp}</dd></div>
                 <div><dt>{t(lang, 'guideDamage')}</dt><dd>{active.enemy.dmg}</dd></div>
                 <div><dt>{t(lang, 'xpShort')}</dt><dd>{active.enemy.xp}</dd></div>
@@ -226,11 +234,12 @@ export function FieldGuide({ lang, onClose, event }: { lang: Lang; onClose: () =
                 <div><dt>{t(lang, 'shape')}</dt><dd>{activeShapeName}</dd></div>
                 <div><dt>{lang === 'ru' ? 'Редкость' : 'Rarity'}</dt><dd>{t(lang, 'rarity_' + active.upgrade.rarity)}</dd></div>
               </dl>}
-              <strong className="ps-guide-context">{active.enemy ? active.enemy.boss ? t(lang, 'guideBossRule')
+              {active.enemy && <p>{x.attack}: {t(lang, 'atk_' + active.enemy.atk)}</p>}
+              <strong className="ps-guide-context">{active.core ? x.coreTip : active.enemy ? active.enemy.boss ? t(lang, 'guideBossRule')
                 : t(lang, 'guideAppear', { n: active.enemy.spawnAfter })
                 : requirement ? `${t(lang, 'guideRequirements')}: ${upgName(lang, requirement.id, requirement.name)}`
                 : t(lang, activeShape ? 'guideShapeOnly' : 'guideEveryShape')}</strong>
-              {tab === 'bosses' && <p className="ps-guide-context">{t(lang, 'guideCampaignRoster', { n: CAMPAIGN_BOSS_IDS.length })}</p>}
+              {tab === 'bosses' && <p className="ps-guide-context">{t(lang, 'guideEndless', { n: CAMPAIGN_BOSS_IDS.length })}</p>}
               {active.id === 'distorter' && <p className="text-xs text-slate-400">{t(lang, 'guideDistorterDiagram')}</p>}
               <p>{active.id === 'mine' ? buildUpgradeDescription(lang, active.id, active.desc) : active.desc}</p>
               {active.id === 'mine' && <p className="ps-guide-context">{lang === 'ru' ? 'В «Новогодней осаде» интервал не меняется: 0,70 с.' : 'In New Year Siege, the interval stays at 0.70 s.'}</p>}

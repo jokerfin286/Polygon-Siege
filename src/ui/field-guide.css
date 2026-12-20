@@ -55,7 +55,7 @@
 .ps-guide-tabs {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(5,minmax(max-content,1fr));
+  grid-template-columns: repeat(6,minmax(max-content,1fr));
   border-block: 1px solid #244359;
   padding-top: 8px;
   overflow-x: auto;
@@ -209,8 +209,9 @@
 }
 @media (max-width: 430px) { .ps-guide-head small { display:none; } .ps-guide-head small + button { margin-inline-start:auto; } }
 @media (max-width: 430px) { .ps-guide-tabs button { padding-inline: 5px; } }
-@media (max-width: 365px) {
-  .ps-guide-tabs { grid-template-columns: repeat(6,minmax(0,1fr)); }
-  .ps-guide-tabs button { grid-column: span 2; }
-  .ps-guide-tabs button:nth-last-child(-n + 2) { grid-column: span 3; }
+@media (max-width: 540px) {
+  .ps-guide-tabs { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .ps-guide-tabs button { padding-inline: 3px; }
 }
+.ps-guide-stats[data-core-stats] { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.ps-guide-equipped { display: block; color: #a0eee5; font-size: .73rem; font-weight: 500; }

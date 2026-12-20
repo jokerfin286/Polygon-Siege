@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { accountSite } from '../account/migration';
 import type { Lang } from '../i18n';
+import './quest-text.css';
 
 type Copy = { ru: string; en: string };
 type Quest = { id: string; objective: Copy; target: number; progress: number; completed: boolean; unit?: 'seconds' };
@@ -147,11 +148,11 @@ function amount(value: number, quest: Quest, lang: Lang) {
 }
 
 function QuestLines({ quests, lang }: { quests: Quest[]; lang: Lang }) {
-  return <ul className="space-y-1">
-    {quests.map(quest => <li key={quest.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3">
-      <span className="break-words text-slate-300">{quest.objective[lang]}</span>
-      <span className="whitespace-nowrap text-right tabular-nums text-cyan-100/90">
-        {quest.completed && <><span aria-hidden="true">✓ </span><span className="sr-only">{copy[lang].done}: </span></>}
+  return <ul className="quest-lines">
+    {quests.map(quest => <li key={quest.id} className="quest-line" data-complete={quest.completed}>
+      <span className="quest-objective">{quest.objective[lang]}</span>
+      <span className="quest-count">
+        {quest.completed && <><span aria-hidden="true">✓&nbsp; </span><span className="sr-only">{copy[lang].done}: </span></>}
         {amount(quest.progress, quest, lang)} / {amount(quest.target, quest, lang)}
       </span>
     </li>)}
@@ -173,23 +174,34 @@ export function QuestText({ lang, online, signedIn, boardRevision }: {
   const world = data?.world.quest;
   const incomplete = network === 'offline' || network === 'unavailable';
 
-  return <section aria-label={c.title} data-quest-text className="mx-auto my-2 w-full min-w-0 max-w-lg border-t border-white/10 pt-2 text-left text-xs leading-relaxed">
-    {!online ? <a href={accountSite} className="text-cyan-200 underline underline-offset-2">{c.onlineLink}</a> : <>
-      <h3 className="font-semibold text-slate-100">{c.title}</h3>
-      {!data && <p className="mt-1 text-slate-400">{incomplete ? c.unavailable : c.loading}</p>}
+  return <section aria-label={c.title} data-quest-text className="quest-text">
+    {!online ? <a href={accountSite} className="quest-online">{c.onlineLink}</a> : <>
+      <h2 className="quest-title">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.25" aria-hidden="true">
+          <path d="M8 1.75 14.25 8 8 14.25 1.75 8 8 1.75Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/>
+        </svg>
+        {c.title}
+      </h2>
+      {!data && <p className="quest-note">{incomplete ? c.unavailable : c.loading}</p>}
       {personal && <>
-        <h4 className="mt-1.5 font-semibold text-slate-400">{c.daily}</h4>
-        <QuestLines quests={personal.daily.quests} lang={lang} />
-        <h4 className="mt-1.5 font-semibold text-slate-400">{c.weekly}</h4>
-        <QuestLines quests={personal.weekly.quests} lang={lang} />
+        <div className="quest-group">
+          <h3>{c.daily}</h3>
+          <QuestLines quests={personal.daily.quests} lang={lang} />
+        </div>
+        <div className="quest-group">
+          <h3>{c.weekly}</h3>
+          <QuestLines quests={personal.weekly.quests} lang={lang} />
+        </div>
       </>}
-      {world && <>
-        <h4 className="mt-1.5 font-semibold text-slate-400">{c.world}</h4>
-        <QuestLines quests={[world]} lang={lang} />
-        {data.world.nextAt !== null && <p className="mt-1 text-slate-400">{c.next} {nextDate(data.world.nextAt, lang)}</p>}
-      </>}
-      {data && incomplete && <p className="mt-1 text-slate-400">{c.stale}</p>}
-      {data && !personal && <p className="mt-1 text-slate-400">{c.signedOut}</p>}
+      {world && <div className="quest-group">
+        <h3>{c.world}</h3>
+        <div className="min-w-0">
+          <QuestLines quests={[world]} lang={lang} />
+          {data.world.nextAt !== null && <p className="quest-note">{c.next} {nextDate(data.world.nextAt, lang)}</p>}
+        </div>
+      </div>}
+      {data && incomplete && <p className="quest-note">{c.stale}</p>}
+      {data && !personal && <p className="quest-note">{c.signedOut}</p>}
     </>}
   </section>;
 }
