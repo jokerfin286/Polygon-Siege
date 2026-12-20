@@ -1,4 +1,4 @@
-import { QuestGlyph } from './QuestBoard';
+import { QuestText } from './QuestText';
 import { offeredElementalPair } from '../game/elementalPairs';
 import { BuildSummary, buildUpgradeDescription, type ReplacementScreenProps } from './BuildMode';
 import { useEffect, type ReactNode } from 'react';
@@ -72,11 +72,11 @@ function CoreMilestoneNotice({ lang, scores }: { lang: Lang; scores?: readonly n
   </div>;
 }
 
-export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, coreCollection, coreMilestones, freeCoreCases = 0, onCoreShop, arsenalHasNews, onPlay, onShop, onLang, onGuide, onQuests, onSettings }: {
+export function StartScreen({ lang, best, scores, coins, recovered, profile, online, signedIn, publicAppearance, boardRevision, worldRecordScore, status, eventCard, menuDecor, adminControl, coreCollection, coreMilestones, freeCoreCases = 0, onCoreShop, arsenalHasNews, onPlay, onShop, onLang, onGuide, onSettings }: {
   online: boolean; signedIn: boolean; publicAppearance: string; boardRevision: number; worldRecordScore?: number; status: RankStatus | null; eventCard?: ReactNode; menuDecor?: ReactNode; adminControl?: ReactNode; coreCollection?: CoreCollection; coreMilestones?: readonly number[]; freeCoreCases?: number; onCoreShop?: () => void; arsenalHasNews?: boolean;
   profile: ReactNode;
   lang: Lang; best: number; scores: ScoreRow[]; coins: number; recovered: RunResult | null;
-  onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onQuests: () => void; onSettings: () => void;
+  onPlay: () => void; onShop: () => void; onLang: (l: Lang) => void; onGuide: () => void; onSettings: () => void;
 }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -143,9 +143,6 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
           <div className="flex flex-wrap justify-center gap-2">
             {profile}
             {adminControl}
-            <button type="button" onClick={onQuests} aria-haspopup="dialog" className="min-h-11 rounded-xl border border-emerald-300/30 bg-emerald-300/5 px-4 py-2.5 font-display text-[11px] tracking-wider text-emerald-100 hover:bg-emerald-300/10">
-              <span className="quest-menu-label"><QuestGlyph />{lang === 'ru' ? 'Квесты' : 'Quests'}</span>
-            </button>
             <button onClick={onGuide} className="rounded-xl border border-cyan-300/25 bg-cyan-300/5 px-4 py-2.5 font-display text-[11px] tracking-wider text-cyan-200 hover:bg-cyan-300/10">
               {t(lang, 'fieldGuide')}
             </button>
@@ -163,6 +160,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
 
         {status !== 'worldRecord' && <RankNotice lang={lang} status={status} />}
         <CoreMilestoneNotice lang={lang} scores={coreMilestones} />
+        <QuestText lang={lang} online={online} signedIn={signedIn} boardRevision={boardRevision} />
         <Leaderboard lang={lang} scores={scores} online={online} signedIn={signedIn} publicAppearance={publicAppearance} boardRevision={boardRevision} worldRecordScore={worldRecordScore} />
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <div className="rounded-2xl border border-white/10 bg-black/25 p-4">

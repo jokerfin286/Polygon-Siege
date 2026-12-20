@@ -22,6 +22,7 @@ test('catalog has 450 uniquely identified bilingual quests with positive targets
       for (const lang of ['ru','en']) {
         assert.ok(q.title[lang].length>5 && q.description[lang].length>35,q.id);
         assert.doesNotMatch(q.description[lang],/undefined|NaN/);
+        assert.ok(q.objective[lang].length > 8 && q.objective[lang].length <= q.description[lang].length,q.id);
       }
       for(const [key,value] of Object.entries(q.rule??{})){
         assert.ok(allowedRule.includes(key),q.id);

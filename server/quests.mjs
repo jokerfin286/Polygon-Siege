@@ -25,8 +25,8 @@ function contribution(quest, outcome, stats) {
   return (quest.metric === 'runs' ? duration : value) >= (rule?.minimum ?? 0) ? Math.min(value, quest.target) : 0;
 }
 const card = (quest, progress = 0) => {
-  const { id, title, description, target } = quest;
-  return { id, title, description, target, progress, completed: progress >= target };
+  const { id, title, description, objective, metric, target } = quest;
+  return { id, title, description, objective, ...(metric === 'duration' ? { unit: 'seconds' } : {}), target, progress, completed: progress >= target };
 };
 
 export function quests(db, clock = Date.now, {

@@ -109,11 +109,11 @@ function qualificationRules(metric, chapter, variant, existing, weekly = false) 
   if (!Object.keys(paired).length) return existing;
   return { ...existing, ...paired };
 }
-function describe(metric, target, rule, tip) {
+function describe(metric, target, rule) {
   return Object.fromEntries(['ru','en'].map((lang, i) => {
     const qty = metric === 'duration' ? time(target, lang) : number(target, lang);
     const single = rule?.single || metric === 'combo' || metric === 'level';
-    let qualification = single ? (i ? ' in a single run' : ' за один забег') : (i ? ' across verified runs' : ' суммарно за подтверждённые забеги');
+    let qualification = single ? (i ? ' in a single run' : ' за один забег') : (metric === 'runs' ? '' : (i ? ' in total' : ' суммарно'));
     if (rule?.minimum) {
       if (metric === 'runs') {
         qualification = i ? ' lasting at least ' + time(rule.minimum, lang) + ' each' : ' длительностью не меньше ' + time(rule.minimum, lang) + ' каждый';
@@ -127,7 +127,10 @@ function describe(metric, target, rule, tip) {
       (key==='minDuration'?time(rule[key],lang):number(rule[key],lang)) + ' (' + qualificationLabels[key][lang] + ')');
     const filterSentence = filters.length ? (i ? ' Each qualifying run must meet all of these: ' : ' В каждом зачётном забеге выполни все условия: ') + filters.join(' · ') + '.' : '';
     const bossRule = metric === 'bosses' ? (i ? ' Each boss type counts once per run.' : ' Каждый тип босса считается один раз за забег.') : '';
-    return [lang, actions[metric][i](qty) + qualification + '.' + filterSentence + bossRule + ' ' + tip[lang]];
+    const action = metric === 'runs' && i === 0
+      ? 'Заверши ' + qty + (target === 1 ? ' забег' : target < 5 ? ' забега' : ' забегов')
+      : actions[metric][i](qty);
+    return [lang, action + qualification + '.' + filterSentence + bossRule];
   }));
 }
 const heading = (head, place, annotation) => Object.fromEntries(['ru','en'].map(lang =>
@@ -135,7 +138,9 @@ const heading = (head, place, annotation) => Object.fromEntries(['ru','en'].map(
 function personal(id, metric, target, title, tipIndex, rule, vignette) {
   const tip = tips[metric][tipIndex % tips[metric].length];
   const advice = vignette ? bi(tip.ru + ' ' + vignette.ru, tip.en + ' ' + vignette.en) : tip;
-  return make(id, metric, target, title, describe(metric,target,rule,advice), rule);
+  const objective = describe(metric, target, rule);
+  const description = bi(objective.ru + ' ' + advice.ru, objective.en + ' ' + advice.en);
+  return { ...make(id, metric, target, title, description, rule), objective };
 }
 function dailyObjective(index, column) {
   // Interleave objectives across days so arena-entry quests and mastery quests do not bunch together.
@@ -244,6 +249,7 @@ export const WORLD_QUESTS = Object.freeze(worldCampaigns.flatMap(([arc, quests],
       worldFinishes[metric].ru + ': ' + goal('ru') + (metric === 'score' ? ' очков' : '') + (rule ? ' длительностью не меньше 1 мин 30 с каждый' : '') + '. Вклад игроков складывается.' + (metric === 'bosses' ? ' Каждый тип босса считается один раз за забег.' : ''),
       worldFinishes[metric].en + ': ' + goal('en') + (metric === 'score' ? ' points' : '') + (rule ? ' lasting at least 1 min 30 sec each' : '') + '. Player contributions add up.' + (metric === 'bosses' ? ' Each boss type counts once per run.' : ''),
     );
-    return make('world-' + (chapter * 5 + slot + 1), metric, target, title, description, rule);
+    const objective = bi(description.ru.replace(' Вклад игроков складывается.', ''), description.en.replace(' Player contributions add up.', ''));
+    return { ...make('world-' + (chapter * 5 + slot + 1), metric, target, title, description, rule), objective };
   }),
 ));
