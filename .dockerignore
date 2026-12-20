@@ -4,6 +4,7 @@
 !vite.config.ts
 !tsconfig.json
 !index.html
+!preview-server.mjs
 !server/
 !src/
 !public/
