@@ -32,9 +32,7 @@ function worldTransform(g: Game, ctx: CanvasRenderingContext2D) {
   ctx.setTransform(s, 0, 0, s, (g.fx.shakeX - g.camX * g.viewScale) * g.dpr, (g.fx.shakeY - g.camY * g.viewScale) * g.dpr);
 }
 
-type CoopRenderOptions = { partner: Game; localSeat: 0 | 1; down: boolean; partnerDown: boolean };
-
-export function render(g: Game, tNow: number, coop?: CoopRenderOptions) {
+export function render(g: Game, tNow: number) {
   const ctx = g.ctx;
   const W = g.W, H = g.H;
   const th = g.theme;
@@ -70,7 +68,6 @@ export function render(g: Game, tNow: number, coop?: CoopRenderOptions) {
   // ---- world (camera space) ----
   worldTransform(g, ctx);
   drawAuroraTrail(g, ctx);
-  if (coop) drawAuroraTrail(coop.partner, ctx);
   ctx.globalCompositeOperation = 'lighter';
   drawPickups(g, ctx);
   if (g.buildTokenDrop) {
@@ -88,10 +85,7 @@ export function render(g: Game, tNow: number, coop?: CoopRenderOptions) {
   drawEBullets(g, ctx);
   drawHelpers(g, ctx);
   drawOrbitals(g, ctx);
-  if (coop) {
-    drawCoopPilot(coop.partner, ctx, tNow, coop.localSeat === 0 ? 1 : 0, coop.partnerDown, false);
-    drawCoopPilot(g, ctx, tNow, coop.localSeat, coop.down, true);
-  } else drawPlayer(g, ctx, tNow);
+  drawPlayer(g, ctx, tNow);
   drawProjs(g, ctx);
   drawBeams(g, ctx);
   drawParticles(g, ctx);
@@ -1370,45 +1364,6 @@ function drawPlayer(g: Game, ctx: CanvasRenderingContext2D, t: number) {
     ctx.beginPath(); ctx.arc(g.px, g.py, r + 15, 0, 6.2832); ctx.stroke();
     ctx.globalAlpha = 1;
   }
-}
-
-function drawCoopPilot(g: Game, ctx: CanvasRenderingContext2D, t: number, seat: 0 | 1, down: boolean, local: boolean) {
-  const size = SHAPES[g.shapeId].size;
-  if (!down) drawPlayer(g, ctx, t);
-  ctx.save();
-  const badgeColor = seat === 0 ? '#99f3ff' : '#ddc6ff';
-  const position = size + 22;
-  const text = down ? (g.lang === 'ru' ? 'ПОВЕРЖЕН' : 'DOWN') : local
-    ? (g.lang === 'ru' ? 'ВЫ' : 'YOU')
-    : (g.lang === 'ru' ? 'СОЮЗНИК' : 'ALLY');
-  const label = `${seat + 1} · ${text}`;
-  if (down) {
-    ctx.strokeStyle = badgeColor;
-    ctx.globalAlpha = .58;
-    ctx.setLineDash([4, 5]);
-    ctx.lineWidth = 2;
-    corePath(ctx, SHAPES[g.shapeId], g.px, g.py, size, -Math.PI / 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.globalAlpha = 1;
-  }
-  ctx.font = `800 12px ${FONT}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const width = ctx.measureText(label).width + 13;
-  ctx.fillStyle = '#071021db';
-  roundRect(ctx, g.px - width / 2, g.py - position - 11, width, 18, 5);
-  ctx.fill();
-  ctx.fillStyle = badgeColor;
-  ctx.fillText(label, g.px, g.py - position - 2);
-  if (!down && !local) {
-    const w = 36;
-    ctx.fillStyle = '#060b19dd';
-    ctx.fillRect(g.px - w / 2, g.py - position + 8, w, 4);
-    ctx.fillStyle = badgeColor;
-    ctx.fillRect(g.px - w / 2, g.py - position + 8, w * Math.min(1, g.hp / g.maxHp), 4);
-  }
-  ctx.restore();
 }
 
 function drawParticles(g: Game, ctx: CanvasRenderingContext2D) {

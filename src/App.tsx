@@ -26,7 +26,6 @@ import { readWinterDaily, startWinter, WinterClaims, type WinterDaily, type Wint
 import { ShopModal } from './ui/Shop';
 import { useArmoryNews } from './ui/armory-news';
 import { FieldGuide } from './ui/FieldGuide';
-import { Coop } from './ui/Coop';
 import { Settings } from './ui/Settings';
 import { enemyName, loadLang, saveLang, t, type Lang } from './i18n';
 import { api, codeOf } from './account/api';
@@ -58,8 +57,6 @@ const idle = () => () => {};
 const noAccountMeta = () => null;
 
 const available = typeof document !== 'undefined' && document.documentElement.dataset.accounts === 'enabled';
-
-const coopEnabled = available && document.documentElement.dataset.coop === 'enabled';
 
 export default function App() {
   const [cloud, setCloud] = useState<CloudSave | null>(null);
@@ -142,8 +139,6 @@ function GameShell({ cloud, onSwitch, unreachable }: {
 
   const [st, setSt] = useState<PublicState>(INITIAL);
   const [choosingMode, setChoosingMode] = useState(false);
-  const [coopOpen, setCoopOpen] = useState(false);
-  const [returnToCoop, setReturnToCoop] = useState(false);
   const [winterRun, setWinterRun] = useState(false);
   const [winterWon, setWinterWon] = useState(false);
   const [winterClaim, setWinterClaim] = useState<WinterNotice | null>(null);
@@ -210,7 +205,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [guideOpen, setGuideOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const overlayRef = useRef(false);
-  overlayRef.current = buildOpen || adminOpen || adminMenuOpen || choosingMode || coopOpen || shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
+  overlayRef.current = buildOpen || adminOpen || adminMenuOpen || choosingMode || shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
   const [lang, setLang] = useState<Lang>(() => loadLang());
   const metaRef = useRef<Meta>(meta);
   metaRef.current = meta;
@@ -594,10 +589,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (document.hidden) g.pause();
   }, [cloud, winterAvailable, shownDay, shownModifier]);
   const chooseMode = useCallback(() => {
-    if (!overlayRef.current) {
-      setReturnToCoop(false);
-      setChoosingMode(true);
-    }
+    if (!overlayRef.current) setChoosingMode(true);
   }, []);
   const play = useCallback(() => {
     if (!overlayRef.current) void launch();
@@ -1011,8 +1003,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
             {lang === 'ru' ? 'Админ' : 'Admin'}
           </button>}
           menuDecor={<WinterMenuDecor active={winterAvailable} lowGraphics={!shakeEnabled} />}
-          eventCard={<WinterMenu lang={lang} now={winterClock} available={winterAvailable} choosing={choosingMode && !coopOpen} dayChanged={dayChanged}
-            onCoop={coopEnabled ? () => setCoopOpen(true) : undefined} focusCoop={returnToCoop}
+          eventCard={<WinterMenu lang={lang} now={winterClock} available={winterAvailable} choosing={choosingMode} dayChanged={dayChanged}
             onBack={() => setChoosingMode(false)}
             onStart={winter => { setChoosingMode(false); void launch(winter); }} />}
           profile={<>
@@ -1030,7 +1021,6 @@ function GameShell({ cloud, onSwitch, unreachable }: {
           </>}
           onPlay={chooseMode} onShop={openShop} onLang={changeLang} onGuide={openGuide} onSettings={openSettings} />
       )}
-      {coopOpen && st.phase === 'menu' && <Coop lang={lang} core={coreCollection.equipped} onClose={() => { setReturnToCoop(true); setCoopOpen(false); }} />}
       {accountOpen && <AccountDialog lang={lang} cloud={cloud} available={available}
         guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onProfileChange={updateMeta} onClose={() => setAccountOpen(false)} />}
       {st.phase === 'menu' && shopOpen && (

@@ -170,68 +170,6 @@ export class Game {
   private runId = '';
   private seed: number | null = null;
   rankedMove: [number, number] | null = null;
-  private coop?: { owner: Game; pilots: readonly [Game, Game]; freezeOwner: WeakMap<Enemy, Game>; combos: number };
-
-  static linkCoop(a: Game, b: Game) {
-    if (a === b || a.coop || b.coop || a.winterMode || b.winterMode || !a.stats || !b.stats) {
-      throw new Error('Co-op requires two fresh ordinary games');
-    }
-    const coop = { owner: a, pilots: [a, b] as const, freezeOwner: new WeakMap<Enemy, Game>(), combos: 0 };
-    a.coop = b.coop = coop;
-    b.worldW = a.worldW; b.worldH = a.worldH;
-    a.px -= 55; b.px = a.px + 110; b.py = a.py;
-    b.enemies = a.enemies; b.ebullets = a.ebullets; b.hazards = a.hazards; b.pickups = a.pickups;
-    b.defeatedBosses = a.defeatedBosses;
-  }
-
-  get coopComboCount() { return this.coop?.combos ?? 0; }
-
-  static stepCoop(a: Game, b: Game, dt: number) {
-    if (!a.coop || a.coop.owner !== a || b.coop !== a.coop) throw new Error('Co-op games must be linked');
-    if (!Number.isFinite(dt) || dt <= 0 || !a.coop.pilots.some(p => p.phase === 'playing') ||
-        a.coop.pilots.some(p => p.phase !== 'playing' && p.phase !== 'dead')) return;
-    dt = Math.min(dt, .05);
-    for (const p of a.coop.pilots) {
-      if (p.phase !== 'playing') continue;
-      p.advanceClock(dt);
-      p.updatePlayer(dt);
-    }
-    if (a.phase === 'dead') a.elapsed = b.elapsed;
-    if (b.phase === 'dead') b.elapsed = a.elapsed;
-    a.spawnDirector(dt);
-    a.updateEnemies(dt);
-    a.updateHazards(dt);
-    for (const p of a.coop.pilots) if (p.phase === 'playing') p.updateProjs(dt);
-    a.updateEBullets(dt);
-    a.updateBuildTokenDrop();
-    a.updatePickups(dt);
-    for (const p of a.coop.pilots) {
-      if (p.phase === 'playing') p.updatePlayerCombat(dt);
-      p.fx.update(dt);
-    }
-    if (!a.victory && !b.victory && a.bossesCleared === BOSS_IDS.length) {
-      for (const p of a.coop.pilots) {
-        if (p.phase === 'dead') continue;
-        p.clearCampaign();
-        p.continueEndless();
-      }
-      a.victory = b.victory = a.endless = b.endless = true;
-      a.bossT = a.elapsed + 60;
-    }
-  }
-
-  private livingCoopPilots(fallback = true): readonly Game[] {
-    return this.coop ? this.coop.pilots.filter(p => p.hp > 0 && p.phase !== 'dead') : fallback ? [this] : [];
-  }
-
-  private worldPilot(x: number, y: number) {
-    if (!this.coop) return this;
-    const [a, b] = this.coop.pilots;
-    if (b.hp <= 0 || b.phase === 'dead') return a;
-    if (a.hp <= 0 || a.phase === 'dead') return b;
-    return (x - b.px) ** 2 + (y - b.py) ** 2 < (x - a.px) ** 2 + (y - a.py) ** 2 ? b : a;
-  }
-
 
   // Only gameplay consumes this per-run stream. Sound, stars and particles
   // use their own randomness and are not required to reproduce a result.
@@ -1028,7 +966,7 @@ export class Game {
     }
   }
 
-  private advanceClock(dt: number) {
+  private update(dt: number) {
     this.effectBudget = 192;
     this.elapsed += dt;
     const newWave = Math.floor(this.elapsed / 30) + 1;
@@ -1044,10 +982,6 @@ export class Game {
     }
     if (this.bannerT > 0) this.bannerT -= dt;
 
-  }
-
-  private update(dt: number) {
-    this.advanceClock(dt);
     this.updatePlayer(dt);
     if (this.phase !== 'playing') return;
     this.spawnDirector(dt);
@@ -1063,16 +997,12 @@ export class Game {
     else if (this.buildTokenDrop) this.updateBuildTokenDrop();
     this.updatePickups(dt);
     if (this.phase !== 'playing') { this.updateCamera(dt); return; }
-    this.updatePlayerCombat(dt);
-  }
-
-  private updatePlayerCombat(dt: number) {
     this.updateOrbitals(dt);
     this.updateHelpers(dt);
     this.updateMines(dt);
     this.updateWeapons(dt);
     if (this.phase === 'playing' && this.toxicClouds.length) this.updateToxicClouds();
-    if (!this.coop && this.phase === 'playing' && this.beaconRules) this.updateCursedBeacon();
+    if (this.phase === 'playing' && this.beaconRules) this.updateCursedBeacon();
     this.updateCamera(dt);
 
     // combo decay
@@ -1334,7 +1264,7 @@ export class Game {
 
   // A checkpoint never pays out while the run is still in progress.
   checkpoint() {
-    if (this.coop || this.usedAdminTest || this.winterMode || !this.victory || this.phase === 'menu' || this.phase === 'dead') return;
+    if (this.usedAdminTest || this.winterMode || !this.victory || this.phase === 'menu' || this.phase === 'dead') return;
     this.checkpointTimer = 0;
     this.checkpointScore = this.score;
     const saved = this.onCheckpoint(this.result());
@@ -1344,7 +1274,6 @@ export class Game {
   private finishRun(died: boolean) {
     if (this.phase === 'dead' || this.phase === 'menu') return;
     this.phase = 'dead';
-    if (this.coop) { this.push(); return; }
     const result = this.result();
     this.coinsEarned = this.winterMode ? 0 : result.coins;
     if (!this.usedAdminTest && this.victory) this.onCheckpoint(result);
@@ -1495,18 +1424,16 @@ export class Game {
       } else if (w.kind === 'chain') {
         const visited = new Set<number>();
         let fx = ox, fy = oy;
-        let frozenArc = false, coopArc = false;
+        let frozenArc = false;
         const jumps = Math.min(9, w.count + Math.floor(st.multi * 0.5) + st.heptagonRelay);
         for (let j = 0; j < jumps; j++) {
           const next = this.nearestNotIn(fx, fy, (j === 0 ? 580 : 260) * st.chainRange * (frozenArc ? FROZEN_JUMP_MULTIPLIER : 1), visited);
           if (!next) break;
           const nx = next.x, ny = next.y;
           visited.add(next.id);
-          if (coopArc && this.coop) this.coop.combos++;
-          this.fx.lightning(fx, fy, nx, ny, coopArc ? '#9ceaff' : col);
+          this.fx.lightning(fx, fy, nx, ny, col);
           this.damageEnemy(next, dmgBase * this.math.pow(0.88, j), false, 0, 0, j === 0 ? 0 : 1);
-          coopArc = this.coopFreeze(next);
-        frozenArc = this.canExtendFrozenJump(next.frozen, next);
+          frozenArc = this.canExtendFrozenJump(next.frozen);
           fx = nx; fy = ny;
         }
       } else if (w.kind === 'nova') {
@@ -1680,13 +1607,13 @@ export class Game {
   }
 
   private updateEBullets(dt: number) {
+    const wake = this.dashT > 0 && this.stats!.dashWake ? this.dashWakeRadius() : 0;
     for (let i = 0; i < this.ebullets.length; i++) {
       const b = this.ebullets[i];
       if (!b.active) continue;
       b.life -= dt;
       if (b.kind === 2 && b.life > 3.2) {
-        const pilot = this.worldPilot(b.x, b.y);
-        const desired = this.math.atan2(pilot.py - b.y, pilot.px - b.x);
+        const desired = this.math.atan2(this.py - b.y, this.px - b.x);
         const current = this.math.atan2(b.vy, b.vx);
         const delta = this.math.atan2(this.math.sin(desired - current), this.math.cos(desired - current));
         const angle = current + clamp(delta, -dt * 0.85, dt * 0.85);
@@ -1697,22 +1624,18 @@ export class Game {
       b.x += b.vx * dt; b.y += b.vy * dt;
       b.rot += dt * 6;
       if (b.life <= 0 || b.x < -40 || b.x > this.worldW + 40 || b.y < -40 || b.y > this.worldH + 40) { b.active = false; continue; }
-      for (const pilot of this.livingCoopPilots()) {
-        const wake = pilot.dashT > 0 && pilot.stats!.dashWake ? pilot.dashWakeRadius() : 0;
-        if (wake && segmentDistanceSq(pilot.px, pilot.py, oldX, oldY, b.x, b.y) <= wake * wake) {
-          b.active = false;
-          this.fx.burst(b.x, b.y, 4, '#93c5fd', { spd: 100, life: 0.2 });
-          break;
-        }
-        const blocker = pilot.helpers.find((h) => h.active && h.kind === 13 && segmentDistanceSq(h.x, h.y, oldX, oldY, b.x, b.y) < (h.r + b.r) ** 2);
-        if (blocker) { b.active = false; this.fx.burst(b.x, b.y, 3, blocker.color, { spd: 110, life: 0.2 }); break; }
-        const rr = pilot.pr + b.r;
-        if (segmentDistanceSq(pilot.px, pilot.py, oldX, oldY, b.x, b.y) <= rr * rr) {
-          b.active = false;
-          pilot.hurtPlayer(b.dmg, b.x, b.y);
-          this.fx.burst(b.x, b.y, 6, b.color, { spd: 180, size: 2.6, life: 0.25 });
-          break;
-        }
+      if (wake && segmentDistanceSq(this.px, this.py, oldX, oldY, b.x, b.y) <= wake * wake) {
+        b.active = false;
+        this.fx.burst(b.x, b.y, 4, '#93c5fd', { spd: 100, life: 0.2 });
+        continue;
+      }
+      const blocker = this.helpers.find((h) => h.active && h.kind === 13 && segmentDistanceSq(h.x, h.y, oldX, oldY, b.x, b.y) < (h.r + b.r) ** 2);
+      if (blocker) { b.active = false; this.fx.burst(b.x, b.y, 3, blocker.color, { spd: 110, life: 0.2 }); continue; }
+      const rr = this.pr + b.r;
+      if (segmentDistanceSq(this.px, this.py, oldX, oldY, b.x, b.y) <= rr * rr) {
+        b.active = false;
+        this.hurtPlayer(b.dmg, b.x, b.y);
+        this.fx.burst(b.x, b.y, 6, b.color, { spd: 180, size: 2.6, life: 0.25 });
       }
     }
   }
@@ -1744,9 +1667,7 @@ export class Game {
         this.fx.burst(h.x, h.y, 14, h.color, { spd: 270, size: 3, life: 0.4 });
         this.fx.addShake(4);
         sfx.explode();
-        for (const pilot of this.livingCoopPilots()) {
-          if (this.math.hypot(pilot.px - h.x, pilot.py - h.y) <= h.r + pilot.pr) pilot.hurtPlayer(h.dmg, h.x, h.y);
-        }
+        if (this.math.hypot(this.px - h.x, this.py - h.y) <= h.r + this.pr) this.hurtPlayer(h.dmg, h.x, h.y);
       } else {
         h.life -= dt;
         if (h.life <= 0) h.active = false;
@@ -1754,7 +1675,7 @@ export class Game {
     }
   }
 
-  private updateSpecialEnemy(e: Enemy, dt: number, speed: number, ux: number, uy: number, dist: number, pilot: Game = this) {
+  private updateSpecialEnemy(e: Enemy, dt: number, speed: number, ux: number, uy: number, dist: number) {
     const steer = (desired: number, orbit = 0) => {
       const radial = dist > desired + 35 ? 1 : dist < desired - 35 ? -0.65 : 0;
       const response = Math.min(1, dt * 3.5);
@@ -1787,7 +1708,7 @@ export class Game {
             if (boss) {
               this.addHazard(e.x, e.y, 140, e.dmg * 0.8, 0.85, e.def.color);
               if (e.enraged) {
-                for (let i = -1; i <= 1; i += 2) this.addHazard(pilot.px + i * 130, pilot.py, 76, e.dmg * 0.65, 1.15, e.def.color);
+                for (let i = -1; i <= 1; i += 2) this.addHazard(this.px + i * 130, this.py, 76, e.dmg * 0.65, 1.15, e.def.color);
               }
             }
           }
@@ -1798,7 +1719,7 @@ export class Game {
         steer(255, e.id % 2 ? 0.9 : -0.9);
         if (e.atkT <= 0 && dist < 570) {
           e.atkT = e.def.atkCd;
-          const aim = this.math.atan2(pilot.py + pilot.pvy * 0.2 - e.y, pilot.px + pilot.pvx * 0.2 - e.x);
+          const aim = this.math.atan2(this.py + this.pvy * 0.2 - e.y, this.px + this.pvx * 0.2 - e.x);
           for (let i = -1; i <= 1; i++) this.eShoot(e.x, e.y, aim + i * 0.14, 230, e.dmg * 0.5, 4.5, e.def.color);
         }
         break;
@@ -1847,7 +1768,7 @@ export class Game {
         steer(490);
         if (e.atkT <= 0 && dist < 720) {
           e.atkT = e.def.atkCd;
-          this.addHazard(pilot.px + pilot.pvx * 0.3, pilot.py + pilot.pvy * 0.3, 85, e.dmg, 1.25, e.def.color);
+          this.addHazard(this.px + this.pvx * 0.3, this.py + this.pvy * 0.3, 85, e.dmg, 1.25, e.def.color);
           this.fx.ring(e.x, e.y, e.r, e.r + 18, 0.25, 3, e.def.color);
         }
         break;
@@ -1866,9 +1787,7 @@ export class Game {
               const a = e.ax + i * Math.PI * 2 / count;
               const x2 = e.x + this.math.cos(a) * 900, y2 = e.y + this.math.sin(a) * 900;
               this.fx.beam(e.x, e.y, x2, y2, 7, e.def.color, 0.22);
-              for (const target of this.livingCoopPilots()) {
-                if (segmentDistanceSq(target.px, target.py, e.x, e.y, x2, y2) < (target.pr + 7) ** 2) target.hurtPlayer(e.dmg, e.x, e.y);
-              }
+              if (segmentDistanceSq(this.px, this.py, e.x, e.y, x2, y2) < (this.pr + 7) ** 2) this.hurtPlayer(e.dmg, e.x, e.y);
             }
             this.fx.addShake(5); sfx.shoot('beam');
           } else if (e.state === 2 && e.windup <= 0) {
@@ -1882,8 +1801,8 @@ export class Game {
         steer(e.atk === 'eclipseBoss' ? 270 : 360, 0.32);
         if (!e.pattern && e.atkT <= 0 && dist < 720) {
           e.pattern = e.atk === 'eclipseBoss'
-            ? eclipsePattern(clamp(pilot.px - ux * 148, 94, this.worldW - 94), clamp(pilot.py - uy * 148, 94, this.worldH - 94))
-            : webPattern(pilot.px, pilot.py, this.math.atan2(uy, ux), e.enraged, this.portableMain ? this.math : Math);
+            ? eclipsePattern(clamp(this.px - ux * 148, 94, this.worldW - 94), clamp(this.py - uy * 148, 94, this.worldH - 94))
+            : webPattern(this.px, this.py, this.math.atan2(uy, ux), e.enraged, this.portableMain ? this.math : Math);
           e.state = 1;
           e.windup = e.pattern.duration;
         }
@@ -1908,16 +1827,14 @@ export class Game {
           sfx.shoot('beam');
         }
         this.fx.addShake(6);
-        for (const target of this.livingCoopPilots()) {
-          if (patternHits(pattern, target.px, target.py, target.pr, this.portableMain ? this.math : Math)) target.hurtPlayer(e.dmg, e.x, e.y);
-        }
+        if (patternHits(pattern, this.px, this.py, this.pr, this.portableMain ? this.math : Math)) this.hurtPlayer(e.dmg, e.x, e.y);
         break;
       }
       case 'gravityBoss': {
         steer(300, -0.22);
         if (e.atkT <= 0 && dist < 780) {
           e.atkT = e.def.atkCd / bossRate;
-          const x = pilot.px + pilot.pvx * 0.25, y = pilot.py + pilot.pvy * 0.25;
+          const x = this.px + this.pvx * 0.25, y = this.py + this.pvy * 0.25;
           this.addHazard(x, y, 92, e.dmg, 1.15, e.def.color);
           const count = e.enraged ? 6 : 3;
           for (let i = 0; i < count; i++) {
@@ -1935,16 +1852,16 @@ export class Game {
           const widen = this.winterModifier === 'wider-frost' ? 1.10 : 1;
           if (e.def.id === WINTER_BOSS.id) {
             e.atkT = phase === 1 ? 4.1 : 3.2;
-            this.addHazard(pilot.px, pilot.py, 69 * widen, e.dmg, 0.94, e.def.color);
+            this.addHazard(this.px, this.py, 69 * widen, e.dmg, 0.94, e.def.color);
             if (phase > 1) {
               // Stagger the flank impacts and leave both perpendicular exits.
               const angle = cast % 2 ? Math.PI / 2 : 0;
               const ax = this.math.cos(angle) * 114, ay = this.math.sin(angle) * 114;
-              for (const sign of [-1, 1]) this.addHazard(pilot.px + sign * ax, pilot.py + sign * ay,
+              for (const sign of [-1, 1]) this.addHazard(this.px + sign * ax, this.py + sign * ay,
                 52 * widen, e.dmg * 0.8, 1.19, e.def.color);
             }
           } else {
-            const pattern = winterBossPattern(e.def.id, phase, cast, e.x, e.y, pilot.px, pilot.py, pilot.pvx, pilot.pvy);
+            const pattern = winterBossPattern(e.def.id, phase, cast, e.x, e.y, this.px, this.py, this.pvx, this.pvy);
             e.atkT = pattern.interval;
             for (const hit of pattern.hazards) {
               this.addHazard(hit.x, hit.y, hit.r * widen, e.dmg * hit.scale, hit.delay, e.def.color);
@@ -1997,18 +1914,17 @@ export class Game {
   }
 
   private updateEnemies(dt: number) {
+    const st = this.stats!;
+    const slowField = st.slowfield;
     for (let i = 0; i < this.enemies.length; i++) {
-      if (!this.coop && this.phase !== 'playing') break;
+      if (this.phase !== 'playing') break;
       const e = this.enemies[i];
       if (!e.active) continue;
-      const pilot = this.worldPilot(e.x, e.y);
-      const st = pilot.stats!;
-      const slowField = st.slowfield;
       const oldX = e.x, oldY = e.y;
       if (e.frozen > 0) { e.frozen -= dt; }
-      const slowed = (slowField > 0 && this.math.hypot(e.x - pilot.px, e.y - pilot.py) < 165) ? 1 - slowField : 1;
+      const slowed = (slowField > 0 && this.math.hypot(e.x - this.px, e.y - this.py) < 165) ? 1 - slowField : 1;
       const spd = e.speed * slowed * (e.frozen > 0 ? 0.12 : 1);
-      const dx = pilot.px - e.x, dy = pilot.py - e.y;
+      const dx = this.px - e.x, dy = this.py - e.y;
       const dist = this.math.hypot(dx, dy) || 1;
       const ux = dx / dist, uy = dy / dist;
       e.rot += e.spin * dt;
@@ -2087,9 +2003,7 @@ export class Game {
               this.fx.beam(e.x, e.y, x2, y2, 6, '#ff9a3c', 0.22);
               this.fx.addShake(2);
               sfx.shoot('beam');
-              for (const target of this.livingCoopPilots()) {
-                if (segDist(target.px, target.py, e.x, e.y, x2, y2) < target.pr + 5) target.hurtPlayer(e.dmg, e.x, e.y);
-              }
+              if (segDist(this.px, this.py, e.x, e.y, x2, y2) < this.pr + 5) this.hurtPlayer(e.dmg, e.x, e.y);
             }
           }
           break;
@@ -2125,9 +2039,7 @@ export class Game {
               this.fx.addShake(11);
               this.fx.burst(e.x, e.y, 26, e.def.color, { spd: 380, size: 4, life: 0.5, drag: 0.85 });
               sfx.explode();
-              for (const target of this.livingCoopPilots()) {
-                if (this.math.hypot(target.px - e.x, target.py - e.y) < R + target.pr) target.hurtPlayer(e.dmg, e.x, e.y);
-              }
+              if (this.math.hypot(this.px - e.x, this.py - e.y) < R + this.pr) this.hurtPlayer(e.dmg, e.x, e.y);
             }
           }
           break;
@@ -2146,7 +2058,7 @@ export class Game {
           break;
         }
         default: {
-          this.updateSpecialEnemy(e, dt, spd, ux, uy, dist, pilot);
+          this.updateSpecialEnemy(e, dt, spd, ux, uy, dist);
         }
       }
 
@@ -2169,13 +2081,13 @@ export class Game {
       }
 
       // contact with player
-      const cr = e.r + pilot.pr - 3;
-      if (segmentDistanceSq(pilot.px, pilot.py, oldX, oldY, e.x, e.y) < cr * cr) {
+      const cr = e.r + this.pr - 3;
+      if (segmentDistanceSq(this.px, this.py, oldX, oldY, e.x, e.y) < cr * cr) {
         if (e.hitCd <= 0) {
           e.hitCd = 0.55;
-          pilot.hurtPlayer(e.dmg, e.x, e.y);
-          if (st.thorns > 0) pilot.damageEnemy(e, st.thorns, false, -ux * 200, -uy * 200);
-          const a = this.math.atan2(e.y - pilot.py, e.x - pilot.px);
+          this.hurtPlayer(e.dmg, e.x, e.y);
+          if (st.thorns > 0) this.damageEnemy(e, st.thorns, false, -ux * 200, -uy * 200);
+          const a = this.math.atan2(e.y - this.py, e.x - this.px);
           e.vx += this.math.cos(a) * 210; e.vy += this.math.sin(a) * 210;
         }
       }
@@ -2218,7 +2130,7 @@ export class Game {
   }
 
   private damageEnemy(e: Enemy, dmg: number, crit: boolean, kx: number, ky: number, chainDepth = 0, infuse = false, toxicCloud = false) {
-    if ((!this.coop && this.phase === 'dead') || !e.active || e.hp <= 0 || !Number.isFinite(dmg) || dmg <= 0) return;
+    if (this.phase === 'dead' || !e.active || e.hp <= 0 || !Number.isFinite(dmg) || dmg <= 0) return;
     if (chainDepth > 0 && this.effectBudget-- <= 0) return;
     const st = this.stats!;
     const primary = chainDepth === 0;
@@ -2258,7 +2170,6 @@ export class Game {
       if (this.random() < chance) {
         const duration = (0.7 + 0.35 * Math.max(1, st.frost) * st.frostpow) * (e.def.boss ? 0.4 : 1);
         e.frozen = Math.max(e.frozen, duration);
-        this.coop?.freezeOwner.set(e, this);
         this.fx.burst(e.x, e.y, 3, '#7dd3fc', { spd: 90, size: 2.4, life: 0.3 });
       }
     }
@@ -2282,7 +2193,6 @@ export class Game {
     }
     sfx.hit();
     const sourceFrozen = e.frozen;
-    const teammateFrozen = this.coopFreeze(e);
     if (e.hp <= 0) this.killEnemy(e, toxicCloud);
 
     // Secondary hits cannot start fresh proc trees. Each lightning cast visits
@@ -2294,31 +2204,22 @@ export class Game {
       const jumps = Math.min(8, st.shock + st.chainhit + st.heptagonRelay);
       const range = (180 + 30 * st.shockpow) * st.chainRange;
       let x = sourceX, y = sourceY;
-      let frozenArc = this.canExtendFrozenJump(sourceFrozen) || teammateFrozen;
-      let coopArc = teammateFrozen;
+      let frozenArc = this.canExtendFrozenJump(sourceFrozen);
       for (let i = 0; i < jumps && this.effectBudget > 0; i++) {
         const next = this.nearestNotIn(x, y, range * (frozenArc ? FROZEN_JUMP_MULTIPLIER : 1), visited);
         if (!next) break;
         visited.add(next.id);
         const nx = next.x, ny = next.y;
-        if (coopArc && this.coop) this.coop.combos++;
         this.fx.lightning(x, y, nx, ny, frozenArc ? '#9ceaff' : '#c4b5fd');
         const power = d * 0.45 * st.shockpow * (1 + st.heptagonCharge * 0.15) * this.math.pow(0.75, i);
-        coopArc = this.coopFreeze(next);
-        frozenArc = this.canExtendFrozenJump(next.frozen, next);
+        frozenArc = this.canExtendFrozenJump(next.frozen);
         this.damageEnemy(next, power, false, 0, 0, 1);
         x = nx; y = ny;
       }
     }
   }
 
-  private coopFreeze(e: Enemy) {
-    const freezer = this.coop?.freezeOwner.get(e);
-    return e.frozen > 0 && !!freezer && freezer !== this;
-  }
-
-  private canExtendFrozenJump(frozen: number, e?: Enemy) {
-    if (this.coop && e && this.coopFreeze(e)) return true;
+  private canExtendFrozenJump(frozen: number) {
     return this.elementalPairRules && frozen > 0 && !!this.owned.shock && !!(this.owned.frost || this.owned.freeze);
   }
 
@@ -2362,10 +2263,8 @@ export class Game {
     });
     this.fx.ring(e.x, e.y, e.r * 0.4, e.r * 2.3, 0.28, 3, e.def.color);
     if (e.def.boss) {
-      const tokenOwner = this.coop?.owner ?? this;
-      const eligible = this.coop ? this.coop.pilots.some(p => p.hp > 0 && !p.buildTokenHeld) : !this.buildTokenHeld;
-      if (this.buildMode && eligible && !tokenOwner.buildTokenDrop && BOSS_IDS.includes(e.def.id)) {
-        tokenOwner.buildTokenDrop = { x: e.x, y: e.y };
+      if (this.buildMode && !this.buildTokenHeld && !this.buildTokenDrop && BOSS_IDS.includes(e.def.id)) {
+        this.buildTokenDrop = { x: e.x, y: e.y };
       }
       this.fx.addShake(24);
       this.fx.doFlash('#ffffff', 0.5, 0.35);
@@ -2540,20 +2439,12 @@ export class Game {
 
   private updateBuildTokenDrop() {
     const drop = this.buildTokenDrop;
-    if (!drop) return;
-    const eligible = this.coop ? this.livingCoopPilots().filter(p => !p.buildTokenHeld) : [this];
-    let best: Game | undefined;
-    let distance = Infinity;
-    for (const p of eligible) {
-      const d = (p.px - drop.x) ** 2 + (p.py - drop.y) ** 2;
-      if (d <= (p.pr + BUILD_TOKEN_RADIUS) ** 2 && d < distance) { best = p; distance = d; }
-    }
-    if (!best) return;
-    best.buildTokenHeld = true;
-    best.buildTokenSerial++;
+    if (!drop || (this.px - drop.x) ** 2 + (this.py - drop.y) ** 2 > (this.pr + BUILD_TOKEN_RADIUS) ** 2) return;
+    this.buildTokenHeld = true;
+    this.buildTokenSerial++;
     this.buildTokenDrop = null;
-    best.fx.ring(drop.x, drop.y, 8, 41, 0.35, 3, '#a78bfa');
-    best.push();
+    this.fx.ring(drop.x, drop.y, 8, 41, 0.35, 3, '#a78bfa');
+    this.push();
   }
 
   private updateWinterDrops() {
@@ -2570,16 +2461,14 @@ export class Game {
   }
 
   private updatePickups(dt: number) {
+    const st = this.stats!;
+    const pr = st.pickup;
     for (let i = 0; i < this.pickups.length; i++) {
       const p = this.pickups[i];
       if (!p.active) continue;
       p.life -= dt;
       if (p.life <= 0) { p.active = false; continue; }
-      const pilot = this.worldPilot(p.x, p.y);
-      if (this.coop && pilot.hp <= 0) continue;
-      const st = pilot.stats!;
-      const pr = st.pickup;
-      const dx = pilot.px - p.x, dy = pilot.py - p.y;
+      const dx = this.px - p.x, dy = this.py - p.y;
       const d = this.math.hypot(dx, dy) || 1;
       if (d < pr) {
         const k = 1 - d / pr;
@@ -2589,17 +2478,17 @@ export class Game {
       }
       p.vx *= this.math.pow(0.92, dt * 60); p.vy *= this.math.pow(0.92, dt * 60);
       p.x += p.vx * dt; p.y += p.vy * dt;
-      if (d < pilot.pr + 8) {
+      if (d < this.pr + 8) {
         p.active = false;
         if (p.heal) {
-          pilot.hp = Math.min(pilot.maxHp, pilot.hp + pilot.maxHp * 0.12 * (1 + st.fieldMedicine));
-          this.fx.text(pilot.px, pilot.py - 28, '+' + tr(pilot.lang, 'hp'), '#7dfcd6', 15);
-          this.fx.ring(pilot.px, pilot.py, 10, 50, 0.3, 3, '#7dfcd6');
+          this.hp = Math.min(this.maxHp, this.hp + this.maxHp * 0.12 * (1 + st.fieldMedicine));
+          this.fx.text(this.px, this.py - 28, '+' + tr(this.lang, 'hp'), '#7dfcd6', 15);
+          this.fx.ring(this.px, this.py, 10, 50, 0.3, 3, '#7dfcd6');
         } else {
-          pilot.gainXP(p.v);
+          this.gainXP(p.v);
           if (p.v >= 30) {
-            this.fx.text(pilot.px, pilot.py - 30, '+' + Math.round(p.v) + ' ' + tr(pilot.lang, 'xpShort'), '#5ef07a', 14);
-            this.fx.ring(pilot.px, pilot.py, 8, 44, 0.26, 3, '#5ef07a');
+            this.fx.text(this.px, this.py - 30, '+' + Math.round(p.v) + ' ' + tr(this.lang, 'xpShort'), '#5ef07a', 14);
+            this.fx.ring(this.px, this.py, 8, 44, 0.26, 3, '#5ef07a');
           }
         }
         this.fx.burst(p.x, p.y, 3, p.heal ? '#8affc0' : '#5ef07a', { spd: 110, size: 2.4, life: 0.24 });
@@ -2911,7 +2800,7 @@ export class Game {
                 p.hits.length = 0; p.bounced = st.ricochet; p.split = 0; p.trail = 0;
               }
               // frost drone applies freeze via a direct touch
-              if (h.kind === 4) { t.frozen = Math.max(t.frozen, 0.55); this.coop?.freezeOwner.set(t, this); }
+              if (h.kind === 4) t.frozen = Math.max(t.frozen, 0.55);
               if (h.kind === 5) { t.burn = Math.max(t.burn, 1.2); t.burnDps = Math.max(t.burnDps, h.dmg * 0.3); }
               sfx.shoot('bullet');
             }
@@ -3155,9 +3044,7 @@ export class Game {
     const e = this.freeEnemy();
     if (!e) return;
     e.active = true;
-    const owner = this.coop?.owner ?? this;
-    e.id = owner.eid++;
-    this.coop?.freezeOwner.delete(e);
+    e.id = this.eid++;
     e.def = d;
     e.x = clamp(x, -50, this.worldW + 50); e.y = clamp(y, -50, this.worldH + 50);
     e.r = d.r; e.sides = d.sides;

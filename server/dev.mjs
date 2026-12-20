@@ -1,12 +1,9 @@
 import { createServer } from 'vite';
 import { createApi } from './api.mjs';
-import { createCoopService } from './coop.mjs';
 
 const host = '127.0.0.1';
 const port = 5173;
-const origin = 'http://' + host + ':' + port;
-const api = createApi({ origin });
-const coop = process.env.POLYGON_COOP === '1' ? createCoopService({ origin }) : null;
+const api = createApi({ origin: 'http://' + host + ':' + port });
 const vite = await createServer({
   base: '/',
   server: { host, port, strictPort: true, watch: { ignored: ['**/data/**', '**/*.sqlite*'] }, fs: {
@@ -14,14 +11,13 @@ const vite = await createServer({
   } },
   plugins: [{
     name: 'polygon-accounts',
-    transformIndexHtml: html => html.replace('<html lang="en">', '<html lang="en" data-accounts="enabled"' + (coop ? ' data-coop="enabled"' : '') + '>'),
+    transformIndexHtml: html => html.replace('<html lang="en">', '<html lang="en" data-accounts="enabled">'),
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        if (coop && req.url.startsWith('/api/coop/')) return coop.handle(req, res);
         if (req.url.startsWith('/api/')) return api.handle(req, res);
         next();
       });
-      server.httpServer?.on('close', () => { coop?.close(); api.close(); });
+      server.httpServer?.on('close', () => api.close());
     },
   }],
 });

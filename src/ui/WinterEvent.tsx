@@ -183,24 +183,22 @@ function WinterObjectives({ lang, ...goals }: Goals & { lang: Lang }) {
   </div>;
 }
 
-export function WinterMenu({ lang, available, now, choosing, onBack, onStart, onCoop, focusCoop, dayChanged }: {
+export function WinterMenu({ lang, available, now, choosing, onBack, onStart, dayChanged }: {
   lang: Lang; available: boolean; now: number; choosing: boolean;
-  onBack: () => void; onStart: (winter: boolean) => void; onCoop?: () => void; focusCoop?: boolean; dayChanged?: boolean;
+  onBack: () => void; onStart: (winter: boolean) => void; dayChanged?: boolean;
 }) {
   const x = text[lang];
   const ref = useRef<HTMLDialogElement>(null);
-  const coopButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!choosing || !dialog) return;
     const opener = document.activeElement;
     dialog.showModal();
-    if (focusCoop) coopButton.current?.focus({ preventScroll: true });
     return () => {
       dialog.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
-  }, [choosing, focusCoop]);
+  }, [choosing]);
 
   const { days, clock } = winterCountdown(now);
   return <>
@@ -214,7 +212,6 @@ export function WinterMenu({ lang, available, now, choosing, onBack, onStart, on
     <button type="button" className={button + ' w-full'} onClick={() => onStart(false)}>{x.normal}</button>
     <button type="button" className={button + ' winter-mode-event w-full'} disabled={!available}
       onClick={() => onStart(true)}><span aria-hidden="true">❄ </span>{x.play}</button>
-    {onCoop && <button type="button" ref={coopButton} className={button + ' w-full'} onClick={onCoop}>{lang === 'ru' ? 'Кооп на двоих' : 'Two-player co-op'}</button>}
     {dayChanged && <p role="status" className="sr-only">{x.dayChanged}</p>}
     <button type="button" className="min-h-11 w-full rounded-xl border border-white/15 text-sm hover:bg-white/10" onClick={onBack}>{x.menu}</button>
     </dialog>}

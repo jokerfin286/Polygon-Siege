@@ -10,8 +10,6 @@ test('Local mode stays on loopback. A public deployment needs an explicit HTTPS 
   assert.equal(local.host, '127.0.0.1');
   assert.equal(local.origin, 'http://127.0.0.1:4174');
   assert.equal(local.railway, false);
-  assert.equal(local.coopEnabled, false);
-  assert.equal(hosting({ POLYGON_COOP: '1' }).coopEnabled, true);
   assert.throws(() => hosting({ HOST_IP: '0.0.0.0' }), /HTTPS/);
   const own = hosting({ HOST_IP: '0.0.0.0', POLYGON_ORIGIN: 'https://game.example.org', POLYGON_DB: '/private/game.sqlite' });
   assert.equal(own.database, '/private/game.sqlite');
@@ -31,6 +29,4 @@ test('Railway requires its domain and a persistent mount before opening accounts
   assert.equal(service.origin, 'https://sample.up.railway.app');
   assert.equal(service.database, join(volume, 'polygon.sqlite'));
   assert.equal(service.railway, true);
-  assert.equal(service.coopEnabled, true);
-  assert.equal(hosting({ ...env, RAILWAY_VOLUME_MOUNT_PATH: volume, POLYGON_COOP: '0' }).coopEnabled, false);
 });

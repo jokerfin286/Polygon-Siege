@@ -19,6 +19,5 @@ export function hosting(env) {
     }
     database = join(mount, 'polygon.sqlite');
   }
-  const coopEnabled = env.POLYGON_COOP === '1' || (railway && env.POLYGON_COOP !== '0');
-  return { port, host, origin, database, railway, coopEnabled };
+  return { port, host, origin, database, railway };
 }
