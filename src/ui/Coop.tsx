@@ -14,7 +14,7 @@ const W = 960, H = 600;
 const tint = { ice: '#8df4ff', lightning: '#d3a9ff' };
 const copy = {
   ru: {
-    title: 'Кооп: Лёд и молния', intro: 'Одна арена, два игрока. Замораживайте врагов и бейте молнией по льду.',
+    title: 'Кооп: Лёд и молния', intro: 'Пройдите четыре волны вдвоём. Замораживайте врагов и бейте молнией по льду. Монеты, награды и рейтинг в этом режиме не меняются.',
     close: 'Закрыть', create: 'Создать комнату', join: 'Войти', code: 'Код комнаты', copy: 'Скопировать код',
     copied: 'Код скопирован', copyError: 'Не удалось скопировать. Выдели код вручную.',
     busy: 'Подключаемся…', waiting: 'Ждём второго игрока', share: 'Отправь другу этот код. Бой начнётся, когда друг войдёт.',
@@ -27,7 +27,7 @@ const copy = {
     capacity: 'Все комнаты заняты. Попробуй чуть позже.', unavailable: 'Не удалось подключиться. Проверь интернет и попробуй снова.',
   },
   en: {
-    title: 'Co-op: Ice & Lightning', intro: 'One arena, two players. Freeze enemies and strike the ice with lightning.',
+    title: 'Co-op: Ice & Lightning', intro: 'Clear four waves together. Freeze enemies and strike the ice with lightning. Coins, rewards, and ranked scores are unchanged in this mode.',
     close: 'Close', create: 'Create room', join: 'Join', code: 'Room code', copy: 'Copy code',
     copied: 'Code copied', copyError: 'Could not copy. Select the code manually.',
     busy: 'Connecting…', waiting: 'Waiting for player two', share: 'Send this code to your friend. The fight begins when they join.',

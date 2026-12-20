@@ -6,8 +6,7 @@ import { createApi } from './api.mjs';
 import { hosting } from './hosting.mjs';
 import { createCoopService } from './coop.mjs';
 
-const { port, origin, host, database, railway } = hosting(process.env);
-const coopEnabled = process.env.POLYGON_COOP === '1';
+const { port, origin, host, database, railway, coopEnabled } = hosting(process.env);
 const coop = coopEnabled ? createCoopService({ origin }) : null;
 const page = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8')
   .replace('<html lang="en">', '<html lang="en" data-accounts="enabled"' + (coopEnabled ? ' data-coop="enabled"' : '') + '>');

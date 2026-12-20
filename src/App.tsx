@@ -143,6 +143,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [st, setSt] = useState<PublicState>(INITIAL);
   const [choosingMode, setChoosingMode] = useState(false);
   const [coopOpen, setCoopOpen] = useState(false);
+  const [returnToCoop, setReturnToCoop] = useState(false);
   const [winterRun, setWinterRun] = useState(false);
   const [winterWon, setWinterWon] = useState(false);
   const [winterClaim, setWinterClaim] = useState<WinterNotice | null>(null);
@@ -593,7 +594,10 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (document.hidden) g.pause();
   }, [cloud, winterAvailable, shownDay, shownModifier]);
   const chooseMode = useCallback(() => {
-    if (!overlayRef.current) setChoosingMode(true);
+    if (!overlayRef.current) {
+      setReturnToCoop(false);
+      setChoosingMode(true);
+    }
   }, []);
   const play = useCallback(() => {
     if (!overlayRef.current) void launch();
@@ -1008,7 +1012,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
           </button>}
           menuDecor={<WinterMenuDecor active={winterAvailable} lowGraphics={!shakeEnabled} />}
           eventCard={<WinterMenu lang={lang} now={winterClock} available={winterAvailable} choosing={choosingMode && !coopOpen} dayChanged={dayChanged}
-            onCoop={coopEnabled ? () => setCoopOpen(true) : undefined}
+            onCoop={coopEnabled ? () => setCoopOpen(true) : undefined} focusCoop={returnToCoop}
             onBack={() => setChoosingMode(false)}
             onStart={winter => { setChoosingMode(false); void launch(winter); }} />}
           profile={<>
@@ -1026,7 +1030,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
           </>}
           onPlay={chooseMode} onShop={openShop} onLang={changeLang} onGuide={openGuide} onSettings={openSettings} />
       )}
-      {coopOpen && st.phase === 'menu' && <Coop lang={lang} onClose={() => setCoopOpen(false)} />}
+      {coopOpen && st.phase === 'menu' && <Coop lang={lang} onClose={() => { setReturnToCoop(true); setCoopOpen(false); }} />}
       {accountOpen && <AccountDialog lang={lang} cloud={cloud} available={available}
         guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onProfileChange={updateMeta} onClose={() => setAccountOpen(false)} />}
       {st.phase === 'menu' && shopOpen && (
