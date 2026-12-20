@@ -1,6 +1,7 @@
 import { buildUpgradeDescription } from './BuildMode';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { CAMPAIGN_BOSS_IDS, ENEMIES, SHAPES, SHAPE_ORDER, UPGRADES, shapeVertices, type EnemyDef, type UpgDef } from '../game/defs';
+import { paintDistorter } from '../game/distorterArt';
 import { t, enemyName, enemyTactic, shapeName, upgName, upgDesc, type Lang } from '../i18n';
 
 import { WinterGuide, type WinterGuideState } from './WinterEvent';
@@ -13,21 +14,29 @@ interface Entry {
   enemy?: EnemyDef; upgrade?: UpgDef;
 }
 
+function DistorterPortrait({ large }: { large: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const size = large ? 166 : 36;
+  useLayoutEffect(() => {
+    const element = canvas.current;
+    const ctx = element?.getContext('2d');
+    if (!element || !ctx) return;
+    const resolution = Math.ceil(size * Math.max(2, Math.min(3, window.devicePixelRatio || 1)));
+    element.width = resolution;
+    element.height = resolution;
+    const center = resolution / 2;
+    paintDistorter(ctx, { x: center, y: center, r: resolution * .36, hp: 1, maxHp: 1, flash: 0, frozen: 0 }, 1, 0, false);
+  }, [size]);
+  return <canvas ref={canvas} aria-hidden="true" width={size} height={size} style={large ? undefined : { width: size, height: size }}
+    className={large ? 'guide-portrait' : 'shrink-0'} />;
+}
+
 function Portrait({ entry, large = false }: { entry: Entry; large?: boolean }) {
+  if (entry.id === 'distorter') return <DistorterPortrait large={large} />;
   const sides = entry.sides || 16;
   const shape = entry.upgrade?.forShape ?? entry.upgrade?.shape;
   const points = shapeVertices(50, 50, 27, sides, -Math.PI / 2, shape ? SHAPES[shape].outline : undefined).join(' ');
   const motif = entry.enemy?.motif;
-  if (entry.id === 'distorter') return (
-    <svg aria-hidden="true" viewBox="0 0 100 100" width={large ? 116 : 36} height={large ? 116 : 36}
-      className={large ? 'guide-portrait' : 'shrink-0'}>
-      <circle cx="50" cy="50" r="44" fill={entry.color} opacity=".07" />
-      <path d="M50 10 87 76 13 76Z" fill="none" stroke={entry.color} strokeWidth="2" strokeDasharray="4 4" />
-      <path d="M49 29 69 44 61 67 39 67 31 44Z" fill="#141127" stroke={entry.color} strokeWidth="2.5" />
-      <path d="M57 35 44 47 54 51 43 65" fill="none" stroke={entry.color} strokeWidth="2.5" />
-      <path d="M50 4 56 10 50 16 44 10ZM13 70 19 76 13 82 7 76ZM87 70 93 76 87 82 81 76Z" fill={entry.color} />
-    </svg>
-  );
   return (
     <svg aria-hidden="true" viewBox="0 0 100 100" width={large ? 116 : 36} height={large ? 116 : 36} className={large ? 'guide-portrait' : 'shrink-0'}>
       <circle cx="50" cy="50" r="43" fill={entry.color} opacity="0.045" />

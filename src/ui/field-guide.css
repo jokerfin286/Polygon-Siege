@@ -163,6 +163,7 @@
   color: #cdc0ff;
 }
 .ps-guide-stage > svg { width: clamp(115px, 24vh, 166px); height: auto; }
+.ps-guide-stage > canvas.guide-portrait { width: clamp(115px, 24vh, 166px); height: auto; aspect-ratio: 1; }
 .ps-guide-stage > span { font-size: 3.35rem; }
 .ps-guide-stats {
   display: grid;

@@ -79,7 +79,7 @@ export function paintDistorterLinks(ctx: CanvasRenderingContext2D, links: readon
   ctx.restore();
 }
 
-export function paintDistorter(ctx: CanvasRenderingContext2D, body: Body, phase: 1 | 2, t: number) {
+export function paintDistorter(ctx: CanvasRenderingContext2D, body: Body, phase: 1 | 2, t: number, showHealth = true) {
   const size = Math.max(1, body.r);
   const cyan = body.frozen > 0;
   const hit = body.flash > 0;
@@ -127,9 +127,11 @@ export function paintDistorter(ctx: CanvasRenderingContext2D, body: Body, phase:
   ctx.fillStyle = '#fff2cc';
   line(ctx, [-.12, .02, -.03, -.143, .095, -.04, .02, .13]); ctx.closePath(); ctx.fill();
 
-  const hp = Math.max(0, Math.min(1, body.hp / Math.max(1, body.maxHp)));
-  ctx.fillStyle = '#0a0617'; ctx.fillRect(-1.05, -1.32, 2.1, .10);
-  ctx.fillStyle = '#ef77c5'; if (hp > 0) ctx.fillRect(-1.05, -1.32, 2.1 * hp, .10);
+  if (showHealth) {
+    const hp = Math.max(0, Math.min(1, body.hp / Math.max(1, body.maxHp)));
+    ctx.fillStyle = '#0a0617'; ctx.fillRect(-1.05, -1.32, 2.1, .10);
+    ctx.fillStyle = '#ef77c5'; if (hp > 0) ctx.fillRect(-1.05, -1.32, 2.1 * hp, .10);
+  }
   ctx.restore();
 }
 
