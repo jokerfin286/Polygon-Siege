@@ -3,7 +3,7 @@ import { BuildSummary, buildUpgradeDescription, type ReplacementScreenProps } fr
 import { useEffect, type ReactNode } from 'react';
 import { Leaderboard, RankNotice } from './Leaderboard';
 import type { RankStatus } from '../ranking/client';
-import { BOSS_IDS, SHAPES, WEAPONS, SHAPE_ORDER, ENEMIES, TOTAL_TIERS, UPGRADES, shapeVertices, canKeepCore, type UpgDef, type ShapeDef } from '../game/defs';
+import { CAMPAIGN_BOSS_IDS, SHAPES, WEAPONS, SHAPE_ORDER, ENEMIES, TOTAL_TIERS, UPGRADES, shapeVertices, canKeepCore, type UpgDef, type ShapeDef } from '../game/defs';
 import type { PublicState } from '../game/engine';
 import type { CoreCollection } from '../game/cores';
 import type { RunResult, ScoreRow } from '../game/storage';
@@ -208,7 +208,7 @@ export function StartScreen({ lang, best, scores, coins, recovered, profile, onl
             </div>
           </div>
         </div>
-        <p className="mt-4 text-center text-[11px] text-slate-400">{t(lang, 'footer', { n: BOSS_IDS.length })}</p>
+        <p className="mt-4 text-center text-[11px] text-slate-400">{t(lang, 'footer', { n: CAMPAIGN_BOSS_IDS.length })}</p>
       </div>
     </div>
   );

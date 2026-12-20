@@ -9,7 +9,7 @@ export type WeaponId =
 export type AtkKind = 'melee' | 'bullets' | 'laser' | 'homing' | 'radial' | 'slam' | 'spawn'
   | 'charge' | 'skirmish' | 'bulwark' | 'mend' | 'mortar'
   | 'prismBoss' | 'siegeBoss' | 'broodBoss' | 'gravityBoss' | 'tempestBoss'
-  | 'eclipseBoss' | 'weaverBoss' | 'frostBoss';
+  | 'eclipseBoss' | 'weaverBoss' | 'frostBoss' | 'distorterBoss';
 
 export interface ShapeDef {
   id: string;
@@ -113,6 +113,13 @@ export interface EnemyDef {
   weight: number;
 }
 
+export const DISTORTER_ID = 'distorter';
+export const DISTORTER_NODE_ID = 'distorter_node';
+export const DISTORTER_NODE: EnemyDef = {
+  id: DISTORTER_NODE_ID, name: 'Distortion Node', sides: 4, hp: 82, speed: 0, dmg: 0, r: 15,
+  xp: 0, score: 0, atk: 'melee', atkCd: 0, color: '#91efff', spawnAfter: Infinity, weight: 0,
+};
+
 export const ENEMIES: Record<string, EnemyDef> = {
   ecircle:   { id: 'ecircle',   name: 'Dot',        sides: 0, hp: 9,   speed: 86,  dmg: 8,  r: 12, xp: 3, score: 10,  atk: 'melee',  atkCd: 0.8, color: '#ff5a5a', spawnAfter: 0,    weight: 40 },
   etriangle: { id: 'etriangle', name: 'Wedge',      sides: 3, hp: 17,  speed: 70,  dmg: 11, r: 14, xp: 9, score: 22,  atk: 'laser',  atkCd: 2.4, color: '#ff7a45', spawnAfter: 22,   weight: 26 },
@@ -138,6 +145,11 @@ export const ENEMIES: Record<string, EnemyDef> = {
     xp: 1200, score: 2850, atk: 'eclipseBoss', atkCd: 4.8, color: '#ffb440',
     motif: 'eclipse', boss: true, spawnAfter: 150, weight: 0,
   },
+  [DISTORTER_ID]: {
+    id: DISTORTER_ID, name: 'DISTORTER', sides: 7, hp: 2780, speed: 49, dmg: 36, r: 49,
+    xp: 1180, score: 2820, atk: 'distorterBoss', atkCd: 3.8, color: '#d397ff',
+    boss: true, spawnAfter: 150, weight: 0,
+  },
   b_weaver: {
     id: 'b_weaver', name: 'THE WEAVER', sides: 7, hp: 2450, speed: 66, dmg: 33, r: 47,
     xp: 1150, score: 2800, atk: 'weaverBoss', atkCd: 4.0, color: '#6edbff',
@@ -145,7 +157,8 @@ export const ENEMIES: Record<string, EnemyDef> = {
   },
 };
 
-export const BOSS_IDS = Object.values(ENEMIES).filter((enemy) => enemy.boss).map((enemy) => enemy.id);
+export const BOSS_IDS = Object.values(ENEMIES).filter((enemy) => enemy.boss && enemy.id !== DISTORTER_ID).map((enemy) => enemy.id);
+export const CAMPAIGN_BOSS_IDS = [...BOSS_IDS, DISTORTER_ID];
 
 /* ---------------- Upgrade pool ---------------- */
 

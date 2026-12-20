@@ -3,10 +3,11 @@ import { WINTER_BOSS, WINTER_BOSS_TIMES, WINTER_BOSS_CRYSTALS, WINTER_BOSS_VALUE
   WINTER_CRYSTAL_GOAL, WINTER_SECONDS, WINTER_OPENS, WINTER_CLOSES, winterOpen, winterCountdown } from '../src/game/winterEvent';
 import { POLAR_FORGER, EVIL_SANTA } from '../src/game/winterBosses';
 import { adjacentMount, segmentDistanceSq } from '../src/game/aim';
-import { BOSS_IDS, ENEMIES, EXPANSION_UPGRADES, SHAPES, UPGRADES, WEAPONS } from '../src/game/defs';
+import { BOSS_IDS, CAMPAIGN_BOSS_IDS, DISTORTER_ID, ENEMIES, EXPANSION_UPGRADES, SHAPES, UPGRADES, WEAPONS } from '../src/game/defs';
 import { RU_ENEMIES, RU_SHAPES, RU_UPGRADES, enemyTactic, t } from '../src/i18n';
 import { THEMES, loadMeta, saveMeta } from '../src/game/meta';
 import { blankProgress, readProgress } from '../src/account/progress';
+import { distorterMainRules } from '../src/ranking/run';
 import type { PublicState, Game as GameType } from '../src/game/engine';
 
 const WINTER_BOSSES = [WINTER_BOSS, POLAR_FORGER, EVIL_SANTA] as const;
@@ -482,7 +483,9 @@ async function main() {
 
   test('New enemies and all boss phases simulate and render in every arena', () => {
     for (const definition of Object.values(ENEMIES)) {
-      const g = game(); g.weapons = []; g.wcd = []; g.recompute();
+      const g = game();
+      if (definition.id === DISTORTER_ID) g.reset({ runId: 'regression-distorter', seed: 53, rules: distorterMainRules });
+      g.weapons = []; g.wcd = []; g.recompute();
       const e = g.spawnEnemy(definition.id, g.px + 270, g.py, 1)!;
       e.atkT = 0;
       if (definition.boss) e.hp = e.maxHp * 0.45;
@@ -788,12 +791,13 @@ async function main() {
       assert.ok(enemyTactic('en', e.id) && enemyTactic('ru', e.id), e.id);
     }
     for (const shape of Object.keys(SHAPES)) assert.ok(RU_SHAPES[shape]?.name && RU_SHAPES[shape]?.desc, shape);
-    for (const boss of BOSS_IDS) {
+    for (const boss of CAMPAIGN_BOSS_IDS) {
       const key = 'atk_' + ENEMIES[boss].atk;
       assert.notEqual(t('en', key), key);
       assert.notEqual(t('ru', key), t('en', key));
     }
     assert.equal(BOSS_IDS.length, 8);
+    assert.equal(CAMPAIGN_BOSS_IDS.length, 9);
     assert.equal(EXPANSION_UPGRADES.length, 42);
     assert.equal(new Set(UPGRADES.map((item) => item.id)).size, UPGRADES.length);
     assert.equal(Object.keys(WEAPONS).length, 11);

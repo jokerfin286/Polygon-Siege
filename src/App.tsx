@@ -4,7 +4,7 @@ import { prestigeTrail, type PrestigeAction } from './game/prestige';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Game, type PublicState, setBestCache } from './game/engine';
 import { render } from './game/render';
-import { BOSS_IDS, ENEMIES } from './game/defs';
+import { CAMPAIGN_BOSS_IDS, ENEMIES } from './game/defs';
 import { AdminPausePanel, type AdminPauseState } from './ui/AdminPausePanel';
 import { AdminMenu } from './ui/AdminMenu';
 import { BuildHud, BuildReplacementDialog } from './ui/BuildMode';
@@ -914,9 +914,9 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       focusRoll={adminFocusRoll} selectedBoss={adminSelectedBoss} onSelectedBossChange={setAdminSelectedBoss} state={{
         immortal: adminGame.adminImmortality, oneHit: adminGame.adminOneHit, multiplier: adminGame.adminScoreMultiplier,
         publishTest: adminGame.publicAdminTest, usedAdmin: adminGame.usedAdminTest,
-      }} bosses={adminGame.adminBossAvailable ? BOSS_IDS.map(id => ({ id, label: enemyName(lang, id, ENEMIES[id].name) })) : []}
+      }} bosses={adminGame.adminBossAvailable ? adminGame.campaignBossIds.map(id => ({ id, label: enemyName(lang, id, ENEMIES[id].name) })) : []}
       onChange={changeAdminState}
-      onSpawnBoss={id => runAdminAction({ kind: 'boss', index: id === null ? 'random' : BOSS_IDS.indexOf(id) })}
+      onSpawnBoss={id => runAdminAction({ kind: 'boss', index: id === null ? 'random' : CAMPAIGN_BOSS_IDS.indexOf(id) })}
       onRollUpgrade={() => runAdminAction({ kind: 'upgrade' })}
       onFinishTest={() => runAdminAction({ kind: 'finish' })}
       finishDisabled={!log.current.canFinishAdminTest(adminGame)}

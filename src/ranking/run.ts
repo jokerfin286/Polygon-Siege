@@ -1,4 +1,4 @@
-import { BOSS_IDS } from '../game/defs.ts';
+import { CAMPAIGN_BOSS_IDS } from '../game/defs.ts';
 import { winterMath } from '../game/winterMath.ts';
 import type { Game } from '../game/engine.ts';
 import type { RunResult } from '../game/storage.ts';
@@ -12,10 +12,12 @@ export const fixedCoreMainRules = 5;
 export const progressiveComboMainRules = 6;
 export const balancedComboMainRules = 7;
 export const beaconMainRules = 8;
-export const buildMainRules = 9;
-export const buildWorldRules = [legacyBuildMainRules, swapBuildMainRules, fixedCoreMainRules, progressiveComboMainRules, balancedComboMainRules, beaconMainRules, buildMainRules] as const;
+export const elementalPairMainRules = 9;
+export const distorterMainRules = 10;
+export const buildMainRules = distorterMainRules;
+export const buildWorldRules = [legacyBuildMainRules, swapBuildMainRules, fixedCoreMainRules, progressiveComboMainRules, balancedComboMainRules, beaconMainRules, elementalPairMainRules, distorterMainRules] as const;
 export const isFixedCoreRules = (version: number | undefined) =>
-  version === fixedCoreMainRules || version === progressiveComboMainRules || version === balancedComboMainRules || version === beaconMainRules || version === buildMainRules;
+  version === fixedCoreMainRules || version === progressiveComboMainRules || version === balancedComboMainRules || version === beaconMainRules || version === elementalPairMainRules || version === distorterMainRules;
 export const isChoiceSwapRules = (version: number | undefined) => version === swapBuildMainRules || isFixedCoreRules(version);
 export const isBuildMainRules = (version: number | undefined) => version === legacyBuildMainRules || isChoiceSwapRules(version);
 export const buildOfferSize = 3;
@@ -56,7 +58,7 @@ export function encodeAdminTestAction(action: AdminTestAction): number | null {
     case 'boss':
       if (action.index === 'random') return adminCommand.bossRandom;
       return Number.isInteger(action.index) && action.index >= 0 &&
-          action.index < Math.min(BOSS_IDS.length, adminCommand.bossLast - adminCommand.bossFirst + 1)
+          action.index < Math.min(CAMPAIGN_BOSS_IDS.length, adminCommand.bossLast - adminCommand.bossFirst + 1)
         ? adminCommand.bossFirst + action.index : null;
     case 'upgrade': return adminCommand.upgrade;
     case 'finish': return adminCommand.finish;
@@ -74,7 +76,7 @@ export function decodeAdminTestAction(code: number): AdminTestAction | null {
     return { kind: 'publish', enabled: code === adminCommand.publishOn };
   if (code >= adminCommand.multiplierFirst && code <= adminCommand.multiplierLast)
     return { kind: 'multiplier', value: code - adminCommand.multiplierFirst + 1 };
-  if (code >= adminCommand.bossFirst && code <= adminCommand.bossLast && code - adminCommand.bossFirst < BOSS_IDS.length)
+  if (code >= adminCommand.bossFirst && code <= adminCommand.bossLast && code - adminCommand.bossFirst < CAMPAIGN_BOSS_IDS.length)
     return { kind: 'boss', index: code - adminCommand.bossFirst };
   if (code === adminCommand.bossRandom) return { kind: 'boss', index: 'random' };
   if (code === adminCommand.upgrade) return { kind: 'upgrade' };

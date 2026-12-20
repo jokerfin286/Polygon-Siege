@@ -5,13 +5,13 @@ import {
 } from './winterEvent.ts';
 import { POLAR_FORGER, EVIL_SANTA, WINTER_BOSS_MINIONS, winterBossPattern } from './winterBosses.ts';
 import {
-  SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CORE_LEVEL_INTERVAL, CROSS_REGEN_PER_SECOND, UPGRADES, buildPool, canKeepCore,
+  SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CAMPAIGN_BOSS_IDS, DISTORTER_ID, DISTORTER_NODE, DISTORTER_NODE_ID, CORE_LEVEL_INTERVAL, CROSS_REGEN_PER_SECOND, UPGRADES, buildPool, canKeepCore,
   type EnemyDef, type WeaponId, type UpgDef, type PoolEntry,
 } from './defs.ts';
 import { CORE_BONUS } from './cores.ts';
 import { FX } from './fx.ts';
 import { winterMath } from './winterMath.ts';
-import { adminTestRules, balancedComboMainRules, beaconMainRules, buildMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, isFixedCoreRules, portableMainRules, progressiveComboMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
+import { adminTestRules, balancedComboMainRules, beaconMainRules, elementalPairMainRules, distorterMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, isFixedCoreRules, portableMainRules, progressiveComboMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
 import { sfx } from './sfx.ts';
 import { savePendingResult, settleResult, type RunResult } from './storage.ts';
 import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
@@ -217,6 +217,31 @@ export class Game {
   buildTokenDrop: { x: number; y: number } | null = null;
   private beaconRules = false;
   private elementalPairRules = false;
+  private distorterRules = false;
+  private distorter: { boss: Enemy; id: number; nodes: { enemy: Enemy; id: number }[]; cx: number; cy: number;
+    phase: 1 | 2; angle: number; clock: number; contact: number } | null = null;
+  private static readonly DISTORTER_WARNING = 1.15;
+  private static readonly DISTORTER_LIVE = 2.5;
+  private static readonly DISTORTER_CYCLE = 3.5;
+  private static readonly DISTORTER_LINK_WIDTH = 8;
+
+  get campaignBossIds(): readonly string[] { return this.distorterRules ? CAMPAIGN_BOSS_IDS : BOSS_IDS; }
+
+  get distorterField() {
+    const field = this.distorter;
+    if (!field || !field.boss.active || field.boss.id !== field.id) return null;
+    const nodes = field.nodes.filter(({ enemy, id }) => enemy.active && enemy.id === id)
+      .map(({ enemy: { id, x, y, r, hp, maxHp } }) => ({ id, x, y, r, hp, maxHp }));
+    const active = field.clock >= Game.DISTORTER_WARNING;
+    const links: { a: number; b: number; x: number; y: number; toX: number; toY: number; width: number; active: boolean }[] = [];
+    if (field.clock < Game.DISTORTER_LIVE) for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i], b = nodes[j];
+        links.push({ a: a.id, b: b.id, x: a.x, y: a.y, toX: b.x, toY: b.y, width: Game.DISTORTER_LINK_WIDTH, active });
+      }
+    }
+    return { phase: field.phase, nodes, links };
+  }
   toxicClouds: { x: number; y: number; power: number; expires: number; nextTick: number }[] = [];
   private nextCurseAt = 50;
   cursedBeacon: { x: number; y: number; expires: number; started: number | null; pulses: number } | null = null;
@@ -374,7 +399,7 @@ export class Game {
   get adminScoreMultiplier() { return this.adminMultiplier; }
   get adminBossAvailable() {
     return this.canUseAdminTest && !this.winterMode && (this.phase === 'playing' || this.phase === 'paused') &&
-      (this.endless || this.defeatedBosses.size < BOSS_IDS.length) &&
+      (this.endless || this.defeatedBosses.size < this.campaignBossIds.length) &&
       !this.enemies.some(e => e.active && e.def.boss) && !!this.freeEnemy();
   }
 
@@ -409,13 +434,14 @@ export class Game {
         break;
       case 'boss': {
         if (!this.adminBossAvailable) return false;
-        const eligible = this.endless ? BOSS_IDS : BOSS_IDS.filter(id => !this.defeatedBosses.has(id));
+        const roster = this.campaignBossIds;
+        const eligible = this.endless ? roster : roster.filter(id => !this.defeatedBosses.has(id));
         if (!eligible.length) return false;
         let id: string;
         if (action.index === 'random') id = eligible[Math.floor(this.random() * eligible.length)];
         else {
-          if (!Number.isInteger(action.index) || action.index < 0 || action.index >= BOSS_IDS.length) return false;
-          id = BOSS_IDS[action.index];
+          if (!Number.isInteger(action.index) || action.index < 0 || action.index >= roster.length) return false;
+          id = roster[action.index];
           if (!eligible.includes(id)) return false;
         }
         if (!this.spawnBoss(id)) return false;
@@ -472,14 +498,16 @@ export class Game {
   private winterCasts = 0;
 
   reset(ticket?: Ticket, winter = false, modifier?: WinterModifier, enableGuestBuild = false) {
+    this.distorterRules = !winter && (ticket ? ticket.rules === distorterMainRules : enableGuestBuild);
+    this.distorter = null;
     this.portableMain = !winter && (ticket?.rules === portableMainRules || isBuildMainRules(ticket?.rules));
     this.buildMode = !winter && (ticket ? isBuildMainRules(ticket.rules) : enableGuestBuild);
     this.choiceReplacement = this.buildMode && (!ticket || isChoiceSwapRules(ticket.rules));
     this.fixedCore = this.buildMode && (!ticket || isFixedCoreRules(ticket.rules));
-    this.smoothCombo = this.buildMode && (!ticket || ticket.rules === progressiveComboMainRules || ticket.rules === balancedComboMainRules || ticket.rules === beaconMainRules || ticket.rules === buildMainRules);
-    this.comboBonusScale = this.buildMode && (!ticket || ticket.rules === balancedComboMainRules || ticket.rules === beaconMainRules || ticket.rules === buildMainRules) ? 5 / 6 : 1;
-    this.beaconRules = this.buildMode && (!ticket || ticket.rules === beaconMainRules || ticket.rules === buildMainRules);
-    this.elementalPairRules = this.buildMode && (!ticket || ticket.rules === buildMainRules);
+    this.smoothCombo = this.buildMode && (!ticket || ticket.rules === progressiveComboMainRules || ticket.rules === balancedComboMainRules || ticket.rules === beaconMainRules || (ticket.rules === elementalPairMainRules || ticket.rules === distorterMainRules));
+    this.comboBonusScale = this.buildMode && (!ticket || ticket.rules === balancedComboMainRules || ticket.rules === beaconMainRules || (ticket.rules === elementalPairMainRules || ticket.rules === distorterMainRules)) ? 5 / 6 : 1;
+    this.beaconRules = this.buildMode && (!ticket || ticket.rules === beaconMainRules || (ticket.rules === elementalPairMainRules || ticket.rules === distorterMainRules));
+    this.elementalPairRules = this.buildMode && (!ticket || (ticket.rules === elementalPairMainRules || ticket.rules === distorterMainRules));
     this.toxicClouds.length = 0;
     this.nextCurseAt = 50;
     this.cursedBeacon = null;
@@ -946,7 +974,7 @@ export class Game {
           this.winterWon = this.winterBossDefeated && this.winterCrystals >= WINTER_CRYSTAL_GOAL;
           if (this.winterWon || this.elapsed >= WINTER_SECONDS) this.finishRun(false);
         }
-      } else if (!this.victory && this.defeatedBosses.size === BOSS_IDS.length) this.clearCampaign();
+      } else if (!this.victory && this.defeatedBosses.size === this.campaignBossIds.length) this.clearCampaign();
       if (this.endless) {
         this.checkpointTimer += dt;
         // All pickups in a frame count, including those queuing more level-ups.
@@ -1145,7 +1173,7 @@ export class Game {
 
   private hurtPlayer(dmg: number, sx: number, sy: number) {
     if (this.adminImmortal || this.invuln > 0 || this.phase !== 'playing') return;
-    if (!this.winterMode && !this.victory && this.defeatedBosses.size === BOSS_IDS.length) return;
+    if (!this.winterMode && !this.victory && this.defeatedBosses.size === this.campaignBossIds.length) return;
     const st = this.stats!;
     let d = Math.max(1, (dmg - st.armor) * (1 - st.damageReduction));
     if (this.shield > 0) {
@@ -1871,6 +1899,20 @@ export class Game {
         }
         break;
       }
+      case 'distorterBoss': {
+        steer(325, 0.25);
+        this.updateDistorter(e, dt);
+        if (e.state === 0 && e.atkT <= 0) {
+          e.state = 1; e.windup = 0.65; e.ax = this.math.atan2(uy, ux);
+          this.fx.ring(e.x, e.y, e.r, e.r + 18, 0.65, 3, e.def.color);
+        }
+        if (e.state === 1 && (e.windup -= attackDt) <= 0) {
+          e.state = 0; e.atkT = e.def.atkCd / bossRate;
+          for (let i = -1; i <= 1; i++) this.eShoot(e.x, e.y, e.ax + i * 0.25,
+            255, e.dmg * 0.57, 6, e.def.color);
+        }
+        break;
+      }
       case 'tempestBoss': {
         steer(380, 0.52);
         if (e.atkT <= 0 && dist < 820) {
@@ -1913,13 +1955,63 @@ export class Game {
     }
   }
 
+  private clearDistorter() {
+    for (const { enemy, id } of this.distorter?.nodes ?? []) {
+      if (enemy.active && enemy.id === id) { enemy.active = false; enemy.hp = 0; }
+    }
+    this.distorter = null;
+  }
+
+  private updateDistorter(e: Enemy, dt: number) {
+    const phase = e.hp <= e.maxHp * 0.5 ? 2 : 1;
+    const radius = 138;
+    if (!this.distorter || this.distorter.id !== e.id) {
+      this.clearDistorter();
+      const f: NonNullable<Game['distorter']> = this.distorter = { boss: e, id: e.id, nodes: [], cx: clamp(e.x, 170, this.worldW - 170),
+        cy: clamp(e.y, 170, this.worldH - 170), phase, clock: 0, angle: -Math.PI / 2, contact: 0 };
+      for (let i = 0; i < 3; i++) {
+        const angle = f.angle + i * Math.PI * 2 / 3;
+        const enemy = this.spawnEnemy(DISTORTER_NODE_ID, f.cx + radius * this.math.cos(angle),
+          f.cy + radius * this.math.sin(angle), 1);
+        if (enemy) f.nodes.push({ enemy, id: enemy.id });
+      }
+      return;
+    }
+    const f = this.distorter;
+    if (phase !== f.phase) { f.phase = phase; f.clock = 0; }
+    else f.clock = (f.clock + dt) % Game.DISTORTER_CYCLE;
+    if (f.phase === 2) {
+      f.angle += dt * 0.29;
+      for (const [i, { enemy, id }] of f.nodes.entries()) {
+        if (!enemy.active || enemy.id !== id) continue;
+        const angle = f.angle + i * Math.PI * 2 / 3;
+        enemy.x = f.cx + radius * this.math.cos(angle); enemy.y = f.cy + radius * this.math.sin(angle);
+      }
+    }
+    f.contact = Math.max(0, f.contact - dt);
+    if (f.contact > 0 || f.clock < Game.DISTORTER_WARNING || f.clock >= Game.DISTORTER_LIVE) return;
+    const laneRadius = Game.DISTORTER_LINK_WIDTH + this.pr;
+    for (let i = 0; i < f.nodes.length; i++) {
+      const a = f.nodes[i];
+      if (!a.enemy.active || a.enemy.id !== a.id) continue;
+      for (let j = i + 1; j < f.nodes.length; j++) {
+        const b = f.nodes[j];
+        if (!b.enemy.active || b.enemy.id !== b.id) continue;
+        if (segmentDistanceSq(this.px, this.py, a.enemy.x, a.enemy.y, b.enemy.x, b.enemy.y) > laneRadius ** 2) continue;
+        f.contact = 0.8;
+        this.hurtPlayer(e.dmg * 0.61, e.x, e.y);
+        return;
+      }
+    }
+  }
+
   private updateEnemies(dt: number) {
     const st = this.stats!;
     const slowField = st.slowfield;
     for (let i = 0; i < this.enemies.length; i++) {
       if (this.phase !== 'playing') break;
       const e = this.enemies[i];
-      if (!e.active) continue;
+      if (!e.active || e.def.id === DISTORTER_NODE_ID) continue;
       const oldX = e.x, oldY = e.y;
       if (e.frozen > 0) { e.frozen -= dt; }
       const slowed = (slowField > 0 && this.math.hypot(e.x - this.px, e.y - this.py) < 165) ? 1 - slowField : 1;
@@ -2096,10 +2188,10 @@ export class Game {
     // soft enemy separation (grid-free, sampled)
     for (let i = 0; i < this.enemies.length; i += 1) {
       const a = this.enemies[i];
-      if (!a.active) continue;
+      if (!a.active || a.def.id === DISTORTER_NODE_ID) continue;
       for (let j = i + 1; j < this.enemies.length; j++) {
         const b = this.enemies[j];
-        if (!b.active) continue;
+        if (!b.active || b.def.id === DISTORTER_NODE_ID) continue;
         const dx = b.x - a.x, dy = b.y - a.y;
         const rr = (a.r + b.r) * 0.86;
         const d2 = dx * dx + dy * dy;
@@ -2132,6 +2224,12 @@ export class Game {
   private damageEnemy(e: Enemy, dmg: number, crit: boolean, kx: number, ky: number, chainDepth = 0, infuse = false, toxicCloud = false) {
     if (this.phase === 'dead' || !e.active || e.hp <= 0 || !Number.isFinite(dmg) || dmg <= 0) return;
     if (chainDepth > 0 && this.effectBudget-- <= 0) return;
+    if (e.def.id === DISTORTER_NODE_ID) {
+      e.hp = Math.max(0, e.hp - dmg);
+      e.flash = 0.14;
+      if (e.hp === 0) this.killEnemy(e);
+      return;
+    }
     const st = this.stats!;
     const primary = chainDepth === 0;
     const elemental = primary || infuse;
@@ -2239,6 +2337,14 @@ export class Game {
 
   private killEnemy(enemy: Enemy, toxicCloud = false) {
     if (!enemy.active) return;
+    if (enemy.def.id === DISTORTER_NODE_ID) {
+      enemy.active = false;
+      enemy.hp = 0;
+      this.fx.burst(enemy.x, enemy.y, 10, enemy.def.color, { spd: 150, size: 3.1, life: 0.26 });
+      return;
+    }
+    if (this.distorter?.boss === enemy) this.clearDistorter();
+
     // Snapshot before freeing the pool slot: death effects can spawn new foes.
     const e = { ...enemy };
     enemy.active = false;
@@ -2263,7 +2369,7 @@ export class Game {
     });
     this.fx.ring(e.x, e.y, e.r * 0.4, e.r * 2.3, 0.28, 3, e.def.color);
     if (e.def.boss) {
-      if (this.buildMode && !this.buildTokenHeld && !this.buildTokenDrop && BOSS_IDS.includes(e.def.id)) {
+      if (this.buildMode && !this.buildTokenHeld && !this.buildTokenDrop && this.campaignBossIds.includes(e.def.id)) {
         this.buildTokenDrop = { x: e.x, y: e.y };
       }
       this.fx.addShake(24);
@@ -3038,9 +3144,11 @@ export class Game {
   }
 
   spawnEnemy(id: string, x: number, y: number, hpMul: number) {
-    const d = (this.winterMode ? WINTER_BOSSES.find(boss => boss.id === id) ?? WINTER_MINION_DEFS[id] : undefined) ?? ENEMIES[id];
+    if ((id === DISTORTER_ID || id === DISTORTER_NODE_ID) && !this.distorterRules) return;
+    if (id === DISTORTER_NODE_ID && !this.distorter) return;
+    const d = (id === DISTORTER_NODE_ID ? DISTORTER_NODE : undefined) ?? (this.winterMode ? WINTER_BOSSES.find(boss => boss.id === id) ?? WINTER_MINION_DEFS[id] : undefined) ?? ENEMIES[id];
     if (!d) return;
-    if (!d.boss && this.enemies.filter((e) => e.active).length >= this.enemies.length - 4) return;
+    if (!d.boss && id !== DISTORTER_NODE_ID && this.enemies.filter((e) => e.active).length >= this.enemies.length - 4) return;
     const e = this.freeEnemy();
     if (!e) return;
     e.active = true;
@@ -3072,16 +3180,31 @@ export class Game {
   }
 
   private spawnBoss(picked?: string) {
+    const roster = this.campaignBossIds;
     const p = this.offscreenPoint(35);
     const start = this.bossRotation + this.bossCount;
-    let id = picked ?? BOSS_IDS[start % BOSS_IDS.length];
-    if (!picked && this.usedAdminTest && !this.endless && this.defeatedBosses.has(id)) {
-      for (let offset = 1; offset < BOSS_IDS.length; offset++) {
-        const candidate = BOSS_IDS[(start + offset) % BOSS_IDS.length];
+    let id = picked ?? roster[start % roster.length];
+    if (!picked && this.distorterRules && !this.endless) {
+      // Slot three is the first Distorter opportunity; admin summons count toward
+      // this slot but never force a second Distorter in the campaign.
+      if (this.bossCount >= 2 && !this.defeatedBosses.has(DISTORTER_ID)) id = DISTORTER_ID;
+      else {
+        const oldStart = start - (this.defeatedBosses.has(DISTORTER_ID) ? 1 : 0);
+        id = BOSS_IDS[oldStart % BOSS_IDS.length];
+        if (this.defeatedBosses.has(id)) {
+          for (let offset = 1; offset < BOSS_IDS.length; offset++) {
+            const candidate = BOSS_IDS[(oldStart + offset) % BOSS_IDS.length];
+            if (!this.defeatedBosses.has(candidate)) { id = candidate; break; }
+          }
+        }
+      }
+    } else if (!picked && this.usedAdminTest && !this.endless && this.defeatedBosses.has(id)) {
+      for (let offset = 1; offset < roster.length; offset++) {
+        const candidate = roster[(start + offset) % roster.length];
         if (!this.defeatedBosses.has(candidate)) { id = candidate; break; }
       }
     }
-    return this.spawnEnemy(id, p.x, p.y, 1 + Math.floor(this.bossCount / BOSS_IDS.length) * 0.5);
+    return this.spawnEnemy(id, p.x, p.y, 1 + Math.floor(this.bossCount / roster.length) * 0.5);
   }
 
   /* ------------------------------------------------ state push */

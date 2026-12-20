@@ -1,11 +1,12 @@
 import { TOXIC_CLOUD_RADIUS } from './elementalPairs.ts';
-import { BOSS_IDS, SHAPES, WEAPONS, polyPath, shapeVertices, type ShapeDef } from './defs';
+import { DISTORTER_ID, DISTORTER_NODE_ID, SHAPES, WEAPONS, polyPath, shapeVertices, type ShapeDef } from './defs';
 import type { BossPattern } from './bossPatterns';
 import { t as tr, shapeName, weaponName, enemyName } from '../i18n';
 import type { Game } from './engine';
 import { WINTER_ARENA } from './meta';
 import { paintArenaArt, paintFrostBadge, paintSkinHalo, skinArt, skinBody } from './cosmeticArt';
 import { EVIL_SANTA, POLAR_FORGER, WINTER_BOSS_MINIONS } from './winterBosses';
+import { paintDistorter, paintDistorterLinks, paintDistorterNode } from './distorterArt';
 
 let bgGrad: CanvasGradient | null = null;
 let bgKey = '';
@@ -81,7 +82,9 @@ export function render(g: Game, tNow: number) {
   drawHazards(g, ctx);
   drawEnemyTelegraphs(g, ctx);
   ctx.globalCompositeOperation = 'source-over';
-  drawEnemies(g, ctx);
+  const distortion = g.distorterField;
+  if (distortion) paintDistorterLinks(ctx, distortion.links, g.viewScale);
+  drawEnemies(g, ctx, reduceCosmeticMotion() ? 0 : tNow, distortion?.phase);
   drawEBullets(g, ctx);
   drawHelpers(g, ctx);
   drawOrbitals(g, ctx);
@@ -645,10 +648,18 @@ function drawMines(g: Game, ctx: CanvasRenderingContext2D) {
   }
 }
 
-function drawEnemies(g: Game, ctx: CanvasRenderingContext2D) {
+function drawEnemies(g: Game, ctx: CanvasRenderingContext2D, artTime: number, distorterPhase?: 1 | 2) {
   for (let i = 0; i < g.enemies.length; i++) {
     const e = g.enemies[i];
     if (!e.active) continue;
+    if (e.def.id === DISTORTER_NODE_ID) {
+      paintDistorterNode(ctx, e, g.viewScale);
+      continue;
+    }
+    if (e.def.id === DISTORTER_ID) {
+      paintDistorter(ctx, e, distorterPhase ?? (e.enraged ? 2 : 1), artTime);
+      continue;
+    }
     const c = e.def.color;
     const flash = e.flash > 0;
     const frozen = e.frozen > 0;
@@ -1472,7 +1483,7 @@ function drawHUD(g: Game, ctx: CanvasRenderingContext2D, t: number) {
   ctx.fillStyle = '#e2bb79';
   ctx.font = `700 11px ${FONT}`;
   const progress = g.winterMode ? tr(g.lang, 'bnr_survive')
-    : g.endless ? tr(g.lang, 'endlessMode') : tr(g.lang, 'hud_bosses', { n: g.bossesCleared, total: BOSS_IDS.length });
+    : g.endless ? tr(g.lang, 'endlessMode') : tr(g.lang, 'hud_bosses', { n: g.bossesCleared, total: g.campaignBossIds.length });
   ctx.fillText(progress, pad, pad + 50, Math.max(92, W / 2 - 88));
 
   // ---- hp bar (bottom-left) ----
