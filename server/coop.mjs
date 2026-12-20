@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto';
-import { createCoopGame } from './coop-game.mjs';
+import { createCoopGame, validCoopAction, validCoopCore } from './coop-game.mjs';
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const codePattern = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/;
@@ -7,7 +7,8 @@ const keyPattern = /^[A-Za-z0-9_-]{32}$/;
 const choicePattern = /^[A-Za-z0-9_-]{1,32}$/;
 const statusPath = '/api/coop/status';
 const bodyLimit = 1024;
-const maxRooms = 150;
+const maxRooms = 80;
+const maxActiveRooms = 12;
 const maxRoomAge = 45 * 60_000;
 const maxWait = 5 * 60_000;
 const terminalAge = 120_000;
@@ -16,7 +17,7 @@ const reconnectWindow = 30_000;
 const tickRate = 30;
 const neutral = { x: 0, y: 0, dash: false };
 
-function json(res, status, value) {
+function jsonText(res, status, text) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -25,7 +26,10 @@ function json(res, status, value) {
     'Referrer-Policy': 'no-referrer',
     ...(status === 405 ? { Allow: 'GET, POST' } : {}),
   });
-  res.end(JSON.stringify(value));
+  res.end(text);
+}
+function json(res, status, value) {
+  jsonText(res, status, JSON.stringify(value));
 }
 
 function keysOnly(body, keys) {
@@ -68,15 +72,16 @@ function view(room, now) {
   };
 }
 
-function playerAt(now) {
-  return { key: randomBytes(24).toString('base64url'), seen: now, burst: 0, burstStart: now };
+function playerAt(now, core) {
+  return { key: randomBytes(24).toString('base64url'), seen: now, core: core ?? 'circle', burst: 0, burstStart: now };
 }
 
 function validInput(body) {
-  return keysOnly(body, ['code', 'key', 'x', 'y', 'dash', 'choice']) &&
+  return keysOnly(body, ['code', 'key', 'x', 'y', 'dash', 'choice', 'action']) &&
     Number.isFinite(body.x) && Math.abs(body.x) <= 1 &&
     Number.isFinite(body.y) && Math.abs(body.y) <= 1 && typeof body.dash === 'boolean' &&
-    (body.choice === undefined || typeof body.choice === 'string' && choicePattern.test(body.choice));
+    (body.choice === undefined || typeof body.choice === 'string' && choicePattern.test(body.choice)) &&
+    (body.action === undefined || validCoopAction(body.action));
 }
 
 export function createCoopService({ origin, gameFactory = createCoopGame, clock = Date.now } = {}) {
@@ -163,13 +168,13 @@ export function createCoopService({ origin, gameFactory = createCoopGame, clock 
     if (op === 'create' || op === 'join') {
       if (!entryAllowed(req, now)) return fail(429, 'rate');
       if (op === 'create') {
-        if (!keysOnly(body, [])) return fail(400, 'badRequest');
+        if (!keysOnly(body, ['core']) || body.core !== undefined && !validCoopCore(body.core)) return fail(400, 'badRequest');
         if (rooms.size >= maxRooms) return fail(503, 'capacity');
         let code;
         do {
           code = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('');
         } while (rooms.has(code));
-        const first = playerAt(now);
+        const first = playerAt(now, body.core);
         const room = { players: [first], game: null, created: now, ended: null };
         rooms.set(code, room);
         return json(res, 200, { code, key: first.key, slot: 0, state: view(room, now) });
@@ -178,7 +183,7 @@ export function createCoopService({ origin, gameFactory = createCoopGame, clock 
 
     const code = typeof body.code === 'string' && body.code.length <= 16 ? body.code.trim().toUpperCase() : '';
     if (!codePattern.test(code)) return fail(400, 'badRequest');
-    if (op === 'join' ? !keysOnly(body, ['code']) :
+    if (op === 'join' ? !keysOnly(body, ['code', 'core']) || body.core !== undefined && !validCoopCore(body.core) :
         typeof body.key !== 'string' || !keyPattern.test(body.key) ||
         (op === 'sync' ? !validInput(body) : !keysOnly(body, ['code', 'key']))) {
       return fail(400, 'badRequest');
@@ -186,13 +191,19 @@ export function createCoopService({ origin, gameFactory = createCoopGame, clock 
     const room = rooms.get(code);
     if (!room) return fail(404, 'roomNotFound');
     const activate = () => {
-      if (!room.game && active(room, now) === 2) room.game = gameFactory();
+      if (room.game || active(room, now) !== 2) return true;
+      if ([...rooms.values()].filter(r => r.game && r.ended === null).length >= maxActiveRooms) return false;
+      room.game = gameFactory({ cores: room.players.map(player => player.core) });
+      return true;
     };
     if (op === 'join') {
       if (room.players.length !== 1) return fail(409, 'roomFull');
-      const second = playerAt(now);
+      const second = playerAt(now, body.core);
       room.players.push(second);
-      activate();
+      if (!activate()) {
+        room.players.pop();
+        return fail(503, 'capacity');
+      }
       return json(res, 200, { code, key: second.key, slot: 1, state: view(room, now) });
     }
     const slot = room.players.findIndex(player => player.key === body.key);
@@ -204,12 +215,21 @@ export function createCoopService({ origin, gameFactory = createCoopGame, clock 
     const player = room.players[slot];
     if (!syncAllowed(player, now)) return fail(429, 'rate');
     player.seen = now;
-    activate();
+    if (!activate()) return fail(503, 'capacity');
     if (room.game && room.ended === null && active(room, now) === 2) {
-      const { x, y, dash, choice } = body;
-      room.game.input(slot, { x, y, dash, ...(choice === undefined ? {} : { choice }) });
+      const { x, y, dash, choice, action } = body;
+      room.game.input(slot, {
+        x, y, dash, ...(choice === undefined ? {} : { choice }), ...(action === undefined ? {} : { action }),
+      });
     }
-    return json(res, 200, { state: view(room, now) });
+    const state = view(room, now);
+    // Both clients can poll within one engine tick. Serialize the same
+    // authoritative frame at most once while the connection count is stable.
+    const cache = room.syncSnapshot;
+    if (cache?.frame !== state.game || cache?.connected !== state.connected) {
+      room.syncSnapshot = { frame: state.game, connected: state.connected, body: JSON.stringify({ state }) };
+    }
+    return jsonText(res, 200, room.syncSnapshot.body);
   }
 
   return {

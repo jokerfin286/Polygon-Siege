@@ -1030,7 +1030,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
           </>}
           onPlay={chooseMode} onShop={openShop} onLang={changeLang} onGuide={openGuide} onSettings={openSettings} />
       )}
-      {coopOpen && st.phase === 'menu' && <Coop lang={lang} onClose={() => { setReturnToCoop(true); setCoopOpen(false); }} />}
+      {coopOpen && st.phase === 'menu' && <Coop lang={lang} core={coreCollection.equipped} onClose={() => { setReturnToCoop(true); setCoopOpen(false); }} />}
       {accountOpen && <AccountDialog lang={lang} cloud={cloud} available={available}
         guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onProfileChange={updateMeta} onClose={() => setAccountOpen(false)} />}
       {st.phase === 'menu' && shopOpen && (

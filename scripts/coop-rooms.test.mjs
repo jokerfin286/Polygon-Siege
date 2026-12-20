@@ -132,3 +132,31 @@ test('Terminal status remains readable; abandoned active rooms and waiting rooms
   now += 300_000;
   assert.deepEqual(await send('join', { code: abandoned.code }, 404), { error: 'roomNotFound' });
 });
+
+test('Real native rooms accept core choice, actions and owner-paused combat over HTTP', async t => {
+  const { send } = await fixture(t);
+  assert.deepEqual(await send('create', { core: 'constructor' }, 400), { error: 'badRequest' });
+  assert.deepEqual(await send('create', { core: 'square', coins: 3000 }, 400), { error: 'badRequest' });
+  const a = await send('create', { core: 'square' });
+  assert.deepEqual(await send('join', { code: a.code, core: 'unknown' }, 400), { error: 'badRequest' });
+  const b = await send('join', { code: a.code, core: 'triangle' });
+  assert.equal(b.state.phase, 'playing');
+  assert.deepEqual(b.state.game.players.map(p => p.shapeId), ['square','triangle']);
+  assert.deepEqual(b.state.game.players.map(p => p.maxHp), [175,100]);
+  assert.ok(b.state.game.view);
+  for (const action of ['replace:99','replace:-1','kill','constructor',0,'pause\n']) {
+    assert.deepEqual(await send('sync', input(a, { action }), 400), { error: 'badRequest' });
+  }
+  const paused = (await send('sync', input(a, { action: 'pause' }))).state.game;
+  assert.deepEqual(paused.pause, { slot: 0, kind: 'manual' });
+  await sleep(90);
+  const same = (await send('sync', input(b, { action: 'resume', x: -1 }))).state.game;
+  assert.deepEqual(paused, same, 'the teammate cannot unpause a shared dialog');
+  await send('sync', input(a, { action: 'resume' }));
+  const one = (await send('sync', input(a, { x: -1 }))).state.game;
+  await send('sync', input(b, { x: 1 }));
+  await sleep(90);
+  const next = (await send('sync', input(b))).state.game;
+  assert.ok(next.elapsed > one.elapsed);
+  assert.ok(next.players[0].x < one.players[0].x && next.players[1].x > one.players[1].x);
+});

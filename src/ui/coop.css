@@ -58,3 +58,70 @@
  .coop-header {padding-bottom:2px}
  .coop-header p {display:none}
 }
+.coop-role[data-seat="1"] {border-color:#684a8d;background:#261b42;color:#efdcff}
+.coop-role[data-seat="1"] progress:not(.coop-xp) {accent-color:#cea5ff}
+.coop-role[data-local="true"] {box-shadow:inset 0 0 0 1px #bde8ff55}
+.coop-role .coop-xp {accent-color:#b3f990;margin-bottom:2px}
+.coop-role-values {margin-top:3px;white-space:normal}
+.coop-stats {align-items:center}
+.coop-tools {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}
+.coop-tools .coop-primary {padding:5px 9px}
+.coop-dialog:has(.coop-overlay) .coop-field {max-width:min(100%,360px)}
+.coop-dialog:has(.coop-overlay) .coop-arena {height:clamp(74px,17dvh,155px);aspect-ratio:auto}
+.coop-overlay {display:grid;gap:8px;justify-items:start;background:#101b34;border:1px solid #53688c;border-radius:10px;padding:10px;overflow-wrap:anywhere}
+.coop-overlay h3 {font-weight:800;font-size:clamp(16px,3vw,23px)}
+.coop-overlay p {color:#b9cee8;font-size:13px}
+.coop-overlay .coop-choices {width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;padding:0;border:0;background:none}
+.coop-native-cards button {display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;gap:5px 8px;text-align:start;padding:9px}
+.coop-native-cards button[data-rarity="rare"] {border-color:#8f9cf5}
+.coop-native-cards button[data-rarity="epic"] {border-color:#d491f5}
+.coop-native-cards button[data-rarity="legendary"] {border-color:#ffcd7d}
+.coop-card-symbol {font-size:20px;align-self:start}
+.coop-native-cards button small {display:block;margin-top:3px;color:#c5d3e8;font-size:11px;font-weight:400}
+.coop-card-meta {grid-column:2;display:flex;justify-content:space-between;font-size:10px;color:#dfeafa}
+.coop-card-meta kbd {border:1px solid #7d9bb5;border-radius:3px;padding-inline:3px}
+@media (max-width:620px) {
+  .coop-overlay .coop-native-cards {grid-template-columns:minmax(0,1fr)}
+  .coop-native-cards button {grid-template-columns:auto minmax(0,1fr) auto;align-items:start}
+  .coop-card-meta {grid-column:auto;gap:3px;white-space:nowrap}
+}
+@media (max-height:500px) and (orientation:landscape) {
+  .coop-field {max-width:min(100%,calc(max(145px,100dvh - 256px) * 1.6))}
+  .coop-dialog:has(.coop-overlay) .coop-field {display:none}
+}
+
+/* Lobby stays a dialog. Combat uses the viewport like the regular arena. */
+.coop-dialog[data-playfield="true"] {
+  width:100%;max-width:none;height:100dvh;max-height:100dvh;margin:0;
+  border:0;border-radius:0;overflow:hidden;background:#080e1d;
+}
+.coop-dialog[data-playfield="true"] .coop-shell {
+  display:flex;flex-direction:column;height:100%;
+  position:relative;gap:6px;padding: max(5px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(5px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));
+}
+.coop-dialog[data-playfield="true"] .coop-header {padding-bottom:3px}
+.coop-dialog[data-playfield="true"] .coop-header p {display:none}
+.coop-dialog[data-playfield="true"] .coop-header h2 {margin:0;font-size:clamp(16px,2.4vw,25px)}
+.coop-dialog[data-playfield="true"] .coop-roles {width:min(100%,980px);align-self:center}
+.coop-dialog[data-playfield="true"] .coop-field {
+  flex:1 1 0;min-height:0;display:block;position:relative;width:100%;max-width:none;
+}
+.coop-dialog[data-playfield="true"] .coop-arena {
+  position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto;
+}
+.coop-dialog[data-playfield="true"] .coop-help {display:none}
+.coop-dialog[data-playfield="true"] .coop-overlay {
+  z-index:12;position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);
+  width:min(94vw,800px);max-height:85dvh;overflow:auto;overscroll-behavior:contain;
+  background:#101a31f7;box-shadow:0 12px 70px #000b;padding:clamp(10px,2vw,24px);
+}
+@media (max-height:475px) and (orientation:landscape) {
+  .coop-dialog[data-playfield="true"] .coop-header {
+    position:absolute;z-index:3;top:3px;right:max(4px,env(safe-area-inset-right));border:0;
+  }
+  .coop-dialog[data-playfield="true"] .coop-header>div,
+  .coop-dialog[data-playfield="true"] .coop-connection {display:none}
+  .coop-dialog[data-playfield="true"] .coop-roles {width:calc(100% - 58px);align-self:start}
+}
+
+.coop-arena:focus-visible {outline:2px solid #b1f5ff;outline-offset:-3px}

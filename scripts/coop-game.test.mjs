@@ -1,94 +1,130 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCoopGame } from '../server/coop-game.mjs';
+import { headlessGame } from '../server/replay.mjs';
+import { BOSS_IDS, SHAPES, UPGRADES } from '../src/game/defs.ts';
 
-test('movement is normalized, dash requires an edge and arena bounds hold', () => {
-  const game = createCoopGame();
-  const start = game.snapshot();
-  assert.deepEqual(start.players.map(p => p.element), ['ice', 'lightning']);
-  game.input(0, { x: 1e5, y: -1e5, dash: true, choice: 'damage' });
-  game.input(7, { x: -1 });
-  game.step(0.1);
-  const mid = game.snapshot();
-  assert.equal(mid.players[1].x, start.players[1].x);
-  assert.ok(Math.abs(Math.hypot(mid.players[0].x - start.players[0].x, mid.players[0].y - start.players[0].y) - 52) < 0.1);
-  assert.deepEqual(mid.players[0].build, []);
-  for (let i = 0; i < 40; i++) {
-    game.input(0, { x: 1, y: -1, dash: true });
-    game.step(0.05);
-    const p = game.snapshot().players[0];
-    assert.ok(p.x <= 942 && p.y >= 18);
+function pair(cores) {
+  const games = [];
+  const room = createCoopGame({
+    seed: 52, cores,
+    factory() { const game = headlessGame(); games.push(game); return game; },
+  });
+  const [a, b] = games;
+  const frame = () => room.step(1 / 30);
+  function frozen() {
+    const before = [a.elapsed, b.elapsed];
+    for (let i = 0; i < 10; i++) frame();
+    assert.deepEqual([a.elapsed, b.elapsed], before, 'a team pause freezes both native clocks');
   }
-  game.step(Infinity);
-  assert.equal(game.snapshot().status, 'playing');
+  return { room, a, b, frame, frozen };
+}
+
+const pick = (room, slot, id) => room.input(slot, { choice: id });
+const act = (room, slot, action) => room.input(slot, { action });
+
+test('Native co-op uses the selected base cores and ordinary stats in a shared arena', () => {
+  const { room, a, b, frame } = pair(['square', 'triangle']);
+  const initial = room.snapshot();
+  assert.equal(initial.pause, null);
+  assert.deepEqual(initial.players.map(p => p.shapeId), ['square', 'triangle']);
+  assert.deepEqual(initial.players.map(p => p.maxHp), [SHAPES.square.hp, SHAPES.triangle.hp]);
+  assert.deepEqual(initial.players.map(p => p.weapons[0]), [SHAPES.square.weapon, SHAPES.triangle.weapon]);
+  assert.equal(initial.worldW, a.worldW);
+  assert.equal(initial.worldH, a.worldH);
+  assert.equal(a.enemies, b.enemies);
+  assert.equal(a.pickups, b.pickups);
+  assert.notEqual(a.projs, b.projs);
+  assert.equal(room.snapshot(), initial, 'unchanged snapshots are reused for polling');
+  room.input(0, { x: -1, y: -1, dash: true, choice: 'damage' });
+  assert.ok(Math.abs(Math.hypot(...a.rankedMove) - 1) < 1e-12);
+  frame();
+  const next = room.snapshot();
+  assert.ok(next.players[0].x < initial.players[0].x);
+  assert.equal(next.players[1].x, initial.players[1].x);
+  assert.equal(next.elapsed, 1 / 30);
+  assert.equal(next.players[0].build.slots.length, 0);
+  assert.ok(next.view);
 });
 
-test('a teammate freeze extends chain reach by 35%, without increasing second-hit damage', () => {
-  const game = createCoopGame();
-  let before = game.snapshot(), found = false;
-  for (let i = 0; i < 900; i++) {
-    game.step(1 / 60);
-    const after = game.snapshot();
-    if (after.comboCount > before.comboCount) {
-      const fx = after.effects.filter(e => e.kind === 'combo').at(-1);
-      const target = before.enemies.find(e => Math.hypot(e.x - fx.x, e.y - fx.y) < 0.01);
-      const second = before.enemies.find(e => Math.hypot(e.x - fx.toX, e.y - fx.toY) < 0.01);
-      assert.ok(target?.frozen);
-      const jump = Math.hypot(fx.toX - fx.x, fx.toY - fx.y);
-      assert.ok(jump > 170 && jump < 170 * 1.35, 'the first combo reaches beyond ordinary Lightning range');
-      assert.ok(second);
-      assert.notEqual(second.id, target.id);
-      if (second.hp > 7) assert.equal(after.enemies.find(e => e.id === second.id).hp, second.hp - 7);
-      found = true; break;
-    }
-    before = after;
-  }
-  assert.ok(found, 'cooperative combo should appear in a paired game');
+test('Personal genuine XP choices freeze both players; teammate cannot choose or resume', () => {
+  const { room, a, b, frame, frozen } = pair();
+  frame();
+  a.gainXP(a.xpNeed + 2);
+  assert.equal(a.phase, 'levelup');
+  assert.equal(b.xp, 0);
+  assert.equal(b.phase, 'playing');
+  const fromEngine = a.choices.map(c => c.def.id);
+  const oldCard = fromEngine[0];
+  pick(room, 1, oldCard);
+  act(room, 1, 'resume');
+  frozen();
+  assert.equal(a.phase, 'levelup');
+  pick(room, 0, 'not-offered');
+  assert.equal(a.phase, 'levelup');
+  pick(room, 0, oldCard);
+  assert.equal(a.phase, 'playing');
+  assert.ok(a.owned[oldCard]);
+  assert.equal(b.owned[oldCard], undefined);
+  assert.equal(room.snapshot().pause, null);
+  const elapsed = a.elapsed;
+  frame();
+  assert.ok(a.elapsed > elapsed && b.elapsed > elapsed);
 });
 
-test('independent level choices and two coordinated players can beat four shared waves', () => {
-  const game = createCoopGame();
-  let sawBoss = false;
-  for (let i = 0; i < 1800 && game.snapshot().status === 'playing'; i++) {
-    const s = game.snapshot();
-    sawBoss ||= s.enemies.some(e => e.boss);
-    for (const [j, p] of s.players.entries()) {
-      if (p.choices) {
-        game.input(j, { choice: j === 0 ? 'fast-arc' : 'deep-freeze' });
-        assert.ok(game.snapshot().players[j].choices, 'cannot use teammate card');
-      }
-      game.input(j, {
-        x: (480 + 290 * Math.cos(i / 73) - p.x) / 65,
-        y: (300 + 220 * Math.sin(i / 73) - p.y) / 65,
-        dash: i % 75 === 0,
-        choice: p.choices?.[j === 0 ? 2 : 0]?.id,
-      });
-    }
-    game.step(0.05);
-  }
-  const done = game.snapshot();
-  assert.ok(sawBoss);
-  assert.equal(done.wave, done.totalWaves);
-  assert.equal(done.status, 'won');
-  assert.ok(done.comboCount > 0);
-  assert.deepEqual(done.players[0].build, Array(3).fill('deep-freeze'));
-  assert.deepEqual(done.players[1].build, Array(3).fill('damage'));
-  game.step(0.1);
-  assert.deepEqual(game.snapshot(), done);
+test('Manual pause and two-stage native token replacement freeze both clocks', () => {
+  const { room, a, b, frame, frozen } = pair();
+  frame();
+  act(room, 1, 'pause');
+  assert.deepEqual(room.snapshot().pause, { slot: 1, kind: 'manual' });
+  act(room, 0, 'resume');
+  frozen();
+  act(room, 1, 'resume');
+  assert.equal(room.snapshot().pause, null);
+
+  a.applyUpgrade(UPGRADES.find(def => def.id === 'hp'));
+  a.buildTokenHeld = true; // Controlled fixture of the boss reward already picked up.
+  act(room, 1, 'openReplace');
+  assert.equal(room.snapshot().pause, null);
+  act(room, 0, 'openReplace');
+  assert.deepEqual(room.snapshot().pause, { slot: 0, kind: 'replace' });
+  assert.deepEqual(room.snapshot().players[0].replace, { slot: null, choices: [] });
+  frozen();
+  act(room, 1, 'cancelReplace');
+  act(room, 0, 'replace:0');
+  const offers = room.snapshot().players[0].replace.choices;
+  assert.ok(offers.length >= 1);
+  assert.ok(offers.every(item => item.level === 1 && item.id !== 'hp'));
+  pick(room, 1, offers[0].id);
+  frozen();
+  act(room, 0, 'cancelReplace');
+  assert.equal(room.snapshot().pause, null);
+  assert.ok(room.snapshot().players[0].build.token);
+  act(room, 0, 'replace:0');
+  assert.deepEqual(room.snapshot().players[0].replace.choices, offers);
+  pick(room, 0, offers[0].id);
+  assert.equal(room.snapshot().pause, null);
+  assert.equal(room.snapshot().players[0].build.token, false);
+  assert.equal(a.buildCardId(0), offers[0].id);
+  assert.equal(b.buildCardId(0), undefined);
 });
 
-test('one player can fall without ending match; both falling ends it', () => {
-  const game = createCoopGame();
-  let justOne = false;
-  for (let i = 0; i < 1200 && game.snapshot().status === 'playing'; i++) {
-    const s = game.snapshot();
-    if (s.players.filter(p => p.hp === 0).length === 1) justOne = true;
-    for (const [j, p] of s.players.entries()) game.input(j, { y: -1, choice: p.choices ? 'vitality' : undefined });
-    game.step(0.05);
-  }
-  assert.ok(justOne);
-  assert.equal(game.snapshot().status, 'lost');
-  const copy = game.snapshot();
-  copy.players[0].build.push('forged');
-  assert.ok(!game.snapshot().players[0].build.includes('forged'));
+test('A downed pilot does not end the run; campaign victory pauses before Endless', () => {
+  const { room, a, b, frame, frozen } = pair();
+  a.hp = 0; a.phase = 'dead';
+  frame();
+  assert.equal(room.status, 'playing');
+  for (const id of BOSS_IDS) b.defeatedBosses.add(id);
+  frame();
+  assert.deepEqual(room.snapshot().pause, { slot: 1, kind: 'victory' });
+  frozen();
+  act(room, 0, 'endless');
+  frozen();
+  act(room, 1, 'endless');
+  assert.equal(room.snapshot().pause, null);
+  assert.equal(room.snapshot().players[1].endless, true);
+  b.hp = 0; b.phase = 'dead';
+  frame();
+  assert.equal(room.status, 'lost');
+  assert.equal(room.snapshot().pause, null);
 });
