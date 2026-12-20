@@ -78,9 +78,12 @@ function simulate(ticket, config, proof, winter, modifier, onMismatch, adminAllo
     return null;
   };
   if (!validProof(proof) || ticket.runId !== proof.runId) return fail('invalid-proof');
-  let result;
+  let result, questStats;
   const game = headlessGame();
-  game.onResult = r => { result = summary(r); };
+  game.onResult = r => {
+    result = summary(r);
+    if (!winter && details && !game.usedAdminTest) questStats = game.questStatistics;
+  };
   game.applyMeta(config);
   game.reset({ ...ticket, adminAllowed, adminRules: adminAllowed ? adminTestRules : undefined }, winter, modifier);
   const { ticks, actions, outcome } = proof;
@@ -113,6 +116,7 @@ function simulate(ticket, config, proof, winter, modifier, onMismatch, adminAllo
   return details ? {
     outcome: result,
     ...(rankedLoadout ? { rankedLoadout } : {}),
+    ...(questStats ? { questStats } : {}),
     usedAdminTest: game.usedAdminTest === true,
     publicAdminTest: game.usedAdminTest === true && game.publicAdminTest === true,
   } : result;

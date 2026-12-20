@@ -11,6 +11,7 @@ import { applyAppearance, resetPurchases, sameReset, shopSpent } from '../src/ga
 import { applyCoreCase, CORE_CASE_PRICE, CORE_CASE_WEIGHT, readCoreCollection } from '../src/game/cores.ts';
 import { ranking } from './ranking.mjs';
 import { coreMilestones } from './core-milestones.mjs';
+import { quests } from './quests.mjs';
 import { adminTools } from './admin.mjs';
 import { protectWinterProgress, winter } from './winter.mjs';
 import { winterDay, winterModifier, winterOpen } from '../src/game/winterEvent.ts';
@@ -127,8 +128,10 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     removeTest: (id, version, scope) => ranks.removeAdminTestBest(id, version, scope),
   });
   const milestones = coreMilestones(db);
+  const questService = quests(db, clock);
   const ranks = ranking(db, clock, {
     milestones,
+    quests: questService,
     canAdmin: hasAdminGrant,
     canStartAdmin: id => hasAdminGrant(id) && admin.enabled(id),
     publicTestOwner: () => ownerId,
@@ -274,6 +277,14 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   async function handle(req, res) {
     const route = req.url;
     const fail = (status, error) => send(res, status, { error });
+    if (route === '/api/quests' && req.method === 'GET') {
+      if (req.headers.origin !== undefined && req.headers.origin !== origin) return fail(403, 'origin');
+      if (req.headers['sec-fetch-site'] === 'cross-site') return fail(403, 'origin');
+      const now = clock();
+      const token = req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(cookie + '='))?.slice(cookie.length + 1);
+      const id = token ? currentUser.get(digest(token), now)?.player_id : undefined;
+      return send(res, 200, questService.status(id, now));
+    }
     if (!paths.has(route)) return fail(404, 'missing');
     if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['x-polygon'] !== '1' ||
         req.headers['content-type']?.split(';')[0] !== 'application/json') return fail(403, 'origin');

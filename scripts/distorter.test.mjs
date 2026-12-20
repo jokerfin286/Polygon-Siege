@@ -45,6 +45,8 @@ test('v9 legacy seeded order is unchanged, v10 inserts Distorter third, then the
     next.bossCount++;
   }
   assert.deepEqual([...new Set(endless)].sort(), [...CAMPAIGN_BOSS_IDS].sort());
+  assert.deepEqual(next.questStatistics.bosses, newOrder);
+  assert.equal(next.questStatistics.endless, true);
   assert.equal(game(distorterMainRules, true).spawnEnemy(DISTORTER_ID, 100, 100, 1), undefined);
 });
 
@@ -95,7 +97,9 @@ test('a real player laser breaks a node and its edges without scoring or loot; b
   assert.equal(g.distorterField.links.length, 1);
   assert.ok(g.distorterField.links.every(l => l.a !== n.id && l.b !== n.id));
   assert.deepEqual([g.kills, g.score, g.combo, g.xp, g.pickups.filter(p => p.active).length], before);
+  assert.deepEqual(g.questStatistics.bosses, []);
   g.killEnemy(boss);
+  assert.deepEqual(g.questStatistics.bosses, [DISTORTER_ID]);
   assert.equal(g.distorterField, null);
   assert.ok(!g.enemies.some(a => a.active && a.def.id === DISTORTER_NODE_ID));
 });

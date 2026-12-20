@@ -26,6 +26,7 @@ import { readWinterDaily, startWinter, WinterClaims, type WinterDaily, type Wint
 import { ShopModal } from './ui/Shop';
 import { useArmoryNews } from './ui/armory-news';
 import { FieldGuide } from './ui/FieldGuide';
+import { QuestBoard } from './ui/QuestBoard';
 import { Settings } from './ui/Settings';
 import { enemyName, loadLang, saveLang, t, type Lang } from './i18n';
 import { api, codeOf } from './account/api';
@@ -203,9 +204,10 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const [shopOpen, setShopOpen] = useState(false);
   const [shopInitialTab, setShopInitialTab] = useState<'shop' | 'cores'>('shop');
   const [guideOpen, setGuideOpen] = useState(false);
+  const [questOpen, setQuestOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const overlayRef = useRef(false);
-  overlayRef.current = buildOpen || adminOpen || adminMenuOpen || choosingMode || shopOpen || guideOpen || settingsOpen || accountOpen || !!starting;
+  overlayRef.current = buildOpen || adminOpen || adminMenuOpen || choosingMode || shopOpen || guideOpen || questOpen || settingsOpen || accountOpen || !!starting;
   const [lang, setLang] = useState<Lang>(() => loadLang());
   const metaRef = useRef<Meta>(meta);
   metaRef.current = meta;
@@ -689,6 +691,13 @@ function GameShell({ cloud, onSwitch, unreachable }: {
   const closeShop = useCallback(() => { setShopOpen(false); }, []);
   const openGuide = useCallback(() => { gameRef.current?.keys.clear(); sfx.select(); setGuideOpen(true); }, []);
   const closeGuide = useCallback(() => setGuideOpen(false), []);
+  const openQuests = useCallback(() => {
+    if (gameRef.current?.phase !== 'menu' || overlayRef.current) return;
+    gameRef.current.keys.clear();
+    sfx.select();
+    setQuestOpen(true);
+  }, []);
+  const closeQuests = useCallback(() => setQuestOpen(false), []);
   const openSettings = useCallback(() => {
     gameRef.current?.keys.clear();
     sfx.select();
@@ -1019,7 +1028,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
             <ProfileButton lang={lang} cloud={cloud} open={() => setAccountOpen(true)} />
             {unreachable && <span className="w-full text-center text-xs text-amber-200">{copy(lang).sessionFailed}</span>}
           </>}
-          onPlay={chooseMode} onShop={openShop} onLang={changeLang} onGuide={openGuide} onSettings={openSettings} />
+          onPlay={chooseMode} onShop={openShop} onLang={changeLang} onGuide={openGuide} onQuests={openQuests} onSettings={openSettings} />
       )}
       {accountOpen && <AccountDialog lang={lang} cloud={cloud} available={available}
         guest={{ version: 1, meta, scores, best }} onSwitch={onSwitch} onProfileChange={updateMeta} onClose={() => setAccountOpen(false)} />}
@@ -1044,6 +1053,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
           nextRun: inGame && !winterRun && adminGame?.adminAllowed === false,
           onChange: enabled => { void changeAdminPreference(enabled); } } : undefined}
         onShake={changeShake} onLang={changeLang} onClose={() => setSettingsOpen(false)} />}
+      {questOpen && st.phase === 'menu' && <QuestBoard lang={lang} online={available} signedIn={!!cloud} onClose={closeQuests} />}
       {guideOpen && <FieldGuide lang={lang} onClose={closeGuide}
         event={{ owned: winterOwned, collection: winterCollection, goal: WINTER_CRYSTAL_GOAL, signedIn: !!cloud,
           modifier: shownModifier, now: winterClock, dayChanged, serverOpen: serverWinter?.open }} />}

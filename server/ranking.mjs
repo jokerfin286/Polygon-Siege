@@ -27,7 +27,7 @@ function verify(input) {
   });
 }
 
-export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null, currentRevision, milestones } = {}) {
+export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null, currentRevision, milestones, quests } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS main_runs (
       id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -264,6 +264,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
         // claimed score or an administrator test. Ledger inserts are atomic
         // with settlement and survive later leaderboard resets.
         if (result && isBuildMainRules(run.rules)) milestones?.award(id, runId, result.score);
+        if (result && isBuildMainRules(run.rules)) quests?.accrue(id, run.started, result, verified.questStats);
         const standing = standingsFor(run.rules);
         const previous = standing.best.get(id);
         const improved = result !== null && isRankingImprovement(result.score, previous?.score);

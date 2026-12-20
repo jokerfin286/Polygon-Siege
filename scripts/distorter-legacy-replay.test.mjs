@@ -21,6 +21,7 @@ test('Actual v2.8 ordinary proof still verifies exactly on the new server', () =
 test('Actual v2.8 eight-boss authorized journal still verifies including Endless', () => {
   const validated = replayAdminAware(campaign.ticket, config, campaign.proof, true, adminTestRules);
   assert.equal(validated?.usedAdminTest, true);
+  assert.equal(validated?.questStats, undefined);
   assert.deepEqual(validated?.outcome, campaign.proof.outcome);
 });
 

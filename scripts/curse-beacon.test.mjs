@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { headlessGame, replay } from '../server/replay.mjs';
+import { headlessGame, replay, replayAdminAware } from '../server/replay.mjs';
 import { buildStartConfig, newMeta } from '../src/game/meta.ts';
 import { buildMainRules, balancedComboMainRules, RunLog, command, radix } from '../src/ranking/run.ts';
 
@@ -39,6 +39,9 @@ test('A beacon is optional, requires proximity and pays one existing replacement
   assert.equal(g.buildTokenSerial, 1);
   g.updateCursedBeacon();
   assert.equal(g.buildTokenSerial, 1);
+  assert.equal(g.questStatistics.beacons, 1);
+  g.reset(ticket);
+  assert.equal(g.questStatistics.beacons, 0);
 });
 
 test('Idle beacons expire and old, winter and already-full runs do not activate them', () => {
@@ -96,6 +99,12 @@ test('A real ranked beacon run replays exactly; early or old-rule activations ar
   const proof = log.proof(result);
   assert.ok(proof.actions.some(a => a % radix === command.activateBeacon));
   assert.deepEqual(replay(ticket, tuned, proof), proof.outcome);
+  const observed = replayAdminAware(ticket, tuned, { ...proof,
+    questStats: { bosses: ['made_up'], combo: 1e6, beacons: 1e6, endless: true },
+  }, false);
+  assert.deepEqual(observed.questStats, g.questStatistics);
+  assert.equal(observed.questStats.beacons, 1);
+  assert.ok(observed.questStats.combo > 0);
   assert.equal(replay(ticket, tuned, { ...proof, actions: [command.activateBeacon, ...proof.actions] }), null);
   assert.equal(replay({ ...ticket, rules: balancedComboMainRules }, tuned, proof), null);
 });

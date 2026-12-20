@@ -264,6 +264,16 @@ export class Game {
   private sniperT = 0; private flameT = 0; private beaconT = 0;
   private bossRotation = 0;
   private defeatedBosses = new Set<string>();
+  private completedCursedBeacons = 0;
+  /** Read-only snapshot for the authoritative ordinary-run replay. */
+  get questStatistics() {
+    return {
+      bosses: [...this.defeatedBosses],
+      combo: this.bestCombo,
+      beacons: this.completedCursedBeacons,
+      endless: this.endless,
+    };
+  }
   get bossesCleared() { return this.defeatedBosses.size; }
   private effectBudget = 192;
   wave = 1;
@@ -563,6 +573,7 @@ export class Game {
     this.victory = false;
     this.endless = false;
     this.defeatedBosses.clear();
+    this.completedCursedBeacons = 0;
     this.px = this.worldW / 2; this.py = this.worldH / 2;
     this.pvx = this.pvy = 0;
     this.keys.clear(); this.touchActive = false; this.wantDash = false;
@@ -2506,6 +2517,7 @@ export class Game {
     if (b) {
       if (t >= b.expires) {
         this.cursedBeacon = null;
+        if (b.started !== null && this.hp > 0) this.completedCursedBeacons++;
         if (b.started !== null && !this.buildTokenHeld && !this.buildTokenDrop) {
           this.buildTokenHeld = true;
           this.buildTokenSerial++;
