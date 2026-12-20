@@ -1,17 +1,19 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { Lang } from '../i18n';
 import {
-  WINTER_SECONDS, WINTER_CLOSES, WINTER_PHASES, winterOpen, winterCountdown, type WinterModifier, type WinterReward,
+  WINTER_SECONDS, WINTER_CRYSTAL_GOAL, WINTER_CLOSES, WINTER_PHASES, winterOpen, winterCountdown, type WinterModifier, type WinterReward,
 } from '../game/winterEvent';
 import { WINTER_BOSS } from '../game/winterEvent';
 import { EVIL_SANTA, POLAR_FORGER } from '../game/winterBosses';
-import { shapeVertices } from '../game/defs';
+import { CAMPAIGN_BOSS_IDS, shapeVertices } from '../game/defs';
 import './winter-event.css';
 import { MenuIcon } from './MenuIcon';
+import { ModeArt } from './ModeArt';
+import './mode-picker.css';
 
 const text = {
   ru: {
-    earned: 'Уже получено', locked: 'За выполнение обеих целей', objectives: 'Цели события', crystals: 'Кристаллы', bosses: 'Боссы', phase: 'Фаза', title: 'Новогодняя осада', choose: 'Выберите режим', normal: 'Обычный режим',
+    earned: 'Уже получено', locked: 'За выполнение обеих целей', objectives: 'Цели события', crystals: 'Кристаллы', bosses: 'Боссы', phase: 'Фаза', title: 'Новогодняя осада', choose: 'Выберите режим', normal: 'Обычный режим', playNormal: 'Играть', normalPreview: 'Победи {n} боссов и открой бесконечный режим.', winterPreview: 'За {min} минут победи {n} боссов и собери {goal} кристаллов.',
     goal: 'Победите всех {bosses} боссов и соберите {goal} кристаллов за один забег. Кристаллы выпадают из обычных врагов и боссов.',
     date: '16 декабря, 10:00 – 11 января, 03:00 (UTC+3)',
     until: 'До старта', left: 'До конца', days: 'дн.', play: 'Играть в событие', closed: 'Событие завершено',
@@ -28,7 +30,7 @@ const text = {
     bossRoster: 'Боссы события', maxPhases: 'Фаз: {n}', dayChanged: 'Условие дня обновилось. Проверьте его перед стартом.', serverClosed: 'Событие сейчас недоступно на сервере.',
   },
   en: {
-    earned: 'Already earned', locked: 'Complete both objectives to unlock', objectives: 'Event objectives', crystals: 'Crystals', bosses: 'Bosses', phase: 'Phase', title: 'New Year Siege', choose: 'Choose a mode', normal: 'Normal mode',
+    earned: 'Already earned', locked: 'Complete both objectives to unlock', objectives: 'Event objectives', crystals: 'Crystals', bosses: 'Bosses', phase: 'Phase', title: 'New Year Siege', choose: 'Choose a mode', normal: 'Normal mode', playNormal: 'Play', normalPreview: 'Defeat {n} bosses to unlock Endless mode.', winterPreview: 'Defeat {n} bosses and collect {goal} crystals in {min} minutes.',
     goal: 'Defeat all {bosses} bosses and collect {goal} crystals in one run. Regular enemies and bosses drop crystals.',
     date: 'December 16, 07:00 – January 11, 00:00 (UTC)',
     until: 'Starts in', left: 'Ends in', days: 'd', play: 'Play event', closed: 'Event ended',
@@ -190,11 +192,14 @@ export function WinterMenu({ lang, available, now, choosing, onDetails, onBack, 
 }) {
   const x = text[lang];
   const ref = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!choosing || !dialog) return;
-    const opener = document.activeElement;
+    const active = document.activeElement;
+    const opener = active === document.body ? document.querySelector<HTMLElement>('.dash-play') : active;
     dialog.showModal();
+    heading.current?.focus({ preventScroll: true });
     return () => {
       dialog.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
@@ -209,13 +214,37 @@ export function WinterMenu({ lang, available, now, choosing, onDetails, onBack, 
       <span className="dash-event-arrow"><MenuIcon name="chevron" /></span>
     </button>}
     {choosing && <dialog ref={ref} aria-labelledby="mode-title" onCancel={e => { e.preventDefault(); onBack(); }}
-    className="winter-mode-picker glass anim-in m-auto max-h-[92dvh] w-[min(29rem,92vw)] space-y-3 overflow-auto rounded-3xl border border-cyan-300/30 p-5 text-center text-slate-100 backdrop:bg-[#030813]/85">
-    <h2 id="mode-title" className="mb-1 font-display text-xl font-bold text-cyan-100">{x.choose}</h2>
-    <button type="button" className={button + ' w-full'} onClick={() => onStart(false)}>{x.normal}</button>
-    <button type="button" className={button + ' winter-mode-event w-full'} disabled={!available}
-      onClick={() => onStart(true)}><span aria-hidden="true">❄ </span>{x.play}</button>
-    {dayChanged && <p role="status" className="sr-only">{x.dayChanged}</p>}
-    <button type="button" className="min-h-11 w-full rounded-xl border border-white/15 text-sm hover:bg-white/10" onClick={onBack}>{x.menu}</button>
+      className="mode-picker anim-in scroll-thin">
+      <h2 id="mode-title" ref={heading} tabIndex={-1}>{x.choose}</h2>
+      <div className="mode-picker-choices">
+        <section className="mode-card" aria-labelledby="mode-normal-title">
+          <ModeArt />
+          <div className="mode-card-body">
+            <h3 id="mode-normal-title">{x.normal}</h3>
+            <p id="mode-normal-detail">{x.normalPreview.replace('{n}', String(CAMPAIGN_BOSS_IDS.length))}</p>
+            <button type="button" className="mode-start" onClick={() => onStart(false)} aria-describedby="mode-normal-detail">
+              <MenuIcon name="play" />{x.playNormal}
+            </button>
+          </div>
+        </section>
+        <section className="mode-card" data-seasonal aria-labelledby="mode-winter-title">
+          <ModeArt winter />
+          <div className="mode-card-body">
+            <h3 id="mode-winter-title">{x.title}</h3>
+            <p id="mode-winter-detail">{x.winterPreview.replace('{min}', String(WINTER_SECONDS / 60))
+              .replace('{n}', String(winterBosses.length)).replace('{goal}', String(WINTER_CRYSTAL_GOAL))}</p>
+            <button type="button" className="mode-start" onClick={() => onStart(true)} disabled={!available}
+              aria-describedby={available || now >= WINTER_CLOSES ? 'mode-winter-detail' : 'mode-winter-detail mode-winter-disabled'}>
+              <MenuIcon name="snow" />{now >= WINTER_CLOSES ? x.closed : x.play}
+            </button>
+            {!available && now < WINTER_CLOSES && <small id="mode-winter-disabled">
+              {winterOpen(now) ? x.serverClosed : x.until + ' · ' + (days > 0 ? days + ' ' + x.days + ' ' : '') + clock}
+            </small>}
+          </div>
+        </section>
+      </div>
+      {dayChanged && <p role="status" className="sr-only">{x.dayChanged}</p>}
+      <button type="button" className="mode-back" onClick={onBack}><MenuIcon name="back" />{x.menu}</button>
     </dialog>}
   </>;
 }

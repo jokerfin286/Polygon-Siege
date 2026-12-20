@@ -119,11 +119,6 @@
   overflow-wrap:anywhere;
 }
 .winter-boss-active span { color:#bcd8ec; }
-.winter-mode-event {
-  border-color: #84d9fcaa;
-  background: linear-gradient(125deg,#215577,#192b51);
-}
-.winter-mode-event:disabled { filter: saturate(.55); }
 .winter-guide {
   display: grid;
   gap: 10px;

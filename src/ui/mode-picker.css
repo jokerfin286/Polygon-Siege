@@ -1,0 +1,84 @@
+.mode-picker {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(71rem, 86vw);
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - max(24px,env(safe-area-inset-top)) - max(24px,env(safe-area-inset-bottom)));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #35c3cf;
+  border-radius: clamp(20px,2.4vw,36px);
+  padding: clamp(1.05rem,2.05vw,2rem);
+  background: linear-gradient(160deg,#101e32 2%,#091422 84%);
+  color: #edf6ff;
+  box-shadow: 0 24px 80px #02070f99;
+  font-family: system-ui, sans-serif;
+  text-align: center;
+}
+.mode-picker::backdrop { background: #04111c9c; backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); }
+.mode-picker h2 { font-size: clamp(1.62rem,2.75vw,2.6rem); font-weight: 780; line-height: 1.15; margin-block: 0 clamp(1rem,1.8vw,1.65rem); }
+.mode-picker h2:focus { outline: none; }
+.mode-picker-choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(.85rem,1.65vw,1.65rem); }
+.mode-card {
+  --mode-accent: #45eddb;
+  --mode-button: linear-gradient(155deg,#105360,#082b36 90%);
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #416f87;
+  border-radius: clamp(15px,1.5vw,25px);
+  background: #0d1d2b;
+}
+.mode-card[data-seasonal] { --mode-accent: #78ccf6; --mode-button: linear-gradient(155deg,#205878,#102c48 90%); }
+.mode-art { display: block; width: 100%; aspect-ratio: 540 / 225; max-height: 225px; background: #0a1a28; }
+.mode-card-body { display: grid; flex: 1; grid-template-rows: auto 1fr auto; justify-items: center; gap: .55rem; padding: 0 clamp(.65rem,1.8vw,1.85rem) clamp(.85rem,1.55vw,1.65rem); }
+.mode-card-body h3 { font-weight: 750; line-height: 1.16; font-size: clamp(1.15rem,2vw,2rem); margin-block-start: .45rem; }
+.mode-card-body p { color: #b2cbdf; font-size: clamp(.82rem,1.17vw,1.2rem); line-height: 1.4; text-wrap: balance; }
+.mode-card-body small { color: #bad1e3; font-size: .75rem; }
+.mode-picker button { display: inline-flex; align-items: center; justify-content: center; gap: .64em; min-height: 44px; cursor: pointer; }
+.mode-picker button svg { width: 1.2em; flex: none; }
+.mode-picker button:focus-visible { outline: 2px solid #e4fdff; outline-offset: -5px; }
+.mode-picker .mode-start {
+  width: 100%;
+  min-block-size: clamp(46px,4.6vw,73px);
+  margin-top: clamp(.28rem,1vw,1.05rem);
+  padding: .35rem .65rem;
+  border: 1.5px solid var(--mode-accent);
+  border-radius: clamp(12px,1.35vw,22px);
+  background: var(--mode-button);
+  color: #e6faff;
+  font-size: clamp(.98rem,1.72vw,1.7rem);
+  font-weight: 740;
+}
+.mode-start:not(:disabled):hover { filter: brightness(1.23); }
+.mode-start:disabled { opacity: .63; cursor: not-allowed; }
+.mode-picker .mode-back {
+  width: 93%;
+  min-height: clamp(44px,4vw,64px);
+  padding: .35rem .65rem;
+  margin-top: clamp(.8rem,1.75vw,1.7rem);
+  border: 1px solid #456278;
+  border-radius: clamp(12px,1.2vw,18px);
+  background: #10223873;
+  font-size: clamp(1rem,1.55vw,1.55rem);
+  font-weight: 620;
+}
+.mode-back:hover { background: #182b3e; }
+@media (max-width: 680px) {
+  .mode-picker { width: min(94vw,31rem); max-width: calc(100vw - 18px); padding: clamp(.7rem,3.8vw,1.35rem); max-height: calc(100dvh - max(12px,env(safe-area-inset-top)) - max(12px,env(safe-area-inset-bottom))); }
+  .mode-picker h2 { font-size: clamp(1.3rem,5.1vw,1.87rem); margin-block-end: .8rem; }
+  .mode-picker-choices { grid-template-columns: minmax(0,1fr); gap: .65rem; }
+  .mode-art { aspect-ratio: 3.2; max-height: 116px; }
+  .mode-card-body { gap: .38rem; padding-inline: .62rem; }
+  .mode-card-body h3 { margin-block-start: .18rem; font-size: clamp(1.02rem,4.75vw,1.4rem); }
+  .mode-card-body p { font-size: clamp(.77rem,3.45vw,.97rem); }
+  .mode-start { font-size: clamp(.96rem,4.12vw,1.21rem); }
+  .mode-picker .mode-back { width: 100%; }
+}
+@media (max-height: 530px) and (min-width: 681px) {
+  .mode-art { max-height: 25dvh; }
+  .mode-picker h2 { margin-block-end: .65rem; }
+  .mode-picker .mode-back { margin-block-start: .6rem; }
+}
