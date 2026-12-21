@@ -55,7 +55,7 @@ function verify(workerData) {
   });
 }
 
-export function winter(db, clock) {
+export function winter(db, clock, competitive) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS winter_runs (
       id TEXT PRIMARY KEY NOT NULL, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -84,13 +84,24 @@ export function winter(db, clock) {
     if (!winterOpen(now)) return { error: 'closed' };
     const day = winterDay(now);
     if (data.day !== undefined && data.day !== day) return { error: 'dayChanged' };
-    if (now >= nextCleanup) {
-      expire.run(now - dayMs);
-      nextCleanup = now + 3600_000;
-    }
     const runId = randomUUID(), seed = randomBytes(4).readUInt32LE();
     const modifier = winterModifier(now);
-    issue.run(runId, account.user.id, now, seed, WINTER_RULES, day, modifier, JSON.stringify(buildWinterStartConfig()));
+    const cleanup = now >= nextCleanup;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const decision = competitive?.start(account.user.id, now);
+      if (decision) {
+        db.exec('ROLLBACK');
+        return { error: decision };
+      }
+      if (cleanup) expire.run(now - dayMs);
+      issue.run(runId, account.user.id, now, seed, WINTER_RULES, day, modifier, JSON.stringify(buildWinterStartConfig()));
+      db.exec('COMMIT');
+      if (cleanup) nextCleanup = now + 3600_000;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
     return { runId, seed, rules: WINTER_RULES, day, modifier };
   }
 
@@ -100,6 +111,7 @@ export function winter(db, clock) {
     if (!run) return badRun;
     // A saved receipt is authoritative, regardless of expiry or a later UTC day.
     if (run.status !== 'open') return receipt(run);
+    if (competitive?.restricted(id)) return { error: 'competitiveRestricted' };
     const age = clock() - run.started;
     if (run.rules !== WINTER_RULES || age < 0 || age > dayMs ||
         !validProof(proof) || proof.ticks > tickLimit || proof.ticks > (age + 2000) * hz / 1000) return badRun;
@@ -126,6 +138,10 @@ export function winter(db, clock) {
         db.exec('ROLLBACK');
         return current ? receipt(current) : badRun;
       }
+      if (competitive?.restricted(id)) {
+        db.exec('ROLLBACK');
+        return { error: 'competitiveRestricted' };
+      }
       let reward = null;
       if (won) {
         const stored = getProgress.get(id);
@@ -145,6 +161,7 @@ export function winter(db, clock) {
         }
       }
       const accepted = result !== null;
+      competitive?.finish(id, accepted, accepted ? Math.ceil(ticks * 1000 / hz) : 0);
       if (complete.run(accepted ? 'accepted' : 'rejected', won ? 1 : 0, reward, run.id, id).changes !== 1) {
         throw new Error('Winter receipt was not saved');
       }

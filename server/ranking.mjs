@@ -27,7 +27,7 @@ function verify(input) {
   });
 }
 
-export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null, currentRevision, milestones, quests } = {}) {
+export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null, currentRevision, milestones, quests, competitive } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS main_runs (
       id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -186,6 +186,11 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
         db.exec('COMMIT');
         return badRun;
       }
+      const decision = competitive?.start(id, now);
+      if (decision) {
+        db.exec('ROLLBACK');
+        return { error: decision };
+      }
       const cleanup = now >= nextCleanup;
       if (cleanup) {
         // Keep permanent records and their logs; expire superseded tickets.
@@ -216,6 +221,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
     const run = getRun.get(data.runId, id);
     if (!run) return badRun;
     if (run.status !== 'open') return receipt(id, run);
+    if (competitive?.restricted(id)) return { error: 'competitiveRestricted' };
     const age = clock() - run.started;
     if ((run.rules !== portableMainRules && run.rules !== legacyMainRules && !isBuildMainRules(run.rules)) || age > week || !validProof(data) || data.ticks > (age + 2000) * hz / 1000) return badRun;
     const pending = active.get(id);
@@ -243,6 +249,10 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
         db.exec('ROLLBACK');
         return saved ? receipt(id, saved) : badRun;
       }
+      if (competitive?.restricted(id)) {
+        db.exec('ROLLBACK');
+        return { error: 'competitiveRestricted' };
+      }
       const eligibleTest = adminAllowed && run.admin_rules === adminTestRules && canAdmin(id);
       const usedAdmin = verified?.usedAdminTest === true;
       const result = usedAdmin && !eligibleTest ? null : verified?.outcome ?? null;
@@ -263,6 +273,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
         // A case comes only from the verified ordinary result, never the
         // claimed score or an administrator test. Ledger inserts are atomic
         // with settlement and survive later leaderboard resets.
+        competitive?.finish(id, !!result, result ? Math.ceil(ticks * 1000 / hz) : 0);
         if (result && isBuildMainRules(run.rules)) milestones?.award(id, runId, result.score);
         if (result && isBuildMainRules(run.rules)) quests?.accrue(id, run.started, result, verified.questStats);
         const standing = standingsFor(run.rules);

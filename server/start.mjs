@@ -6,6 +6,9 @@ import { createApi } from './api.mjs';
 import { hosting } from './hosting.mjs';
 
 const { port, origin, host, database, railway } = hosting(process.env);
+const deployedCommit = process.env.RAILWAY_GIT_COMMIT_SHA;
+const deploymentHeader = /^[a-f0-9]{40}$/.test(deployedCommit ?? '')
+  ? { 'X-Polygon-Commit': deployedCommit } : {};
 const page = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8')
   .replace('<html lang="en">', '<html lang="en" data-accounts="enabled">');
 if (!page.includes('data-accounts="enabled"')) throw new Error('Build the game first with npm run build.');
@@ -23,7 +26,7 @@ const server = createServer((req, res) => {
   }
   const target = req.url.split('?')[0];
   if (target === '/healthz') {
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...deploymentHeader });
     return res.end('{"ok":true}');
   }
   const found = ['/', '/index.html', '/Polygon-Siege/', '/Polygon-Siege/index.html'].includes(target);

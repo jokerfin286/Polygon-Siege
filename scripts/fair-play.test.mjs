@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { createServer } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApi } from '../server/api.mjs';
+import { fairPlay, fairPlayReview, changeCompetitiveRestriction } from '../server/fair-play.mjs';
+import { buildMainRules } from '../src/ranking/run.ts';
+import { WINTER_RULES, winterDay, winterOpen } from '../src/game/winterEvent.ts';
+import { blankProgress } from '../src/account/progress.ts';
+
+test('competitive activity is bounded, private and only a review signal; restriction expires', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE players(id TEXT PRIMARY KEY, login TEXT); INSERT INTO players VALUES('a','Orbit'),('b','Other');");
+  let now = Date.UTC(2026, 11, 21, 12);
+  let guard = fairPlay(db, () => now);
+  for (let i=0; i<5; i++) assert.equal(guard.start('a', now), undefined);
+  assert.equal(guard.start('a', now), 'rate');
+  assert.equal(guard.start('b', now), undefined);
+  guard = fairPlay(db, () => now);
+  assert.equal(guard.start('a', now), 'rate');
+  now += 12_000;
+  assert.equal(guard.start('a', now), undefined);
+  assert.deepEqual(fairPlayReview(db, now), []);
+  for (let i=0; i<16; i++) guard.finish('a', false);
+  assert.deepEqual(fairPlayReview(db, now).map(row => row.login), ['Orbit']);
+  assert.equal(guard.restricted('a'), false);
+  assert.throws(() => changeCompetitiveRestriction(db, 'orbit', now, 1));
+  assert.throws(() => changeCompetitiveRestriction(db, 'Orbit', now, 169));
+  changeCompetitiveRestriction(db, 'Orbit', now, 1);
+  assert.equal(guard.start('a', now), 'competitiveRestricted');
+  assert.equal(guard.restricted('b'), false);
+  changeCompetitiveRestriction(db, 'Orbit', now, 0);
+  assert.equal(guard.restricted('a'), false);
+  changeCompetitiveRestriction(db, 'Orbit', now, 1);
+  now += 3600_000;
+  assert.equal(guard.restricted('a'), false);
+  now += 8 * 86400_000;
+  assert.equal(guard.start('b', now), undefined);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM competitive_activity WHERE player_id='a'").get().n, 0);
+});
+
+test('both game modes share intake; operator controls persist without blocking account or old receipts', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ps-fair-'));
+  const database = join(dir, 'test.sqlite');
+  let now = Date.UTC(2026, 11, 21, 12);
+  assert.equal(winterOpen(now), true);
+  let api;
+  const server = createServer((req, res) => api.handle(req, res));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  api = createApi({ origin, database, clock: () => now });
+  const control = new DatabaseSync(database);
+  t.after(async () => {
+    control.close();
+    await new Promise(resolve => server.close(resolve));
+    api.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  let cookie = '';
+  async function req(path, data, status = 200) {
+    const response = await fetch(origin + '/api/' + path, { method: 'POST',
+      headers: { origin, cookie, 'Content-Type': 'application/json', 'X-Polygon': '1' }, body: JSON.stringify(data) });
+    if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
+    const payload = await response.json();
+    assert.equal(response.status, status, JSON.stringify(payload));
+    return payload;
+  }
+  const { user } = await req('register', { login: 'Orbit', password: 'StrongFixturePassword' });
+  await req('progress', { userId: user.id, progress: blankProgress(), revision: 0 });
+  const main = { userId: user.id, revision: 1, mode: 'main', rules: buildMainRules };
+  const winter = { userId: user.id, rules: WINTER_RULES, day: winterDay(now) };
+  await req('runs/start', { ...main, revision: 0 }, 400);
+  const a = await req('runs/start', main);
+  const b = await req('winter/start', winter);
+  for (let i=0; i<3; i++) await req('runs/start', main);
+  assert.deepEqual(await req('winter/start', winter, 429), { error: 'rate' });
+  assert.equal(control.prepare('SELECT sum(starts) AS n FROM competitive_activity').get().n, 5);
+  now += 12_000;
+  await req('winter/start', winter);
+  control.prepare("UPDATE winter_runs SET status='accepted' WHERE id=?").run(b.runId);
+  changeCompetitiveRestriction(control, 'Orbit', now, 1);
+  const restricted = { error: 'competitiveRestricted' };
+  assert.deepEqual(await req('runs/start', main, 403), restricted);
+  assert.deepEqual(await req('runs/finish', { ...main, runId: a.runId }, 403), restricted);
+  assert.deepEqual(await req('winter/start', winter, 403), restricted);
+  assert.equal((await req('winter/finish', { ...winter, runId: b.runId })).accepted, true);
+  assert.equal((await req('session', {})).user.id, user.id);
+  changeCompetitiveRestriction(control, 'Orbit', now, 0);
+  now += 12_000;
+  assert.ok((await req('runs/start', main)).runId);
+});

@@ -9,6 +9,7 @@ import { isIP } from 'node:net';
 import { applyPrestige, legacySafePrestige, RESET_UNLOCK_TERMS } from '../src/game/prestige.ts';
 import { applyAppearance, resetPurchases, sameReset, shopSpent } from '../src/game/meta.ts';
 import { applyCoreCase, CORE_CASE_PRICE, CORE_CASE_WEIGHT, readCoreCollection } from '../src/game/cores.ts';
+import { fairPlay } from './fair-play.mjs';
 import { ranking } from './ranking.mjs';
 import { coreMilestones } from './core-milestones.mjs';
 import { quests } from './quests.mjs';
@@ -94,7 +95,8 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     'CREATE TABLE IF NOT EXISTS profile_visibility (player_id TEXT PRIMARY KEY NOT NULL',
     'REFERENCES players(id) ON DELETE CASCADE) STRICT;',
   ].join(' '));
-  const event = winter(db, clock);
+  const competitive = fairPlay(db, clock);
+  const event = winter(db, clock, competitive);
   const optedIn = db.prepare('SELECT 1 FROM profile_visibility WHERE player_id=?');
   const publishProfile = db.prepare('INSERT INTO profile_visibility (player_id) VALUES (?) ON CONFLICT(player_id) DO NOTHING');
   const unpublishProfile = db.prepare('DELETE FROM profile_visibility WHERE player_id=?');
@@ -131,6 +133,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   const questService = quests(db, clock);
   const ranks = ranking(db, clock, {
     milestones,
+    competitive,
     quests: questService,
     canAdmin: hasAdminGrant,
     canStartAdmin: id => hasAdminGrant(id) && admin.enabled(id),
@@ -378,18 +381,20 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       else setTitle.run(id, data.title);
       return send(res, 200, account(id));
     }
+    const competitiveErrorStatus = error => error === 'rate' ? 429 : error === 'competitiveRestricted' ? 403 :
+      error === 'busy' ? 503 : error === 'dayChanged' ? 409 : 400;
     if (route === winterStartPath || route === winterFinishPath) {
       if (throttle(route + ':' + id, 15)) return fail(429, 'rate');
       const response = route === winterStartPath ? event.start(account(id), data) : await event.finish(id, data);
       if (response.error) {
-        return fail(response.error === 'busy' ? 503 : response.error === 'dayChanged' ? 409 : 400, response.error);
+        return fail(competitiveErrorStatus(response.error), response.error);
       }
       return send(res, 200, route === winterFinishPath ? { ...response, account: account(id) } : response);
     }
     if (route === '/api/runs/start' || route === '/api/runs/finish') {
       if (throttle(route + ':' + id, 15)) return fail(429, 'rate');
       const response = route === '/api/runs/start' ? ranks.start(account(id), data) : await ranks.finish(id, data);
-      if (response.error) return fail(response.error === 'busy' ? 503 : 400, response.error);
+      if (response.error) return fail(competitiveErrorStatus(response.error), response.error);
       return send(res, 200, response);
     }
     const previous = account(id);

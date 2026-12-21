@@ -130,7 +130,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     if (!currentRankedRun.current || currentRankedRun.current === runId)
       setRankStatus(status === 'rejected' && adminResultRun.current === runId ? 'adminUnverified' : status);
   }, cloud.resetGeneration) : null);
-  const [starting, setStarting] = useState<'waiting' | 'failed' | null>(null);
+  const [starting, setStarting] = useState<'waiting' | 'failed' | 'rate' | 'restricted' | null>(null);
   const startingWinter = useRef(false);
   const launching = useRef(false);
   const dashRing = useRef<SVGCircleElement | null>(null);
@@ -542,7 +542,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
           setChoosingMode(true);
           launching.current = false;
           setStarting(null);
-        } else setStarting('failed');
+        } else setStarting(code === 'rate' ? 'rate' : code === 'competitiveRestricted' ? 'restricted' : 'failed');
         return;
       }
     }
@@ -1052,12 +1052,16 @@ function GameShell({ cloud, onSwitch, unreachable }: {
           {starting === 'waiting' ? (startingWinter.current
             ? (lang === 'ru' ? 'Готовим забег события…' : 'Starting an event run…')
             : (lang === 'ru' ? 'Подключаемся к рейтингу…' : 'Starting ranked run…')) : <>
-            <p>{startingWinter.current
+            <p>{starting === 'rate'
+              ? (lang === 'ru' ? 'Слишком много запусков подряд. Подожди немного и попробуй снова.' : 'Too many starts in a row. Wait a moment and try again.')
+              : starting === 'restricted'
+              ? (lang === 'ru' ? 'Новые рейтинговые забеги и забеги события временно недоступны для этого аккаунта.' : 'New ranked and event runs are temporarily unavailable for this account.')
+              : startingWinter.current
               ? (lang === 'ru' ? 'Не удалось начать забег события. Проверь связь и вход в аккаунт.' : 'Could not start the event run. Check your connection and account.')
               : (lang === 'ru' ? 'Рейтинговый старт недоступен. Проверь связь и синхронизацию профиля.' : 'Ranked start unavailable. Check your connection and profile sync.')}</p>
-            <button className="block w-full rounded-xl bg-cyan-400/15 py-3 font-bold" onClick={() => { launching.current = false; void launch(startingWinter.current); }}>
+            {starting !== 'restricted' && <button className="block w-full rounded-xl bg-cyan-400/15 py-3 font-bold" onClick={() => { launching.current = false; void launch(startingWinter.current); }}>
               {lang === 'ru' ? 'Повторить подключение' : 'Retry connection'}
-            </button>
+            </button>}
             <button className="py-1" onClick={() => { launching.current = false; setStarting(null); }}>{lang === 'ru' ? 'Назад' : 'Back'}</button>
           </>}
         </div>
