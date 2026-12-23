@@ -1,3 +1,4 @@
+import { RiftOutcome } from './Rift';
 import { QuestText } from './QuestText';
 import { offeredElementalPair } from '../game/elementalPairs';
 import { BuildSummary, buildUpgradeDescription, type ReplacementScreenProps } from './BuildMode';
@@ -513,8 +514,8 @@ export function CampaignClearScreen({ lang, st, onContinue, onQuit }: {
   );
 }
 
-export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight, status, coreMilestones, adminTest = false }: {
-  adminTest?: boolean; coreMilestones?: readonly number[];
+export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight, status, coreMilestones, adminTest = false, ranked = false }: {
+  adminTest?: boolean; ranked?: boolean; coreMilestones?: readonly number[];
   status: RankStatus | null;
   lang: Lang; st: PublicState; scores: ScoreRow[]; onRestart: () => void; onQuit: () => void; highlight: number;
 }) {
@@ -551,6 +552,7 @@ export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight,
                 ? 'Тестовый результат не подтверждён и не опубликован.'
                 : 'The test result was not verified or published.'}</p>
             : <RankNotice lang={lang} status={status} />}
+          <RiftOutcome lang={lang} rift={st.rift} test={adminTest} ranked={ranked} />
           {!adminTest && <CoreMilestoneNotice lang={lang} scores={coreMilestones} />}
           {victory && !adminTest && (
             <div className="mt-3 grid grid-cols-2 gap-2">
@@ -562,10 +564,10 @@ export function GameOverScreen({ lang, st, scores, onRestart, onQuit, highlight,
               </div>
             </div>
           )}
-          {st.coinsEarned > 0 && (
+          {!adminTest && st.coinsEarned > 0 && (
             <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1">
               <span className="text-sm">🪙</span>
-              <span className="tnum font-display text-sm font-bold text-amber-300">{t(lang, 'coinsEarned', { n: st.coinsEarned.toLocaleString() })}</span>
+              <span className="tnum font-display text-sm font-bold text-amber-300">{ranked && st.rift?.status === 'cleared' ? `${lang === 'ru' ? 'Монеты за забег' : 'Run coins'}: ${st.coinsEarned.toLocaleString(lang)}` : t(lang, 'coinsEarned', { n: st.coinsEarned.toLocaleString() })}</span>
             </div>
           )}
         </div>

@@ -11,6 +11,7 @@ import { applyAppearance, resetPurchases, sameReset, shopSpent } from '../src/ga
 import { applyCoreCase, CORE_CASE_PRICE, CORE_CASE_WEIGHT, readCoreCollection } from '../src/game/cores.ts';
 import { fairPlay } from './fair-play.mjs';
 import { ranking } from './ranking.mjs';
+import { createRiftWallet } from './rift-wallet.mjs';
 import { coreMilestones } from './core-milestones.mjs';
 import { quests } from './quests.mjs';
 import { adminTools } from './admin.mjs';
@@ -131,7 +132,9 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   });
   const milestones = coreMilestones(db);
   const questService = quests(db, clock);
+  const riftWallet = createRiftWallet(db, clock);
   const ranks = ranking(db, clock, {
+    riftWallet,
     milestones,
     competitive,
     quests: questService,
@@ -176,13 +179,17 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     const row = selectUser.get(id);
     const adminState = admin.state(id);
     const epoch = resetEpoch.get(id)?.reset_id;
-    const caseRevision = coreCaseRevision.get(id)?.revision;
+    // This existing wire token protects inventory-changing wallet writes,
+    // including verified Rift credits, even for an older tab.
+    const riftCreditRevision = riftWallet.revision(id);
+    const caseRevision = Math.max(coreCaseRevision.get(id)?.revision ?? 0, riftCreditRevision);
     const earnedCases = milestones.state(id);
     return { user: { id, login: row.login }, revision: row.revision, updatedAt: row.updated_at,
       progress: row.progress ? JSON.parse(row.progress) : null,
       profilePublic: !!optedIn.get(id),
       ...(epoch ? { resetEpoch: epoch } : {}),
       ...(caseRevision ? { coreCaseRevision: caseRevision } : {}),
+      ...(riftCreditRevision ? { riftCreditRevision } : {}),
       ...(earnedCases.revision ? { coreMilestoneRevision: earnedCases.revision } : {}),
       ...(earnedCases.available ? { freeCoreCases: earnedCases.available } : {}),
       ...(adminState ? { admin: adminState } : {}),
@@ -530,18 +537,32 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     // resurrect surrendered inventory or refund an already paid core case
     // via ordinary snapshot writes, even when an older client learns the revision.
     const epoch = resetEpoch.get(id)?.reset_id;
+    // If only verified bonuses landed while an ordinary save was in flight,
+    // rebase that save (including an offline result) rather than erase either
+    // side. Any concurrent purchase/reset/other edit uses normal conflict rules.
+    const delta = data.revision < previous.revision
+      ? riftWallet.since(id, data.revision, previous.revision) : null;
+    const caseBarrier = coreCaseRevision.get(id)?.revision ?? 0;
+    const sawOriginalBarrier = caseBarrier <= data.revision &&
+      (data.coreCaseRevision ?? 0) === Math.max(caseBarrier, riftWallet.revision(id, data.revision));
+    // Older clients cannot carry a rebased credit into a second queued local edit.
+    // Fail closed on the existing inventory barrier rather than acknowledge their stale write.
+    const canAdjust = data.riftWalletVersion === 1 && delta && delta.coins > 0 && sawOriginalBarrier;
+    const onlyRift = canAdjust && delta.count === previous.revision - data.revision;
     if ((epoch && data.resetEpoch !== epoch) ||
-        (previous.coreCaseRevision && data.coreCaseRevision !== previous.coreCaseRevision) ||
+        (previous.coreCaseRevision && data.coreCaseRevision !== previous.coreCaseRevision && !canAdjust) ||
         (previous.progress && (epoch || previous.progress.meta.lastReset) && !sameReset(progress.meta, previous.progress.meta))) {
       return send(res, 409, { error: 'conflict', latest: previous });
     }
     // Seasonal ownership is server-only. Older clients preserve choices they
     // cannot represent; a save/import can never award an item.
+    if (canAdjust) progress.meta.coins = Math.min(Number.MAX_SAFE_INTEGER, progress.meta.coins + delta.coins);
     const protectedProgress = preserveCoreCollection({ ...progress, meta: legacySafePrestige(progress.meta, previous.progress?.meta) }, previous.progress);
     const canonical = readProgress(protectWinterProgress(protectedProgress, previous.progress, data.winterChoices));
     if (!canonical) return fail(400, 'badSave');
     const json = JSON.stringify(canonical);
-    const result = previous.revision === data.revision ? update.run(json, clock(), id, data.revision) : null;
+    const result = previous.revision === data.revision || onlyRift
+      ? update.run(json, clock(), id, previous.revision) : null;
     const latest = account(id);
     if (!result?.changes && JSON.stringify(latest.progress) !== json) {
       return send(res, 409, { error: 'conflict', latest });

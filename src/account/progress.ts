@@ -39,6 +39,7 @@ export interface Account {
   progress: Progress | null;
   resetEpoch?: string;
   coreCaseRevision?: number;
+  riftCreditRevision?: number;
   freeCoreCases?: number;
   coreMilestoneRevision?: number;
   cosmetics?: AccountCosmetics;

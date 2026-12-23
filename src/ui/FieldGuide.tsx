@@ -1,3 +1,4 @@
+import { RiftGuide } from './Rift';
 import { buildUpgradeDescription } from './BuildMode';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { CAMPAIGN_BOSS_IDS, ENEMIES, SHAPES, SHAPE_ORDER, UPGRADES, shapeVertices, type EnemyDef, type ShapeDef, type UpgDef } from '../game/defs';
@@ -7,7 +8,7 @@ import { t, enemyName, enemyTactic, shapeBlurb, shapeName, upgName, upgDesc, typ
 import { WinterGuide, type WinterGuideState } from './WinterEvent';
 import './field-guide.css';
 
-const tabs = ['cores', 'masteries', 'upgrades', 'enemies', 'bosses', 'event'] as const;
+const tabs = ['cores', 'masteries', 'upgrades', 'enemies', 'bosses', 'rift', 'event'] as const;
 type Tab = typeof tabs[number];
 interface Entry {
   id: string; name: string; desc: string; color: string; sides: number;
@@ -76,8 +77,8 @@ function AimDiagram({ lang }: { lang: Lang }) {
 }
 
 const sectionCopy = {
-  ru: { title: 'Справочник', brand: 'ОСАДА ПОЛИГОНОВ', cores: 'Ядра', equipped: 'Выбрано', coreTip: 'Выбирай ядро в Арсенале перед обычным забегом. Новые ядра выпадают из кейсов.', speed: 'Скорость', attack: 'Атака', masteries: 'Мастерство', upgrades: 'Улучшения', enemies: 'Враги', bosses: 'Боссы', event: 'Событие', records: 'Найдено записей', collection: 'Кампания', allForms: 'Все фигуры', search: 'Поиск в справочнике' },
-  en: { title: 'Field Guide', brand: 'POLYGON SIEGE', cores: 'Cores', equipped: 'Equipped', coreTip: 'Equip a core in the Armory before a Normal run. Discover new cores in Core Cases.', speed: 'Speed', attack: 'Attack', masteries: 'Mastery', upgrades: 'Upgrades', enemies: 'Enemies', bosses: 'Bosses', event: 'Event', records: 'Entries found', collection: 'Campaign', allForms: 'All shapes', search: 'Search the guide' },
+  ru: { title: 'Справочник', brand: 'ОСАДА ПОЛИГОНОВ', cores: 'Ядра', equipped: 'Выбрано', coreTip: 'Выбирай ядро в Арсенале перед обычным забегом. Новые ядра выпадают из кейсов.', speed: 'Скорость', attack: 'Атака', masteries: 'Мастерство', upgrades: 'Улучшения', enemies: 'Враги', bosses: 'Боссы', rift: 'Разлом', event: 'Событие', records: 'Найдено записей', collection: 'Кампания', allForms: 'Все фигуры', search: 'Поиск в справочнике' },
+  en: { title: 'Field Guide', brand: 'POLYGON SIEGE', cores: 'Cores', equipped: 'Equipped', coreTip: 'Equip a core in the Armory before a Normal run. Discover new cores in Core Cases.', speed: 'Speed', attack: 'Attack', masteries: 'Mastery', upgrades: 'Upgrades', enemies: 'Enemies', bosses: 'Bosses', rift: 'Rift', event: 'Event', records: 'Entries found', collection: 'Campaign', allForms: 'All shapes', search: 'Search the guide' },
 } as const;
 
 export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose, event }: { lang: Lang; equippedCore: string; initialTab?: Tab; onClose: () => void; event: WinterGuideState }) {
@@ -110,7 +111,7 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
       const form = entry.upgrade?.forShape;
       return `${entry.name} ${entry.desc} ${form ? shapeName(lang, form, SHAPES[form].name) : ''}`.toLocaleLowerCase(lang).includes(search);
     };
-    if (tab === 'event') return [];
+    if (tab === 'event' || tab === 'rift') return [];
     if (tab === 'cores') return SHAPE_ORDER.map(id => {
       const core = SHAPES[id];
       return { id, core, name: shapeName(lang, id, core.name), desc: shapeBlurb(lang, id, core.blurb), color: core.color, sides: core.sides };
@@ -197,15 +198,15 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
             {x[key]}
           </button>)}
         </div>
-        {tab !== 'event' && <div className="ps-guide-filter">
+        {tab !== 'event' && tab !== 'rift' && <div className="ps-guide-filter">
           <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={x.search} aria-label={x.search} />
           {tab === 'masteries' && <select aria-label={t(lang, 'shape')} value={shape} onChange={event => setShape(event.target.value)}>
             <option value="all">{x.allForms}</option>
             {SHAPE_ORDER.map(key => <option key={key} value={key}>{shapeName(lang, key, SHAPES[key].name)}</option>)}
           </select>}
         </div>}
-        {tab === 'event' ? <div ref={detail as React.RefObject<HTMLDivElement>} id={id + '-content'} role="tabpanel"
-          aria-labelledby={id + '-' + tab} className="ps-guide-event scroll-thin" tabIndex={0}><WinterGuide lang={lang} event={event} /></div> : (
+        {tab === 'event' || tab === 'rift' ? <div ref={detail as React.RefObject<HTMLDivElement>} id={id + '-content'} role="tabpanel"
+          aria-labelledby={id + '-' + tab} className="ps-guide-event scroll-thin" tabIndex={0}>{tab === 'rift' ? <RiftGuide lang={lang} /> : <WinterGuide lang={lang} event={event} />}</div> : (
           <div className="ps-guide-catalog scroll-thin" role="tabpanel" id={id + '-content'} aria-labelledby={id + '-' + tab}>
             <div ref={list} className="ps-guide-list scroll-thin" data-portraits={portraitGrid}>
               {tab === 'bosses' && entries.length > 0 && <p className="ps-guide-list-label">{x.collection}</p>}
@@ -248,7 +249,7 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
           </div>
         )}
         <footer className="ps-guide-foot">
-          <span>{tab === 'event' ? x.event : x.records + ' · ' + entries.length}</span>
+          <span>{tab === 'event' || tab === 'rift' ? x[tab] : x.records + ' · ' + entries.length}</span>
           <span>Polygon Siege</span>
         </footer>
       </div>

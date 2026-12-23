@@ -18,6 +18,7 @@ interface Queued {
   revision: number;
   progress: Progress;
   winterChoices: 2;
+  walletBarrier?: number;
 }
 
 // Queue complete snapshots rather than coin deltas. A retry of a lost response
@@ -74,14 +75,18 @@ export class CloudSave {
       const progress = parsed && preserveCoreCollection(
         preserveWinter(parsed, account.progress, queued.winterChoices !== 2), account.progress);
       if (!progress || typeof queued.id !== 'string' || !Number.isSafeInteger(queued.revision) || queued.revision < 0) return;
-      this.pending = { id: queued.id, progress, revision: queued.revision, winterChoices: 2 };
+      const walletBarrier = Number.isSafeInteger(queued.walletBarrier) && queued.walletBarrier >= 0 &&
+        queued.walletBarrier <= queued.revision ? queued.walletBarrier : undefined;
+      this.pending = { id: queued.id, progress, revision: queued.revision, winterChoices: 2, walletBarrier };
+      const replayCreditMayRebase = walletBarrier !== undefined && account.riftCreditRevision === this.coreCaseRevision;
       if (queued.revision < account.revision && account.progress &&
-          (!sameReset(progress.meta, account.progress.meta) || queued.revision < this.coreCaseRevision)) {
+          (!sameReset(progress.meta, account.progress.meta) || queued.revision < this.coreCaseRevision && !replayCreditMayRebase)) {
         this.view = { status: 'conflict', updatedAt: account.updatedAt, conflict: account };
         return;
       }
       this.progress = progress;
       this.revision = queued.revision;
+      if (walletBarrier !== undefined) this.coreCaseRevision = walletBarrier;
       this.view.status = 'offline';
     } catch { /* a server profile remains usable with storage blocked */ }
   }
@@ -290,7 +295,7 @@ export class CloudSave {
     if (this.progress) progress = { ...progress, meta: legacySafePrestige(progress.meta, this.progress.meta) };
     this.progress = progress;
     const id = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
-    this.pending = { id, progress, revision: this.revision, winterChoices: 2 };
+    this.pending = { id, progress, revision: this.revision, winterChoices: 2, walletBarrier: this.coreCaseRevision };
     const stored = this.persist();
     if (!this.view.conflict && this.view.status !== 'expired') void this.flush();
     return stored;
@@ -310,7 +315,7 @@ export class CloudSave {
       const item: Queued = this.pending;
       const epoch = this.fullResetId;
       try {
-        const saved = await this.transport.save(this.user.id, item.revision, item.progress, epoch, this.coreCaseRevision);
+        const saved = await this.transport.save(this.user.id, item.revision, item.progress, epoch, item.walletBarrier ?? this.coreCaseRevision);
         if (saved.user.id !== this.user.id) throw new AccountError('expired');
         if (epoch !== this.fullResetId || saved.revision < this.revision || !this.pending) return;
         this.observeCoreMilestones(saved);
@@ -324,6 +329,13 @@ export class CloudSave {
         } else {
           // A purchase or another result arrived while this write was in flight.
           this.pending.revision = this.revision;
+          this.pending.walletBarrier = this.coreCaseRevision;
+          // If the server rebased just-saved progress across an asynchronous
+          // replay credit, carry it into the newer queued edit exactly once.
+          const credited = saved.progress && saved.riftCreditRevision && saved.riftCreditRevision > item.revision
+            ? Math.max(0, saved.progress.meta.coins - item.progress.meta.coins) : 0;
+          if (credited) this.pending.progress = { ...this.pending.progress, meta: { ...this.pending.progress.meta,
+            coins: Math.min(Number.MAX_SAFE_INTEGER, this.pending.progress.meta.coins + credited) } };
           this.pending.progress = preserveCoreCollection(preserveWinter(this.pending.progress, saved.progress), saved.progress);
           this.progress = this.pending.progress;
           this.persist();
@@ -380,6 +392,33 @@ export class CloudSave {
     } catch { /* The next account sync will recover the durable reward. */ }
   }
 
+  private canReplayRebase(account: Account) {
+    return this.pending && this.pending.walletBarrier !== undefined && !this.view.conflict &&
+      (account.coreCaseRevision ?? 0) > this.coreCaseRevision && account.coreCaseRevision === account.riftCreditRevision;
+  }
+
+  // An accepted finish receipt postdates any in-flight menu read. Never reuse
+  // resetRead here. Ordinary saves arbitrate concurrent edits on the server:
+  // they rebase through confirmed credits only, and stay queued when offline.
+  async refreshRiftWallet() {
+    if (this.view.status === 'expired') return;
+    try {
+      await this.flush();
+      const saved = await api.session();
+      await this.sending;
+      if (!saved.progress || saved.user.id !== this.user.id || this.snapshot().status === 'expired' ||
+          saved.revision < this.revision) return;
+      if (this.observeCoreMilestones(saved)) this.notify(this.view.status, this.view.conflict);
+      if (this.adoptNewReset(saved) || (saved.coreCaseRevision ?? 0) <= this.coreCaseRevision) return;
+      if (this.arsenalInFlight) {
+        if (!this.arsenalReceipt || saved.revision > this.arsenalReceipt.revision) this.arsenalReceipt = saved;
+        return;
+      }
+      if (this.canReplayRebase(saved)) { await this.flush(); return; }
+      this.acceptArsenalSnapshot(saved);
+    } catch { /* The receipt and any unsent snapshot survive an offline session read. */ }
+  }
+
   refreshAfterExternalReset() {
     if (this.view.status === 'expired' || this.arsenalInFlight || this.resetRead) return this.resetRead;
     this.resetRead = api.session().then(async account => {
@@ -395,6 +434,7 @@ export class CloudSave {
       if (account.revision === this.revision) return;
       const newerCase = (account.coreCaseRevision ?? 0) > this.coreCaseRevision;
       const equipChanged = JSON.stringify(account.progress.meta.coreCollection) !== JSON.stringify(this.progress?.meta.coreCollection);
+      if (newerCase && this.canReplayRebase(account)) { await this.flush(); return; }
       if (newerCase || equipChanged) this.acceptArsenalSnapshot(account);
     }).catch(() => { /* An offline read never replaces the local generation. */ })
       .finally(() => { this.resetRead = null; });
@@ -560,6 +600,7 @@ export class CloudSave {
     this.pending.progress = preserveCoreCollection(preserveWinter(this.pending.progress, latest.progress), latest.progress);
     this.progress = this.pending.progress;
     this.pending.revision = this.revision = latest.revision;
+    this.pending.walletBarrier = this.coreCaseRevision = latest.coreCaseRevision ?? this.coreCaseRevision;
     this.persist();
     this.notify('saving');
     await this.flush();

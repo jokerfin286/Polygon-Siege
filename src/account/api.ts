@@ -55,6 +55,8 @@ function readAdmin(value: unknown): AccountAdmin | undefined {
 export function checkAccount(data: Account): Account {
   if (!data?.user || typeof data.user.login !== 'string' || typeof data.user.id !== 'string' ||
       !Number.isSafeInteger(data.revision) || data.revision < 0 || !Number.isFinite(data.updatedAt) ||
+      (data.riftCreditRevision !== undefined && (!Number.isSafeInteger(data.riftCreditRevision) ||
+        data.riftCreditRevision <= 0 || data.riftCreditRevision > (data.coreCaseRevision ?? 0))) ||
       (data.coreCaseRevision !== undefined && (!Number.isSafeInteger(data.coreCaseRevision) ||
         data.coreCaseRevision <= 0 || data.coreCaseRevision > data.revision))) {
     throw new AccountError('unavailable');
@@ -104,7 +106,7 @@ export const api = {
   },
   async save(userId: string, revision: number, progress: Progress, resetEpoch = progress.meta.lastReset?.id ?? null, coreCaseRevision = 0) {
     return checkAccount(await request('progress', {
-      userId, revision, progress, winterChoices: 2, resetEpoch, ...(coreCaseRevision ? { coreCaseRevision } : {}),
+      userId, revision, progress, winterChoices: 2, riftWalletVersion: 1, resetEpoch, ...(coreCaseRevision ? { coreCaseRevision } : {}),
     }));
   },
   async changeCore(userId: string, revision: number, action: CoreAction): Promise<{ account: Account; reward?: CoreReward }> {

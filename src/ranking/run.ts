@@ -14,10 +14,11 @@ export const balancedComboMainRules = 7;
 export const beaconMainRules = 8;
 export const elementalPairMainRules = 9;
 export const distorterMainRules = 10;
-export const buildMainRules = distorterMainRules;
-export const buildWorldRules = [legacyBuildMainRules, swapBuildMainRules, fixedCoreMainRules, progressiveComboMainRules, balancedComboMainRules, beaconMainRules, elementalPairMainRules, distorterMainRules] as const;
+export const riftMainRules = 11;
+export const buildMainRules = riftMainRules;
+export const buildWorldRules = [legacyBuildMainRules, swapBuildMainRules, fixedCoreMainRules, progressiveComboMainRules, balancedComboMainRules, beaconMainRules, elementalPairMainRules, distorterMainRules, riftMainRules] as const;
 export const isFixedCoreRules = (version: number | undefined) =>
-  version === fixedCoreMainRules || version === progressiveComboMainRules || version === balancedComboMainRules || version === beaconMainRules || version === elementalPairMainRules || version === distorterMainRules;
+  version === fixedCoreMainRules || version === progressiveComboMainRules || version === balancedComboMainRules || version === beaconMainRules || version === elementalPairMainRules || version === distorterMainRules || version === riftMainRules;
 export const isChoiceSwapRules = (version: number | undefined) => version === swapBuildMainRules || isFixedCoreRules(version);
 export const isBuildMainRules = (version: number | undefined) => version === legacyBuildMainRules || isChoiceSwapRules(version);
 export const buildOfferSize = 3;

@@ -1,3 +1,4 @@
+import { RIFT_H, RIFT_PORTAL_RADIUS, RIFT_PORTAL_SECONDS, RIFT_SECONDS, RIFT_W, riftStage, riftWalls, touchesRiftWall, type RiftField, type RiftHUD, type RiftPortal, type RiftStatus } from './rift.ts';
 import { FROZEN_JUMP_MULTIPLIER, MAX_TOXIC_CLOUDS, TOXIC_CLOUD_INTERVAL, TOXIC_CLOUD_RADIUS, TOXIC_CLOUD_SECONDS } from './elementalPairs.ts';
 import {
   WINTER_SECONDS, WINTER_CRYSTAL_GOAL, WINTER_BOSS_TIMES, WINTER_BOSS_VALUES,
@@ -11,7 +12,7 @@ import {
 import { CORE_BONUS } from './cores.ts';
 import { FX } from './fx.ts';
 import { winterMath } from './winterMath.ts';
-import { adminTestRules, balancedComboMainRules, beaconMainRules, elementalPairMainRules, distorterMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, isFixedCoreRules, portableMainRules, progressiveComboMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
+import { adminTestRules, balancedComboMainRules, beaconMainRules, elementalPairMainRules, distorterMainRules, riftMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, isFixedCoreRules, portableMainRules, progressiveComboMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
 import { sfx } from './sfx.ts';
 import { savePendingResult, settleResult, type RunResult } from './storage.ts';
 import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
@@ -106,6 +107,7 @@ export interface PublicState {
   owned: Record<string, number>;
   build: { limit: number; slots: readonly { id: string; rank: number; max: number }[]; token: boolean; canReplace: boolean } | null;
   elementalPairs?: boolean;
+  rift?: RiftHUD | null;
   cursedBeacon: { canActivate: boolean; active: boolean; seconds: number } | null;
   paused: boolean;
   coinsEarned: number;
@@ -218,6 +220,30 @@ export class Game {
   private beaconRules = false;
   private elementalPairRules = false;
   private distorterRules = false;
+  private riftRules = false;
+  private riftStatus: RiftStatus | null = null;
+  private portal: RiftPortal | null = null;
+  private portalAge = 0;
+  private riftAge = 0;
+  private riftStartScore = 0;
+  private riftStartKills = 0;
+  private riftExtraScore = 0;
+  private riftExtraCoins = 0;
+  private suspendedArena: ReturnType<Game['snapshotArena']> | null = null;
+  private get campaignTime() { return this.elapsed - this.riftAge; }
+  get riftBonusCoins() { return this.usedAdminTest ? 0 : this.riftExtraCoins; }
+  get riftField(): RiftField | null {
+    if (!this.riftStatus) return null;
+    return {
+      status: this.riftStatus, stage: riftStage(this.riftAge),
+      age: this.riftStatus === 'portal' ? this.portalAge : this.riftAge,
+      seconds: this.riftStatus === 'portal' ? Math.ceil(Math.max(0, RIFT_PORTAL_SECONDS - this.portalAge))
+        : this.riftStatus === 'active' ? Math.ceil(Math.max(0, RIFT_SECONDS - this.riftAge)) : 0,
+      portal: this.portal, walls: this.riftStatus === 'active' || this.riftStatus === 'failed' ? riftWalls(this.riftAge) : [],
+      bonusScore: this.riftExtraScore, bonusCoins: this.riftBonusCoins,
+    };
+  }
+
   private distorter: { boss: Enemy; id: number; nodes: { enemy: Enemy; id: number }[]; cx: number; cy: number;
     phase: 1 | 2; angle: number; clock: number; contact: number } | null = null;
   private static readonly DISTORTER_WARNING = 1.15;
@@ -347,6 +373,10 @@ export class Game {
     const n = Math.floor((w * h) / 8500);
     for (let i = 0; i < n; i++) this.stars.push({ x: Math.random() * w, y: Math.random() * h, z: rnd(0.3, 1) });
     if (this.seed === null) {
+      if (this.portal) {
+        this.portal.x = clamp(this.portal.x, 40, this.worldW - 40);
+        this.portal.y = clamp(this.portal.y, 40, this.worldH - 40);
+      }
       this.px = clamp(this.px, 30, this.worldW - 30); this.py = clamp(this.py, 30, this.worldH - 30);
       for (const drop of this.winterDrops) {
         drop.x = clamp(drop.x, 22, this.worldW - 22);
@@ -372,6 +402,11 @@ export class Game {
       this.viewScale = zoom;
       this.worldW = Math.round(Math.max(1200, this.W / zoom * 1.85));
       this.worldH = Math.round(Math.max(900, this.H / zoom * 1.85));
+    }
+    if (this.riftStatus === 'active' || (this.riftStatus === 'failed' && this.suspendedArena)) {
+      this.worldW = RIFT_W; this.worldH = RIFT_H;
+      // Preserve the usual view on phones; never show empty space beyond the vault on desktop.
+      this.viewScale = Math.max(this.viewScale, 1.08 * this.W / RIFT_W, 1.08 * this.H / RIFT_H);
     }
     this.viewScale /= 1.08; // Show 8% more in each direction without scaling the HUD.
   }
@@ -408,7 +443,7 @@ export class Game {
   get adminOneHit() { return this.adminHit; }
   get adminScoreMultiplier() { return this.adminMultiplier; }
   get adminBossAvailable() {
-    return this.canUseAdminTest && !this.winterMode && (this.phase === 'playing' || this.phase === 'paused') &&
+    return this.canUseAdminTest && !this.winterMode && this.riftStatus !== 'active' && (this.phase === 'playing' || this.phase === 'paused') &&
       (this.endless || this.defeatedBosses.size < this.campaignBossIds.length) &&
       !this.enemies.some(e => e.active && e.def.boss) && !!this.freeEnemy();
   }
@@ -508,16 +543,20 @@ export class Game {
   private winterCasts = 0;
 
   reset(ticket?: Ticket, winter = false, modifier?: WinterModifier, enableGuestBuild = false) {
-    this.distorterRules = !winter && (ticket ? ticket.rules === distorterMainRules : enableGuestBuild);
+    this.riftRules = !winter && (ticket ? ticket.rules === riftMainRules : enableGuestBuild);
+    this.riftStatus = null; this.portal = null; this.suspendedArena = null;
+    this.portalAge = this.riftAge = this.riftStartScore = this.riftStartKills = 0;
+    this.riftExtraScore = this.riftExtraCoins = 0;
+    this.distorterRules = !winter && (ticket ? (ticket.rules === distorterMainRules || this.riftRules) : enableGuestBuild);
     this.distorter = null;
     this.portableMain = !winter && (ticket?.rules === portableMainRules || isBuildMainRules(ticket?.rules));
     this.buildMode = !winter && (ticket ? isBuildMainRules(ticket.rules) : enableGuestBuild);
     this.choiceReplacement = this.buildMode && (!ticket || isChoiceSwapRules(ticket.rules));
     this.fixedCore = this.buildMode && (!ticket || isFixedCoreRules(ticket.rules));
-    this.smoothCombo = this.buildMode && (!ticket || ticket.rules === progressiveComboMainRules || ticket.rules === balancedComboMainRules || ticket.rules === beaconMainRules || (ticket.rules === elementalPairMainRules || ticket.rules === distorterMainRules));
-    this.comboBonusScale = this.buildMode && (!ticket || ticket.rules === balancedComboMainRules || ticket.rules === beaconMainRules || (ticket.rules === elementalPairMainRules || ticket.rules === distorterMainRules)) ? 5 / 6 : 1;
-    this.beaconRules = this.buildMode && (!ticket || ticket.rules === beaconMainRules || (ticket.rules === elementalPairMainRules || ticket.rules === distorterMainRules));
-    this.elementalPairRules = this.buildMode && (!ticket || (ticket.rules === elementalPairMainRules || ticket.rules === distorterMainRules));
+    this.smoothCombo = this.buildMode && (!ticket || ticket.rules === progressiveComboMainRules || ticket.rules === balancedComboMainRules || ticket.rules === beaconMainRules || (ticket.rules === elementalPairMainRules || this.distorterRules));
+    this.comboBonusScale = this.buildMode && (!ticket || ticket.rules === balancedComboMainRules || ticket.rules === beaconMainRules || (ticket.rules === elementalPairMainRules || this.distorterRules)) ? 5 / 6 : 1;
+    this.beaconRules = this.buildMode && (!ticket || ticket.rules === beaconMainRules || (ticket.rules === elementalPairMainRules || this.distorterRules));
+    this.elementalPairRules = this.buildMode && (!ticket || (ticket.rules === elementalPairMainRules || this.distorterRules));
     this.toxicClouds.length = 0;
     this.nextCurseAt = 50;
     this.cursedBeacon = null;
@@ -856,6 +895,15 @@ export class Game {
     if (d.id === 'mine' || d.id === 'bombdrop') {
       for (const mine of this.mines) if (mine.source === d.id) mine.active = false;
     }
+    // A build swap made in the side arena is permanent. Do not silently
+    // resurrect mines, summons or a removed elemental combination on return.
+    if (this.suspendedArena) {
+      if (d.id === 'fire' || d.id === 'poison') this.suspendedArena.clouds.length = 0;
+      if (kind !== undefined) for (const helper of this.suspendedArena.helpers) if (helper.kind === kind) helper.active = false;
+      if (d.id === 'mine' || d.id === 'bombdrop') {
+        for (const mine of this.suspendedArena.mines) if (mine.source === d.id) mine.active = false;
+      }
+    }
     if (d.id === 'mine') this.mineT = 0;
     if (d.id === 'bombdrop') this.bombT = 0;
     if (d.id === 'turret') this.turretT = 0;
@@ -979,7 +1027,18 @@ export class Game {
       this.timeScale += (ts - this.timeScale) * Math.min(1, dt * 12);
       const sdt = dt * this.timeScale;
       if (this.fx.hitStop > 0) { this.fx.hitStop -= dt; }
-      else this.update(this.winterMode ? Math.min(sdt, Math.max(0, WINTER_SECONDS - this.elapsed)) : sdt);
+      else if (this.riftStatus === 'active') {
+        const step = Math.min(sdt, RIFT_SECONDS - this.riftAge);
+        this.riftAge += step;
+        this.update(step);
+        // A lethal final tick takes priority over an award. An upgrade prompt
+        // raised by the last pickup is retained on return to the main arena.
+        if (this.hp > 0 && this.riftStatus === 'active' && this.riftAge >= RIFT_SECONDS - 1e-9) this.completeRift();
+      } else {
+        const offered = this.riftStatus === 'portal';
+        this.update(this.winterMode ? Math.min(sdt, Math.max(0, WINTER_SECONDS - this.elapsed)) : sdt);
+        if (offered) this.advancePortal(sdt);
+      }
       if (this.winterMode) {
         if (this.hp > 0) {
           this.winterWon = this.winterBossDefeated && this.winterCrystals >= WINTER_CRYSTAL_GOAL;
@@ -1008,7 +1067,7 @@ export class Game {
   private update(dt: number) {
     this.effectBudget = 192;
     this.elapsed += dt;
-    const newWave = Math.floor(this.elapsed / 30) + 1;
+    const newWave = this.riftStatus === 'active' ? this.wave : Math.floor(this.campaignTime / 30) + 1;
     if (newWave !== this.wave) {
       this.wave = newWave;
       const repair = this.stats!.waveRepair;
@@ -1023,7 +1082,10 @@ export class Game {
 
     this.updatePlayer(dt);
     if (this.phase !== 'playing') return;
-    this.spawnDirector(dt);
+    if (this.riftStatus === 'active') {
+      this.runRiftDirector(dt);
+      if (this.phase !== 'playing') return;
+    } else this.spawnDirector(dt);
     this.updateEnemies(dt);
     if (this.phase !== 'playing') return;
     this.updateHazards(dt);
@@ -1041,7 +1103,7 @@ export class Game {
     this.updateMines(dt);
     this.updateWeapons(dt);
     if (this.phase === 'playing' && this.toxicClouds.length) this.updateToxicClouds();
-    if (this.phase === 'playing' && this.beaconRules) this.updateCursedBeacon();
+    if (this.phase === 'playing' && this.beaconRules && this.riftStatus !== 'active') this.updateCursedBeacon();
     this.updateCamera(dt);
 
     // combo decay
@@ -1071,6 +1133,126 @@ export class Game {
         this.fx.burst(shot.x, shot.y, 4, '#9df7de', { spd: 100, life: 0.2 });
       }
     }
+  }
+
+  /* ------------------------------------------------ ordinary arena excursion */
+
+  private offerRift() {
+    // Always a reachable, visibly separate choice; never materialize on the
+    // player or consume the seeded RNG of someone who ignores the portal.
+    const sign = this.px < this.worldW / 2 ? 1 : -1;
+    this.portal = { x: clamp(this.px + sign * 170, 45, this.worldW - 45),
+      y: clamp(this.py, 45, this.worldH - 45), r: RIFT_PORTAL_RADIUS };
+    this.riftStatus = 'portal';
+    this.portalAge = 0;
+    this.fx.ring(this.portal.x, this.portal.y, 6, 65, .6, 4, '#a78bfa');
+    this.push();
+  }
+
+  private advancePortal(dt: number) {
+    if (!this.portal || this.riftStatus !== 'portal' || this.phase === 'dead') return;
+    this.portalAge += dt;
+    if (this.portalAge >= RIFT_PORTAL_SECONDS - 1e-9) {
+      this.riftStatus = 'expired'; this.portal = null; this.push();
+      return;
+    }
+    const p = this.portal;
+    if ((this.px - p.x) ** 2 + (this.py - p.y) ** 2 <= (this.pr + p.r) ** 2 && this.phase === 'playing') this.enterRift();
+  }
+
+  private snapshotArena() {
+    return {
+      x: this.px, y: this.py, spawnT: this.spawnT, enemies: this.enemies, projs: this.projs,
+      ebullets: this.ebullets, pickups: this.pickups, helpers: this.helpers, mines: this.mines,
+      hazards: this.hazards, clouds: this.toxicClouds, token: this.buildTokenDrop, beacon: this.cursedBeacon,
+      distorter: this.distorter,
+    };
+  }
+
+  private enterRift() {
+    if (this.riftStatus !== 'portal') return;
+    const saved = this.suspendedArena = this.snapshotArena();
+    // Suspend the original pools, including in-flight shots, loot and the
+    // boss token. Only one excursion is possible. No per-frame pool copying.
+    const empty = <T extends {active: boolean}>(v: T): T => ({...v, active: false});
+    this.enemies = saved.enemies.map(() => this.blankEnemy());
+    this.projs = saved.projs.map(p => ({...p, active: false, hits: []}));
+    this.ebullets = saved.ebullets.map(empty); this.pickups = saved.pickups.map(empty);
+    this.helpers = saved.helpers.map(empty); this.mines = saved.mines.map(empty);
+    this.hazards = saved.hazards.map(empty); this.toxicClouds = [];
+    this.cursedBeacon = null; this.buildTokenDrop = null; this.distorter = null;
+    this.portal = null; this.riftStatus = 'active'; this.riftAge = 0;
+    this.riftStartScore = this.score; this.riftStartKills = this.kills;
+    this.sizeArena(); this.px = RIFT_W / 2; this.py = RIFT_H / 2;
+    this.spawnT = .3; this.transitionRiftScene();
+  }
+
+  private transitionRiftScene() {
+    this.pvx = this.pvy = this.dashT = 0;
+    this.aimTarget = null;
+    this.invuln = Math.max(this.invuln, 1.15);
+    this.fx.reset();
+    this.fx.ring(this.px, this.py, 12, 150, .55, 6, '#bd9fff');
+    this.centerCamera(); this.push();
+  }
+
+  private runRiftDirector(dt: number) {
+    const stage = riftStage(this.riftAge);
+    // Gates arm only after a two-second warning. They harm on contact and
+    // do not trap either the player or enemies in level geometry.
+    for (const wall of riftWalls(this.riftAge)) {
+      if (touchesRiftWall(wall, this.px, this.py, this.pr)) {
+        this.hurtPlayer(13 + 3 * stage,
+          clamp(this.px, wall.x, wall.x + wall.w), clamp(this.py, wall.y, wall.y + wall.h));
+        break;
+      }
+    }
+    if (this.phase !== 'playing' || (this.spawnT -= dt) > 0) return;
+    this.spawnT = 1.35 - .16 * stage;
+    const waves = [
+      ['ecircle', 'etriangle', 'esquare'],
+      ['etriangle', 'esquare', 'elancer'],
+      ['eharrier', 'esquare', 'etriangle', 'epentagon'],
+    ];
+    const pool = waves[stage - 1];
+    // Choose a point far from the player on the compact arena's perimeter.
+    const corners = [
+      [38, this.range(38, RIFT_H - 38)], [RIFT_W - 38, this.range(38, RIFT_H - 38)],
+      [this.range(38, RIFT_W - 38), 38], [this.range(38, RIFT_W - 38), RIFT_H - 38],
+    ].filter(([x, y]) => (x - this.px) ** 2 + (y - this.py) ** 2 >= 295 ** 2);
+    for (let i = 0; i < (stage === 1 ? 2 : 3); i++) {
+      const [x, y] = corners[Math.floor(this.random() * corners.length)];
+      const id = pool[Math.floor(this.random() * pool.length)];
+      this.spawnEnemy(id, x, y, .72 + .09 * stage);
+    }
+  }
+
+  private completeRift() {
+    const saved = this.suspendedArena;
+    if (!saved || this.riftStatus !== 'active') return;
+    this.riftStatus = 'cleared';
+    const raw = Math.max(0, this.score - this.riftStartScore);
+    const kills = Math.max(0, this.kills - this.riftStartKills);
+    this.riftExtraScore = Math.floor(raw);
+    this.riftExtraCoins = this.usedAdminTest ? 0 : Math.floor((raw / 100 + kills * .5) * this.coinMul * (1 + this.stats!.salvage));
+    this.score += this.riftExtraScore;
+    this.enemies = saved.enemies; this.projs = saved.projs; this.ebullets = saved.ebullets;
+    this.pickups = saved.pickups; this.helpers = saved.helpers; this.mines = saved.mines;
+    this.hazards = saved.hazards; this.toxicClouds = saved.clouds;
+    this.buildTokenDrop = saved.token; this.cursedBeacon = saved.beacon;
+    this.distorter = saved.distorter; this.spawnT = saved.spawnT;
+    // Boss/beacon/cloud timers use absolute time in the existing game.
+    // The global run clock advances; these suspended deadlines must not.
+    this.bossT += this.riftAge; this.nextCurseAt += this.riftAge;
+    if (this.cursedBeacon) {
+      this.cursedBeacon.expires += this.riftAge;
+      if (this.cursedBeacon.started !== null) this.cursedBeacon.started += this.riftAge;
+    }
+    for (const cloud of this.toxicClouds) { cloud.expires += this.riftAge; cloud.nextTick += this.riftAge; }
+    this.suspendedArena = null;
+    this.sizeArena(); this.px = clamp(saved.x, this.pr + 4, this.worldW - this.pr - 4);
+    this.py = clamp(saved.y, this.pr + 4, this.worldH - this.pr - 4);
+    this.transitionRiftScene();
   }
 
   /* ------------------------------------------------ player */
@@ -1292,12 +1474,14 @@ export class Game {
   }
 
   private result(): RunResult {
-    const base = (this.score - this.bonusScore) / 100 + this.kills * 0.5;
+    // The score bonus already appears on the leaderboard. Exclude it from
+    // the base wallet formula so it does not mint the same extra coins twice.
+    const base = (this.score - this.bonusScore - this.riftExtraScore) / 100 + this.kills * 0.5;
     const coins = Math.max(1, Math.floor(base * this.coinMul * (1 + this.stats!.salvage)));
     return {
       runId: this.runId, name: 'YOU', score: Math.floor(this.score), level: this.level,
       time: this.elapsed, shape: this.shapeId, kills: this.kills, date: Date.now(),
-      coins: this.usedAdminTest ? 0 : coins + this.bonusCoins,
+      coins: this.usedAdminTest ? 0 : coins + this.bonusCoins + this.riftBonusCoins,
     };
   }
 
@@ -1312,6 +1496,7 @@ export class Game {
 
   private finishRun(died: boolean) {
     if (this.phase === 'dead' || this.phase === 'menu') return;
+    if (this.riftStatus === 'active') this.riftStatus = 'failed';
     this.phase = 'dead';
     const result = this.result();
     this.coinsEarned = this.winterMode ? 0 : result.coins;
@@ -2441,7 +2626,10 @@ export class Game {
       } else if (!e.def.boss && ++this.winterMobKills % WINTER_KILLS_PER_CRYSTAL === 0) {
         this.dropWinterCrystal(e.x, e.y, this.winterBossesDefeated >= 2 ? 16 : this.winterBossesDefeated === 1 ? 13 : 10);
       }
-    } else if (e.def.boss) this.defeatedBosses.add(e.def.id);
+    } else if (e.def.boss) {
+      this.defeatedBosses.add(e.def.id);
+      if (this.riftRules && !this.riftStatus && this.defeatedBosses.size === 1 && this.campaignBossIds.includes(e.def.id)) this.offerRift();
+    }
   }
 
   private dropPickup(x: number, y: number, v: number, heal: boolean) {
@@ -3075,13 +3263,13 @@ export class Game {
     const t = this.elapsed;
     const bossActive = this.enemies.some((e) => e.active && e.def.boss);
     this.spawnT -= dt;
-    const spawnTime = this.winterMode ? Math.min(t, 168) : t;
+    const spawnTime = this.winterMode ? Math.min(t, 168) : this.campaignTime;
     const interval = Math.max(0.22, 1.35 - spawnTime * 0.0036) * (bossActive ? 1.45 : 1) * (this.endless ? 0.85 : 1);
     const budget = Math.min(bossActive ? 2 : 5, 1 + Math.floor(spawnTime / 48));
     if (this.spawnT <= 0) {
       this.spawnT = interval * (this.winterMode && this.winterModifier === 'winter-patrol' && t >= 30 && !this.winterBossDefeated ? 0.88 : 1);
       for (let i = 0; i < budget; i++) {
-        const id = this.pickEnemyType(t);
+        const id = this.pickEnemyType(this.campaignTime);
         if (id) this.spawnAtEdge(id);
       }
     }
@@ -3129,7 +3317,7 @@ export class Game {
   }
 
   private scaleHP(base: number) {
-    const t = this.winterMode ? Math.min(185, this.elapsed) : this.elapsed;
+    const t = this.winterMode ? Math.min(185, this.elapsed) : this.campaignTime;
     return base * (1 + (t / 72) * 0.30 + this.math.pow(t / 118, 1.6) * 0.72);
   }
 
@@ -3168,9 +3356,9 @@ export class Game {
     e.def = d;
     e.x = clamp(x, -50, this.worldW + 50); e.y = clamp(y, -50, this.worldH + 50);
     e.r = d.r; e.sides = d.sides;
-    e.hp = e.maxHp = (d.boss ? d.hp * (1 + this.elapsed / 900) : this.scaleHP(d.hp)) * hpMul;
-    e.dmg = d.dmg * (1 + (this.winterMode ? Math.min(this.elapsed, 210) : this.elapsed) / 400);
-    e.speed = d.speed * (1 + Math.min(0.4, this.elapsed / 600));
+    e.hp = e.maxHp = (d.boss ? d.hp * (1 + this.campaignTime / 900) : this.scaleHP(d.hp)) * hpMul;
+    e.dmg = d.dmg * (1 + (this.winterMode ? Math.min(this.elapsed, 210) : this.campaignTime) / 400);
+    e.speed = d.speed * (1 + Math.min(0.4, this.campaignTime / 600));
     // Winter has no permanent account upgrades and a tight timer.
     if (this.winterMode && !d.boss) { e.dmg *= 0.78; e.speed *= 0.84; }
     e.xp = d.xp; e.score = d.score;
@@ -3245,6 +3433,7 @@ export class Game {
         canReplace: this.phase === 'playing' && this.buildTokenHeld && this.buildSlots.some(id => this.availableChoices(id).length > 0),
       } : null,
       elementalPairs: this.elementalPairRules,
+      rift: this.riftField,
       cursedBeacon: this.cursedBeacon ? {
         canActivate: this.canActivateCursedBeacon(),
         active: this.cursedBeacon.started !== null,

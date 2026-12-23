@@ -7,6 +7,7 @@ import { WINTER_ARENA } from './meta';
 import { paintArenaArt, paintFrostBadge, paintSkinHalo, skinArt, skinBody } from './cosmeticArt';
 import { EVIL_SANTA, POLAR_FORGER, WINTER_BOSS_MINIONS } from './winterBosses';
 import { paintDistorter, paintDistorterLinks, paintDistorterNode } from './distorterArt';
+import { paintPortalLocator, paintRiftArrival, paintRiftBoundary, paintRiftGround, paintRiftPortal, paintRiftSeal, paintRiftWalls } from './riftArt';
 
 let bgGrad: CanvasGradient | null = null;
 let bgKey = '';
@@ -48,15 +49,22 @@ export function render(g: Game, tNow: number) {
   }
 
   const inGame = g.phase !== 'menu';
+  const rift = inGame ? g.riftField : null;
+  const pocket = rift && (rift.status === 'active' || rift.status === 'failed') ? rift : null;
+  const portal = rift?.status === 'portal' ? rift.portal : null;
 
   // ---- background (screen space, gentle shake) ----
   screenTransform(g, ctx, true);
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;
-  ctx.fillStyle = bgGrad || '#080c18';
-  ctx.fillRect(-40, -40, W + 80, H + 80);
-  drawBackground(g, ctx, tNow, inGame);
-  paintArenaArt(ctx, th.id, W, H, reduceCosmeticMotion() ? 0 : tNow);
+  if (pocket) {
+    paintRiftGround(ctx, W, H, g.camX, g.camY, g.viewScale, pocket.stage);
+  } else {
+    ctx.fillStyle = bgGrad || '#080c18';
+    ctx.fillRect(-40, -40, W + 80, H + 80);
+    drawBackground(g, ctx, tNow, inGame);
+    paintArenaArt(ctx, th.id, W, H, reduceCosmeticMotion() ? 0 : tNow);
+  }
 
   if (g.phase === 'menu') {
     auroraByGame.delete(g);
@@ -68,6 +76,11 @@ export function render(g: Game, tNow: number) {
 
   // ---- world (camera space) ----
   worldTransform(g, ctx);
+  if (pocket) {
+    paintRiftSeal(ctx, g.worldW, g.worldH, g.viewScale, pocket.stage);
+    paintRiftWalls(ctx, pocket.walls, g.viewScale);
+  }
+  if (portal && rift) paintRiftPortal(ctx, portal, rift.age, g.viewScale, reduceCosmeticMotion());
   drawAuroraTrail(g, ctx);
   ctx.globalCompositeOperation = 'lighter';
   drawPickups(g, ctx);
@@ -95,10 +108,16 @@ export function render(g: Game, tNow: number) {
   drawRings(g, ctx);
   drawFloats(g, ctx);
   ctx.globalCompositeOperation = 'source-over';
-  drawArenaEdge(g, ctx);
+  if (pocket) paintRiftBoundary(ctx, g.worldW, g.worldH, g.viewScale);
+  else drawArenaEdge(g, ctx);
 
   // ---- HUD & overlays (screen space, no shake) ----
   screenTransform(g, ctx, false);
+  if (portal && rift) paintPortalLocator(ctx,
+    (portal.x - g.camX) * g.viewScale, (portal.y - g.camY) * g.viewScale,
+    portal.r * g.viewScale, W, H, rift.seconds, g.lang === 'ru');
+  if (pocket && !reduceCosmeticMotion()) paintRiftArrival(ctx, W, H,
+    (g.px - g.camX) * g.viewScale, (g.py - g.camY) * g.viewScale, pocket.age);
   drawHUD(g, ctx, tNow);
   drawVignette(g, ctx);
   drawFlash(g, ctx);

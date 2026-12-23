@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
 import { buildCoreStartConfig } from '../src/game/meta.ts';
-import { adminTestRules, buildMainRules, isBuildMainRules, hz, legacyMainRules, portableMainRules } from '../src/ranking/run.ts';
+import { adminTestRules, buildMainRules, riftMainRules, isBuildMainRules, hz, legacyMainRules, portableMainRules } from '../src/ranking/run.ts';
 import { readRankedBuild, readRankedLoadout } from '../src/ranking/public-build.ts';
 import { validProof } from './replay.mjs';
 
@@ -27,7 +27,7 @@ function verify(input) {
   });
 }
 
-export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null, currentRevision, milestones, quests, competitive } = {}) {
+export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null, currentRevision, milestones, quests, competitive, riftWallet } = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS main_runs (
       id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -164,7 +164,9 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
       worldRecord = current?.rank === 1 && current.score === best.score;
     }
     const coreMilestones = accepted ? milestones?.fromRun(id, run.id) : null;
+    const riftCoins = accepted && run.rules === riftMainRules ? riftWallet?.receipt(id, run.id) : 0;
     return { ...scope, accepted, personalBest, worldRecord,
+      ...(riftCoins ? { riftBonusCoins: riftCoins } : {}),
       ...(coreMilestones?.length ? { coreMilestones, freeCoreCases: milestones.state(id).available } : {}),
     };
   }
@@ -274,6 +276,9 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
         // claimed score or an administrator test. Ledger inserts are atomic
         // with settlement and survive later leaderboard resets.
         competitive?.finish(id, !!result, result ? Math.ceil(ticks * 1000 / hz) : 0);
+        if (result && run.rules === riftMainRules && verified.riftBonusCoins > 0) {
+          riftWallet?.credit(id, runId, verified.riftBonusCoins);
+        }
         if (result && isBuildMainRules(run.rules)) milestones?.award(id, runId, result.score);
         if (result && isBuildMainRules(run.rules)) quests?.accrue(id, run.started, result, verified.questStats);
         const standing = standingsFor(run.rules);
