@@ -7,6 +7,7 @@ import { WINTER_ARENA } from './meta';
 import { paintArenaArt, paintFrostBadge, paintSkinHalo, skinArt, skinBody } from './cosmeticArt';
 import { EVIL_SANTA, POLAR_FORGER, WINTER_BOSS_MINIONS } from './winterBosses';
 import { paintDistorter, paintDistorterLinks, paintDistorterNode } from './distorterArt';
+import { isStationaryHelper, paintHelperBody, paintOrbitGuard } from './helperArt';
 import { paintPortalLocator, paintRiftArrival, paintRiftBoundary, paintRiftGround, paintRiftPortal, paintRiftSeal, paintRiftWalls } from './riftArt';
 
 let bgGrad: CanvasGradient | null = null;
@@ -99,7 +100,7 @@ export function render(g: Game, tNow: number) {
   if (distortion) paintDistorterLinks(ctx, distortion.links, g.viewScale);
   drawEnemies(g, ctx, reduceCosmeticMotion() ? 0 : tNow, distortion?.phase);
   drawEBullets(g, ctx);
-  drawHelpers(g, ctx);
+  drawHelpers(g, ctx, reduceCosmeticMotion() ? 0 : tNow);
   drawOrbitals(g, ctx);
   drawPlayer(g, ctx, tNow);
   drawProjs(g, ctx);
@@ -1114,8 +1115,14 @@ function drawOrbitals(g: Game, ctx: CanvasRenderingContext2D) {
     ctx.fillStyle = o.color;
     ctx.beginPath(); ctx.arc(o.x, o.y, o.r * 2, 0, 6.2832); ctx.fill();
     ctx.globalAlpha = 1;
+    if (o.kind === 0) {
+      ctx.save(); ctx.translate(o.x, o.y);
+      paintOrbitGuard(ctx, o.r, o.spin, o.color);
+      ctx.restore();
+      continue;
+    }
     ctx.fillStyle = o.color;
-    polyPath(ctx, o.x, o.y, o.r, o.kind === 1 ? 4 : 0, o.spin);
+    polyPath(ctx, o.x, o.y, o.r, 4, o.spin);
     ctx.fill();
     ctx.strokeStyle = '#fff';
     ctx.globalAlpha = 0.55;
@@ -1126,67 +1133,29 @@ function drawOrbitals(g: Game, ctx: CanvasRenderingContext2D) {
   }
 }
 
-function drawHelpers(g: Game, ctx: CanvasRenderingContext2D) {
+function drawHelpers(g: Game, ctx: CanvasRenderingContext2D, time: number) {
   for (const h of g.helpers) {
     if (!h.active) continue;
     const col = h.color || '#8ef7ff';
-    const lifeFade = (h.kind === 0 || h.kind === 9 || h.kind === 10 || h.kind === 11) && h.life < 4
-      ? 0.35 + 0.65 * Math.abs(Math.sin(h.life * 8)) : 1;
-    ctx.globalAlpha = lifeFade;
+    const temporary = isStationaryHelper(h.kind);
+    const lifeFade = temporary && h.life < 4
+      ? (time === 0 ? 0.65 : 0.45 + 0.55 * Math.abs(Math.sin(h.life * 5))) : 1;
+    ctx.save();
+    ctx.translate(h.x, h.y);
 
-    // glow
-    ctx.globalAlpha = 0.18 * lifeFade;
+    // Low-contrast ally halo, shared team language without hiding silhouettes.
+    ctx.globalAlpha = 0.11 * lifeFade;
     ctx.fillStyle = col;
-    ctx.beginPath(); ctx.arc(h.x, h.y, h.r * 2.1, 0, 6.2832); ctx.fill();
-    ctx.globalAlpha = lifeFade;
-
-    if (h.kind === 0 || h.kind === 9) {
-      // turret / sniper — diamond with barrel
-      polyPath(ctx, h.x, h.y, h.r, 4, Math.PI / 4);
-      ctx.fillStyle = col; ctx.fill();
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(h.x, h.y);
-      ctx.lineTo(h.x + Math.cos(h.rot) * h.r * (h.kind === 9 ? 2.2 : 1.7), h.y + Math.sin(h.rot) * h.r * (h.kind === 9 ? 2.2 : 1.7));
-      ctx.stroke();
-    } else if (h.kind === 10) {
-      // flamethrower
-      polyPath(ctx, h.x, h.y, h.r, 3, h.rot);
-      ctx.fillStyle = col; ctx.fill();
-      ctx.strokeStyle = '#ffd6a5'; ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(h.x, h.y);
-      ctx.lineTo(h.x + Math.cos(h.rot) * h.r * 1.8, h.y + Math.sin(h.rot) * h.r * 1.8);
-      ctx.stroke();
-    } else if (h.kind === 11) {
-      // beacon aura
+    ctx.beginPath(); ctx.arc(0, 0, h.r * 1.65, 0, Math.PI * 2); ctx.fill();
+    if (h.kind === 11) {
+      // Preserve the actual beacon aura radius.
       ctx.globalAlpha = 0.12 * lifeFade;
       ctx.strokeStyle = col; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(h.x, h.y, 160, 0, 6.2832); ctx.stroke();
-      ctx.globalAlpha = lifeFade;
-      polyPath(ctx, h.x, h.y, h.r, 6, h.rot);
-      ctx.fillStyle = col; ctx.fill();
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
-    } else if (h.kind === 2 || h.kind === 12 || h.kind === 13) {
-      // companions
-      const sides = h.kind === 12 ? 3 : h.kind === 13 ? 4 : 4;
-      ctx.strokeStyle = col; ctx.lineWidth = 2.4;
-      polyPath(ctx, h.x, h.y, h.r, sides, h.rot);
-      ctx.stroke();
-      ctx.fillStyle = hexA(col, 0.3);
-      polyPath(ctx, h.x, h.y, h.r, sides, h.rot);
-      ctx.fill();
-    } else {
-      // drones (triangle / diamond body)
-      const sides = h.kind === 16 ? 6 : h.kind === 15 ? 0 : h.kind === 14 ? 4 : 3;
-      ctx.fillStyle = col;
-      polyPath(ctx, h.x, h.y, h.r, sides, h.rot + performance.now() / 400);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(4,10,20,0.7)';
-      ctx.beginPath(); ctx.arc(h.x, h.y, h.r * 0.32, 0, 6.2832); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, 160, 0, Math.PI * 2); ctx.stroke();
     }
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = lifeFade;
+    paintHelperBody(ctx, h.kind, h.r, h.rot, col, time, h.cd, h.life);
+    ctx.restore();
   }
 }
 

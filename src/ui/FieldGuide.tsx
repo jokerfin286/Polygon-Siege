@@ -1,3 +1,5 @@
+import { HelperGlyph } from './HelperGlyph';
+import { helperPortrait } from '../game/helperArt';
 import { RiftGuide } from './Rift';
 import { buildUpgradeDescription } from './BuildMode';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
@@ -212,7 +214,7 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
               {tab === 'bosses' && entries.length > 0 && <p className="ps-guide-list-label">{x.collection}</p>}
               {entries.map(entry => <button type="button" key={entry.id} onClick={() => setSelected(entry.id)}
                 aria-pressed={active?.id === entry.id} aria-label={entry.core && entry.id === equippedCore ? entry.name + ' · ' + x.equipped : entry.name} title={entry.name}>
-                {entry.upgrade && !entry.upgrade.forShape ? <span className="ps-guide-list-icon" aria-hidden="true">{entry.upgrade.icon}</span>
+                {helperPortrait(entry.id) ? <HelperGlyph id={entry.id} size={36} /> : entry.upgrade && !entry.upgrade.forShape ? <span className="ps-guide-list-icon" aria-hidden="true">{entry.upgrade.icon}</span>
                   : <Portrait entry={entry} />}
                 {!portraitGrid && <strong>{entry.name}{entry.core && entry.id === equippedCore && <small className="ps-guide-equipped">{x.equipped}</small>}</strong>}
               </button>)}
@@ -221,7 +223,7 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
             {active ? <section ref={detail} className="ps-guide-detail scroll-thin" tabIndex={0} aria-live="polite">
               <h3>{active.name}</h3>
               <div className="ps-guide-stage">
-                {active.upgrade && !active.upgrade.forShape ? <span aria-hidden="true">{active.upgrade.icon}</span> : <Portrait entry={active} large />}
+                {helperPortrait(active.id) ? <HelperGlyph id={active.id} size={166} large /> : active.upgrade && !active.upgrade.forShape ? <span aria-hidden="true">{active.upgrade.icon}</span> : <Portrait entry={active} large />}
               </div>
               {active.core ? <dl className="ps-guide-stats" data-core-stats>
                 <div><dt>{t(lang, 'guideBaseHp')}</dt><dd>{active.core.hp}</dd></div>

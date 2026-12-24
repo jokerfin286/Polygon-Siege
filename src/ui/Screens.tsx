@@ -1,3 +1,5 @@
+import { HelperGlyph } from './HelperGlyph';
+import { helperPortrait } from '../game/helperArt';
 import { RiftOutcome } from './Rift';
 import { QuestText } from './QuestText';
 import { offeredElementalPair } from '../game/elementalPairs';
@@ -285,7 +287,7 @@ export function LevelUpScreen({ lang, st, onPick, onKeepCore, onReroll, onQuit, 
                     ? <ShapeGlyph id={glyphShape} size={30} />
                     : w
                       ? <span style={{ color: w.color }}>{w.icon}</span>
-                      : <span>{c.def.icon}</span>}
+                      : helperPortrait(c.def.id) ? <HelperGlyph id={c.def.id} size={40} /> : <span>{c.def.icon}</span>}
                 </div>
                 <div className="text-right">
                   <div className={`font-display text-[9px] tracking-[0.2em] ${r.text}`}>{t(lang, 'rarity_' + c.def.rarity)}</div>
@@ -399,7 +401,7 @@ export function UpgradeList({ lang, owned, maxRows, shapeId }: { lang: Lang; own
                     ? <ShapeGlyph id={def.forShape || def.shape!} size={15} />
                     : def.weapon
                       ? <span style={{ color: WEAPONS[def.weapon].color }} className="text-[13px] leading-none">{WEAPONS[def.weapon].icon}</span>
-                      : <span className="text-[12px] leading-none">{def.icon}</span>}
+                      : helperPortrait(def.id) ? <HelperGlyph id={def.id} size={20} /> : <span className="text-[12px] leading-none">{def.icon}</span>}
                   <span className="text-[11.5px] font-bold leading-none text-slate-100">{upgName(lang, def.id, def.name)}</span>
                   {def.max > 1 && (
                     <span className="rounded bg-white/10 px-1 font-mono text-[9.5px] leading-tight text-slate-300">{lv}/{def.max}</span>
