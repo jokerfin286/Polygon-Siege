@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type { Lang } from '../i18n';
 import './admin-menu.css';
+import { PlayerManagement } from './PlayerManagement';
 
 export type AdminMenuJournalEntry = {
   at: number;
@@ -22,6 +23,7 @@ type Props = {
   onCredit: (amount: number) => void;
   onRemoveTest: (version: string) => void;
   onClose: () => void;
+  manager?: { actorId: string; onChanged: (target: string) => void };
   returnFocus?: HTMLElement | null | (() => HTMLElement | null);
 };
 
@@ -47,7 +49,7 @@ const copy = {
 } as const;
 
 export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, restoredScore, testVersion, journal, busy, message,
-  onCredit, onRemoveTest, onClose, returnFocus }: Props) {
+  onCredit, onRemoveTest, onClose, returnFocus, manager }: Props) {
   const x = copy[lang];
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -57,6 +59,7 @@ export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, resto
   const cancel = useRef<HTMLButtonElement>(null);
   const focusTarget = useRef(returnFocus);
   const [amount, setAmount] = useState('');
+  const [manage, setManage] = useState(false);
   const [confirmation, setConfirmation] = useState<{ score: number; restored: number | null; version: string } | null>(null);
   const confirming = confirmation !== null;
   const changed = confirmation !== null && (testVersion !== confirmation.version ||
@@ -106,14 +109,16 @@ export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, resto
     if (!busy && valid) onCredit(Number(amount));
   }
   return <>
-    <dialog ref={dialog} className="ps-admin-menu" aria-labelledby={id + '-title'}
-      onCancel={e => { e.preventDefault(); e.stopPropagation(); if (!busy) onClose(); }}
+    <dialog ref={dialog} className="ps-admin-menu" aria-label={manage ? (lang === "ru" ? "Управление игроками" : "Player management") : undefined} aria-labelledby={manage ? undefined : id + '-title'}
+      onCancel={e => { e.preventDefault(); e.stopPropagation(); if (!busy) { if (manage) setManage(false); else onClose(); } }}
       onKeyDown={e => e.stopPropagation()} onKeyUp={e => e.stopPropagation()}
       onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+      {manage && manager ? <PlayerManagement lang={lang} actorId={manager.actorId} onChanged={manager.onChanged} onClose={() => setManage(false)} /> : <>
       <header className="ps-admin-menu-head">
         <h2 id={id + '-title'}>{x.title}</h2>
         <button ref={close} type="button" className="ps-admin-menu-close" aria-label={x.close} onClick={onClose} disabled={busy}>×</button>
       </header>
+      {manager && <button type="button" style={{width:"100%",marginBlock:".65rem",borderColor:"#38f5e0"}} onClick={() => setManage(true)} disabled={busy}>{lang==="ru"?"Управление игроками":"Manage players"} ›</button>}
       <p className="ps-admin-menu-balance"><span>{x.balance}</span><strong>{format(balance)}</strong></p>
       <section aria-labelledby={id + '-credit'} className="ps-admin-menu-section">
         <h3 id={id + '-credit'}>{x.credit}</h3>
@@ -145,6 +150,7 @@ export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, resto
           {Number.isFinite(at) && Math.abs(at) <= 8_640_000_000_000_000 && <time dateTime={new Date(at).toISOString()}>{date.format(at)}</time>}
         </li>)}</ol> : <p className="ps-admin-menu-help">{x.empty}</p>}
       </section>
+      </>}
     </dialog>
     {confirmation && <dialog ref={confirmDialog} className="ps-admin-menu ps-admin-menu-confirm"
       aria-labelledby={id + '-confirm'} aria-describedby={id + '-detail'}

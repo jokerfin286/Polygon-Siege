@@ -19,6 +19,7 @@ interface Queued {
   progress: Progress;
   winterChoices: 2;
   walletBarrier?: number;
+  resetEpoch?: string | null;
 }
 
 // Queue complete snapshots rather than coin deltas. A retry of a lost response
@@ -45,6 +46,7 @@ export class CloudSave {
   private cosmeticRequest = 0;
   private cosmeticSaving = false;
   private accountAdmin: AccountAdmin | undefined;
+  private managementAllowed = false;
   private adminGeneration = 0;
   private adminSaving = false;
   private adminCreditInFlight = false;
@@ -64,6 +66,7 @@ export class CloudSave {
     this.transport = transport;
     this.progress = account.progress;
     this.accountAdmin = account.admin;
+    this.managementAllowed = account.playerManagement === true;
     this.accountCosmetics = account.cosmetics;
     this.hasBetaMedal = account.betaMedal === true;
     this.isProfilePublic = account.profilePublic === true;
@@ -77,7 +80,19 @@ export class CloudSave {
       if (!progress || typeof queued.id !== 'string' || !Number.isSafeInteger(queued.revision) || queued.revision < 0) return;
       const walletBarrier = Number.isSafeInteger(queued.walletBarrier) && queued.walletBarrier >= 0 &&
         queued.walletBarrier <= queued.revision ? queued.walletBarrier : undefined;
-      this.pending = { id: queued.id, progress, revision: queued.revision, winterChoices: 2, walletBarrier };
+      // A management edit (or a full reset without a reward) supersedes cached
+      // saves, even when the previous generation had no lastReset metadata.
+      const serverEpoch = account.resetEpoch ?? null;
+      if (queued.revision < account.revision && serverEpoch &&
+          (serverEpoch.startsWith('admin-') || !account.progress?.meta.lastReset ||
+           queued.resetEpoch !== undefined && queued.resetEpoch !== serverEpoch) &&
+          queued.resetEpoch !== serverEpoch) {
+        localStorage.removeItem(this.key);
+        localStorage.removeItem(this.coreOpenKey);
+        return;
+      }
+      this.pending = { id: queued.id, progress, revision: queued.revision, winterChoices: 2, walletBarrier,
+        resetEpoch: queued.resetEpoch ?? this.fullResetId };
       const replayCreditMayRebase = walletBarrier !== undefined && account.riftCreditRevision === this.coreCaseRevision;
       if (queued.revision < account.revision && account.progress &&
           (!sameReset(progress.meta, account.progress.meta) || queued.revision < this.coreCaseRevision && !replayCreditMayRebase)) {
@@ -171,12 +186,16 @@ export class CloudSave {
     } finally { this.cosmeticSaving = false; }
   }
 
+  get playerManagement() { return this.managementAllowed && this.view.status !== 'expired'; }
+
   get admin() { return this.view.status === 'expired' ? undefined : this.accountAdmin; }
 
   private applyAdmin(account: Account, generation: number, adoptProgress: boolean) {
     if (account.user.id !== this.user.id) throw new AccountError('expired');
     if (generation !== this.adminGeneration || this.view.status === 'expired') return;
-    const updated = this.observeCoreMilestones(account) || JSON.stringify(this.accountAdmin) !== JSON.stringify(account.admin);
+    const allowed = account.playerManagement === true;
+    const updated = this.observeCoreMilestones(account) || this.managementAllowed !== allowed || JSON.stringify(this.accountAdmin) !== JSON.stringify(account.admin);
+    this.managementAllowed = allowed;
     if (updated) this.accountAdmin = account.admin;
     if (adoptProgress && !this.arsenalInFlight && this.adoptNewReset(account)) return;
     if (adoptProgress && !this.arsenalInFlight && !this.pending && !this.sending && !this.view.conflict && account.revision > this.revision) {
@@ -295,7 +314,7 @@ export class CloudSave {
     if (this.progress) progress = { ...progress, meta: legacySafePrestige(progress.meta, this.progress.meta) };
     this.progress = progress;
     const id = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
-    this.pending = { id, progress, revision: this.revision, winterChoices: 2, walletBarrier: this.coreCaseRevision };
+    this.pending = { id, progress, revision: this.revision, winterChoices: 2, walletBarrier: this.coreCaseRevision, resetEpoch: this.fullResetId };
     const stored = this.persist();
     if (!this.view.conflict && this.view.status !== 'expired') void this.flush();
     return stored;
@@ -373,7 +392,10 @@ export class CloudSave {
     this.pending = null;
     this.progress = saved.progress;
     this.revision = saved.revision;
-    this.coreCaseRevision = saved.coreCaseRevision ?? this.coreCaseRevision;
+    this.coreCaseRevision = saved.coreCaseRevision ?? 0;
+    this.coreMilestoneRevision = saved.coreMilestoneRevision ?? 0;
+    this.availableCoreCases = saved.freeCoreCases ?? 0;
+    try { localStorage.removeItem(this.coreOpenKey); } catch { /* optional storage */ }
     this.view = { status: 'synced', updatedAt: saved.updatedAt };
     this.notify('synced');
     return true;
@@ -581,6 +603,7 @@ export class CloudSave {
     const latest = this.view.conflict?.progress?.meta;
     return !!(this.pending && this.view.conflict && (
       (this.view.conflict.coreCaseRevision ?? 0) > this.pending.revision ||
+      !!this.view.conflict.resetEpoch && this.view.conflict.resetEpoch !== this.pending.resetEpoch ||
       latest && (latest.lastReset || this.view.conflict.resetEpoch) && !sameReset(this.pending.progress.meta, latest)
     ));
   }

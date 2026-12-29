@@ -44,6 +44,7 @@ export interface Account {
   coreMilestoneRevision?: number;
   cosmetics?: AccountCosmetics;
   admin?: AccountAdmin;
+  playerManagement?: true;
   betaMedal?: true;
   profilePublic?: boolean;
 }

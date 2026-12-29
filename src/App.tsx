@@ -1034,6 +1034,10 @@ function GameShell({ cloud, onSwitch, unreachable }: {
         maxCredit={cloud?.progress ? Math.min(MAX_ADMIN_CREDIT, Number.MAX_SAFE_INTEGER - meta.coins) : 0}
         testScore={adminAccount.testScore} restoredScore={adminAccount.officialScore} testVersion={adminAccount.testVersion}
         journal={adminAccount.recent} busy={adminMenuBusy} message={adminMenuMessage}
+        manager={cloud?.playerManagement ? { actorId: cloud.user.id, onChanged: target => {
+          setBoardRevision(n => n + 1);
+          if (target === cloud.user.id) void cloud.refreshAdmin();
+        } } : undefined}
         onCredit={amount => { void performAdminMenuAction(amount); }}
         onRemoveTest={version => { void performAdminMenuAction(version); }}
         returnFocus={mainAdminReturnFocus} onClose={() => setAdminMenuOpen(false)} />}

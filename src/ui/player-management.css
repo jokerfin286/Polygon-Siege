@@ -1,0 +1,28 @@
+.ps-player-manager { display:grid; gap:.75rem; }
+.ps-player-manager label { display:grid; gap:.3rem; min-width:0; }
+.ps-player-manager select { box-sizing:border-box; width:100%; min-height:44px; padding:.55rem .65rem; color:#f8f3ff; background:#251b3b; border:1px solid #6b588d; border-radius:.6rem; font:inherit; }
+.ps-player-manager select:focus-visible { outline:2px solid #d5b7ff; outline-offset:3px; }
+.ps-player-search { display:flex; align-items:end; gap:.5rem; flex-wrap:wrap; }
+.ps-player-search label { flex:1 1 11rem; }
+.ps-player-search input { width:100%; }
+.ps-player-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(8rem,1fr)); gap:.35rem; max-height:11rem; overflow:auto; padding:.15rem; }
+.ps-player-list button { text-overflow:ellipsis; overflow:hidden; white-space:nowrap; text-align:left; }
+.ps-player-list button.selected { background:#204e51; border-color:#38f5e0; color:#ccfff7; }
+.ps-player-pagination { display:flex; align-items:center; justify-content:space-between; }
+.ps-player-detail { display:grid; gap:.7rem; border:1px solid #514362; padding:.7rem; border-radius:.8rem; }
+.ps-player-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.35rem; }
+.ps-player-stats div { display:grid; gap:.15rem; background:#110d21; border-radius:.5rem; padding:.45rem; overflow-wrap:anywhere; }
+.ps-player-stats span { color:#c5b9e2; font-size:.75rem; }
+.ps-player-stats strong { color:#b8f2d8; font-variant-numeric:tabular-nums; }
+.ps-player-edit { display:grid; gap:.55rem; }
+.ps-player-edit input { width:100%; }
+.ps-player-warning,.ps-player-confirm { padding:.65rem; color:#ffdbd9; background:#351e30; border:1px solid #9a5c67; border-radius:.65rem; }
+.ps-player-confirm { display:grid; gap:.5rem; overflow-wrap:anywhere; }
+.ps-player-confirm > div { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:.4rem; }
+.ps-player-confirm input { width:100%; }
+.ps-player-heading { position:sticky; top:-.9rem; z-index:2; padding:.65rem .1rem; background:#1b152d; border-bottom:1px solid #514362; }
+.ps-player-inventory { border:1px solid #514362; border-radius:.6rem; padding:.55rem; background:#171126; }
+.ps-player-inventory summary { cursor:pointer; font-weight:650; }
+.ps-player-inventory dl { margin:.5rem 0 0; display:grid; gap:.3rem; }
+.ps-player-inventory dt { color:#c5b9e2; font-size:.78rem; }
+.ps-player-inventory dd { margin:0 0 .25rem; overflow-wrap:anywhere; }

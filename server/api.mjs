@@ -15,6 +15,7 @@ import { createRiftWallet } from './rift-wallet.mjs';
 import { coreMilestones } from './core-milestones.mjs';
 import { quests } from './quests.mjs';
 import { adminTools } from './admin.mjs';
+import { playerManagement } from './player-management.mjs';
 import { protectWinterProgress, winter } from './winter.mjs';
 import { winterDay, winterModifier, winterOpen } from '../src/game/winterEvent.ts';
 import { awardedCosmeticMedalKinds, projectPublicProfile } from './public-profile.mjs';
@@ -34,6 +35,8 @@ const adminEnablePath = adminPath + '/enable';
 const adminCoinsPath = adminPath + '/coins';
 const adminRemovePath = adminPath + '/remove-test';
 const adminPaths = new Set([adminPath, adminEnablePath, adminCoinsPath, adminRemovePath]);
+const managementBase = adminPath + '/players';
+const managementPaths = new Set([managementBase, managementBase + '/get', managementBase + '/edit']);
 const appearancePath = '/api/shop/appearance';
 const corePath = '/api/shop/core';
 const visibilityPath = '/api/profile/visibility';
@@ -43,7 +46,7 @@ const winterStartPath = '/api/winter/start';
 const winterFinishPath = '/api/winter/finish';
 const cosmeticTitles = new Set(['admin', 'creator', 'beta']);
 const normalizeLogin = value => value.trim().normalize('NFKC');
-const paths = new Set([...authPaths, ...adminPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset', '/api/shop/prestige', appearancePath, corePath,
+const paths = new Set([...authPaths, ...adminPaths, ...managementPaths, '/api/session', '/api/logout', '/api/progress', '/api/shop/reset', '/api/shop/prestige', appearancePath, corePath,
   '/api/leaderboard', '/api/runs/start', '/api/runs/finish', titlePath, visibilityPath, publicProfilePath,
   winterDailyPath, winterStartPath, winterFinishPath]);
 
@@ -119,7 +122,12 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       betaNames.every(name => loginPattern.test(name) && normalizeLogin(name) === name)
     ? betaNames.map(name => findBeta.get(name.toLowerCase(), name)) : [];
   const boundBeta = new Map(betaPlayers.filter(Boolean).map(row => [row.id, row.login]));
-  const isBeta = row => !!row && boundBeta.get(row.id) === row.login && boundBeta.has(row.id);
+  let management;
+  const isBeta = row => {
+    if (!row) return false;
+    const override = management?.betaOverride(row.id);
+    return override === undefined ? boundBeta.get(row.id) === row.login && boundBeta.has(row.id) : override === 1;
+  };
   const hasAdminGrant = id => {
     const row = selectUser.get(id);
     return awardedCosmeticMedalKinds(mayChooseTitle(row), isBeta(row))
@@ -160,6 +168,10 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     const title = selectTitle?.get(row.id)?.title;
     return eligibleTitle(row, title) ? title : null;
   }
+  management = playerManagement(db, clock, {
+    isOwner: id => mayChooseTitle(selectUser.get(id)), enabled: admin.enabled,
+    betaFor: id => isBeta(selectUser.get(id)),
+  });
   const currentUser = db.prepare('SELECT player_id FROM sessions WHERE token_hash=? AND expires>?');
   const insertPlayer = db.prepare(`INSERT INTO players (id,login,login_key,salt,password_hash)
     VALUES (?,?,?,?,?) ON CONFLICT(login_key) DO NOTHING`);
@@ -193,6 +205,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       ...(earnedCases.revision ? { coreMilestoneRevision: earnedCases.revision } : {}),
       ...(earnedCases.available ? { freeCoreCases: earnedCases.available } : {}),
       ...(adminState ? { admin: adminState } : {}),
+      ...(mayChooseTitle(row) ? { playerManagement: true } : {}),
       ...(mayChooseTitle(row) || isBeta(row) ? { cosmetics: { title: readTitle(row) } } : {}),
       ...(!mayChooseTitle(row) && isBeta(row) ? { betaMedal: true } : {}) };
   }
@@ -231,7 +244,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     try {
       const board = ranksFor(id, scope);
       const tones = new Map();
-      for (const playerId of new Set([ownerId, ...boundBeta.keys()])) {
+      for (const playerId of new Set([ownerId, ...boundBeta.keys(), ...db.prepare('SELECT player_id FROM managed_beta WHERE granted=1').all().map(row => row.player_id)])) {
         if (playerId === null || !optedIn.get(playerId)) continue;
         const row = selectUser.get(playerId);
         if (!row || !board.top.some(entry => entry.name === row.login)) continue;
@@ -360,6 +373,14 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     // The cookie chooses the account. The payload must also match, so an old tab
     // can never submit its pending progress under a newly signed-in account.
     if (data.userId !== id) return fail(401, 'expired');
+    if (managementPaths.has(route)) {
+      if (!mayChooseTitle(selectUser.get(id)) || !admin.enabled(id)) return fail(403, 'forbidden');
+      if (throttle(route + ':' + id, route.endsWith('/edit') ? 30 : 100)) return fail(429, 'rate');
+      const result = route === managementBase ? management.list(id, data) :
+        route.endsWith('/get') ? management.get(id, data) : management.mutate(id, data);
+      if (result.error) return fail(result.error === 'forbidden' ? 403 : result.error === 'playerMissing' ? 404 : result.error === 'playerChanged' ? 409 : 400, result.error);
+      return send(res, 200, result);
+    }
     if (adminPaths.has(route)) {
       if (!hasAdminGrant(id)) return fail(403, 'forbidden');
       if (route === adminPath) return send(res, 200, account(id));
