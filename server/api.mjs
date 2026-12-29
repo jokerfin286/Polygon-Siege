@@ -152,6 +152,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     canStartAdmin: id => hasAdminGrant(id) && admin.enabled(id),
     publicTestOwner: () => ownerId,
     currentRevision: id => selectUser.get(id)?.revision,
+    botFor: id => management?.isBot(id) === true,
   });
   // Deploying disabled code does not create even the private table.
   let selectTitle, setTitle, unsetTitle;
@@ -208,6 +209,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
       ...(earnedCases.available ? { freeCoreCases: earnedCases.available } : {}),
       ...(adminState ? { admin: adminState } : {}),
       ...(mayChooseTitle(row) ? { playerManagement: true } : {}),
+      ...(management.isBot(id) ? { botMedal: true } : {}),
       ...(mayChooseTitle(row) || isBeta(row) ? { cosmetics: { title: readTitle(row) } } : {}),
       ...(!mayChooseTitle(row) && isBeta(row) ? { betaMedal: true } : {}) };
   }
@@ -278,7 +280,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
         }
       }
     } finally { db.exec('COMMIT'); }
-    return row ? { ...projectPublicProfile(row.progress, owner, title, beta),
+    return row ? { ...projectPublicProfile(row.progress, owner, title, beta, management.isBot(row.id)),
       ...(rankedBuild ? { rankedBuild } : {}) } : null;
   }
 
@@ -585,6 +587,9 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     // Seasonal ownership is server-only. Older clients preserve choices they
     // cannot represent; a save/import can never award an item.
     if (canAdjust) progress.meta.coins = Math.min(Number.MAX_SAFE_INTEGER, progress.meta.coins + delta.coins);
+    // Marked accounts can spend or preserve verified currency, but client saves
+    // cannot mint earnings. The replay transaction issues their entire payout.
+    if (management.isBot(id)) progress.meta.coins = Math.min(progress.meta.coins, previous.progress?.meta.coins ?? 0);
     const protectedProgress = preserveCoreCollection({ ...progress, meta: legacySafePrestige(progress.meta, previous.progress?.meta) }, previous.progress);
     const canonical = readProgress(protectWinterProgress(protectedProgress, previous.progress, data.winterChoices));
     if (!canonical) return fail(400, 'badSave');

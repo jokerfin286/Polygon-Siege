@@ -334,7 +334,7 @@ export function AccountDialog({ lang, cloud, available, guest, onSwitch, onProfi
           {exportButton(current)}
         </fieldset>
         <ProfileStats lang={lang} data={current} />
-        <ProfileAwards lang={lang} meta={meta} cosmetics={!!cosmetics && !cloud.betaMedal} betaMedal={cloud.betaMedal} />
+        <ProfileAwards lang={lang} meta={meta} cosmetics={!!cosmetics && !cloud.betaMedal} betaMedal={cloud.betaMedal} botMedal={cloud.botMedal} />
         <ProfileRuns lang={lang} data={current} />
         {error && <p role="alert" className="mt-3 text-sm text-rose-300">{problem(lang, error)}</p>}
         {error === 'different' && <button className={secondary + ' mt-3'} onClick={() => onSwitch(null)}>{c.returnGuest}</button>}

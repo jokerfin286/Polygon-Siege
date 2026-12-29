@@ -115,7 +115,8 @@ function simulate(ticket, config, proof, winter, modifier, onMismatch, adminAllo
   }
   return details ? {
     outcome: result,
-    ...(ticket.rules === riftMainRules && !game.usedAdminTest && game.riftBonusCoins > 0
+    ...(game.serverPaysFullRun && !game.usedAdminTest ? { verifiedRunCoins: game.verifiedRunCoins } : {}),
+    ...(ticket.rules === riftMainRules && !game.serverPaysFullRun && !game.usedAdminTest && game.riftBonusCoins > 0
       ? { riftBonusCoins: game.riftBonusCoins } : {}),
     ...(rankedLoadout ? { rankedLoadout } : {}),
     ...(questStats ? { questStats } : {}),

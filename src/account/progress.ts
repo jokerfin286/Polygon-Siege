@@ -46,6 +46,7 @@ export interface Account {
   admin?: AccountAdmin;
   playerManagement?: true;
   betaMedal?: true;
+  botMedal?: true;
   profilePublic?: boolean;
 }
 

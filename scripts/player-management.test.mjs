@@ -205,6 +205,10 @@ test('full ban/unban, hidden ranking, protected owner and confirmed hard deletio
   assert.equal((await target('register',tc,409)).error,'taken');
   const filtered=await owner(base,{...who,query:'',offset:0,filter:'banned'});
   assert.deepEqual(filtered.players.map(x=>x.login),[tc.login]);assert.equal(filtered.banned,1);
+  const beyond=await owner(base,{...who,query:'',offset:30,filter:'banned'});
+  assert.equal(beyond.offset,0);assert.equal(beyond.matches,1);assert.deepEqual(beyond.players,filtered.players);
+  const empty=await owner(base,{...who,query:'no-match',offset:60,filter:'banned'});
+  assert.equal(empty.offset,0);assert.equal(empty.matches,0);assert.deepEqual(empty.players,[]);
   assert.deepEqual((await guest('leaderboard',{board:'build'})).top.map(x=>[x.name,x.rank]),[[bc.login,1]]);
   assert.equal((await guest('leaderboard',{board:'archive'})).top.length,0);
   assert.equal((await guest('profile/public',{name:tc.login,board:'build'})).profile,null);

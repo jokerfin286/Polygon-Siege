@@ -29,6 +29,7 @@ export interface RankReceiptContext {
   score: number;
   coreMilestones?: readonly number[];
   riftBonusCoins?: number;
+  verifiedRunCoins?: number;
 }
 
 // Keep action logs outside the save and its payout queue. An unavailable leaderboard
@@ -109,6 +110,8 @@ export class Submissions {
               typeof receipt.worldRecord !== 'boolean' || typeof receipt.personalBest !== 'boolean' ||
               (receipt.board !== undefined && receipt.board !== 'build' && receipt.board !== 'archive') ||
               (!receipt.accepted && (receipt.worldRecord || receipt.personalBest)) ||
+              (receipt.verifiedRunCoins !== undefined && (!receipt.accepted || receipt.adminTest || receipt.board !== 'build' ||
+                receipt.riftBonusCoins !== undefined || !Number.isSafeInteger(receipt.verifiedRunCoins) || receipt.verifiedRunCoins <= 0)) ||
               (receipt.riftBonusCoins !== undefined && (!receipt.accepted || receipt.adminTest || receipt.board !== 'build' ||
                 !Number.isSafeInteger(receipt.riftBonusCoins) || receipt.riftBonusCoins <= 0)) ||
               (milestones !== undefined && (!receipt.accepted || receipt.adminTest || receipt.board !== 'build' ||
@@ -131,6 +134,7 @@ export class Submissions {
             : receipt.worldRecord ? 'worldRecord'
             : receipt.personalBest ? 'best' : 'verified', runId, { board, score: proof.outcome.score,
                 ...(receipt.riftBonusCoins ? { riftBonusCoins: receipt.riftBonusCoins } : {}),
+                ...(receipt.verifiedRunCoins ? { verifiedRunCoins: receipt.verifiedRunCoins } : {}),
                 ...(milestones ? { coreMilestones: milestones } : {}) });
         } catch (error) {
           if (generation !== this.generation) return;

@@ -1443,9 +1443,9 @@ function drawHUD(g: Game, ctx: CanvasRenderingContext2D, t: number) {
     ctx.font = `800 34px ${MONO}`;
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     const scoreWidth = Math.max(90, W - 228);
-    ctx.fillText(fmt(g.score), W / 2 + 2, 44, scoreWidth);
+    ctx.fillText(fmt(g.displayScore), W / 2 + 2, 44, scoreWidth);
     ctx.fillStyle = '#eaf6ff';
-    ctx.fillText(fmt(g.score), W / 2, 42, scoreWidth);
+    ctx.fillText(fmt(g.displayScore), W / 2, 42, scoreWidth);
     ctx.font = `700 11px ${FONT}`;
     ctx.fillStyle = 'rgba(160,200,240,0.75)';
     ctx.fillText(tr(g.lang, 'hud_score'), W / 2, 58);

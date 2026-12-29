@@ -14,12 +14,13 @@ function readStoredProgress(json) {
   catch { return null; }
 }
 
-export function projectPublicProfile(json, ownerEligible, selectedTitle, betaEligible = false) {
+export function projectPublicProfile(json, ownerEligible, selectedTitle, betaEligible = false, botEligible = false) {
   const progress = readStoredProgress(json);
   const meta = progress?.meta;
   const title = (ownerEligible && isCosmeticTitle(selectedTitle)) || (betaEligible && selectedTitle === 'beta') ? selectedTitle
     : meta?.winter2026 && meta.winterTitle ? 'winter' : null;
   const medals = awardedCosmeticMedalKinds(ownerEligible, betaEligible).map(kind => ({ kind }));
+  if (botEligible) medals.push({ kind: 'bot' });
   if (meta?.winter2026) medals.push({ kind: 'winter' });
   if (meta?.winterTrail2026) medals.push({ kind: 'trail' });
   for (const kind of RESET_REWARDS) {

@@ -28,7 +28,7 @@ function verify(input) {
   });
 }
 
-export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null, currentRevision, milestones, quests, competitive, riftWallet } = {}) {
+export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null, currentRevision, milestones, quests, competitive, riftWallet, botFor = () => false } = {}) {
   accountBans(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS main_runs (
@@ -169,7 +169,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
     const coreMilestones = accepted ? milestones?.fromRun(id, run.id) : null;
     const riftCoins = accepted && run.rules === riftMainRules ? riftWallet?.receipt(id, run.id) : 0;
     return { ...scope, accepted, personalBest, worldRecord,
-      ...(riftCoins ? { riftBonusCoins: riftCoins } : {}),
+      ...(riftCoins ? riftWallet.kind(id,run.id) === 'bot' ? { verifiedRunCoins: riftCoins } : { riftBonusCoins: riftCoins } : {}),
       ...(coreMilestones?.length ? { coreMilestones, freeCoreCases: milestones.state(id).available } : {}),
     };
   }
@@ -209,6 +209,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
       // Freeze the current loadout for new tickets. Older proofs always
       // retain their own already-saved configuration.
       const config = buildCoreStartConfig(account.progress.meta);
+      if (botFor(id)) config.botRewardLimit = true;
       const adminAllowed = canAdmin(id) && canStartAdmin(id);
       issueRun.run(ticket.runId, id, now, ticket.rules, ticket.seed, JSON.stringify(config));
       if (adminAllowed) allowAdmin.run(ticket.runId, adminTestRules);
@@ -279,7 +280,9 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
         // claimed score or an administrator test. Ledger inserts are atomic
         // with settlement and survive later leaderboard resets.
         competitive?.finish(id, !!result, result ? Math.ceil(ticks * 1000 / hz) : 0);
-        if (result && run.rules === riftMainRules && verified.riftBonusCoins > 0) {
+        if (result && config.botRewardLimit === true && verified.verifiedRunCoins > 0) {
+          riftWallet?.credit(id, runId, verified.verifiedRunCoins, 'bot');
+        } else if (result && run.rules === riftMainRules && verified.riftBonusCoins > 0) {
           riftWallet?.credit(id, runId, verified.riftBonusCoins);
         }
         if (result && isBuildMainRules(run.rules)) milestones?.award(id, runId, result.score);

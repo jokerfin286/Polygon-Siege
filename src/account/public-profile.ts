@@ -4,7 +4,7 @@ import { readRankedBuild, type RankedBuild } from '../ranking/public-build';
 import type { PublicProfileMedal } from '../ProfileAwards';
 import { request } from './api';
 
-const MEDALS = new Set<string>(['owner-admin', 'owner-creator', 'owner-beta', 'winter', 'trail', 'common', 'rare', 'epic', 'legendary']);
+const MEDALS = new Set<string>(['owner-admin', 'owner-creator', 'owner-beta', 'bot', 'winter', 'trail', 'common', 'rare', 'epic', 'legendary']);
 
 export type PublicBoard = 'build' | 'archive';
 
@@ -22,7 +22,7 @@ function readPublicDetails(value: unknown): PublicProfileDetails | null {
   if (!wire || typeof wire !== 'object') throw new Error('Invalid public profile');
   const { title, medals, runs, rankedBuild } = wire as Partial<PublicProfileDetails>;
   if (title !== null && title !== 'admin' && title !== 'creator' && title !== 'beta' && title !== 'winter' ||
-      !Array.isArray(medals) || medals.length > 9 || !Array.isArray(runs) || runs.length > 3) {
+      !Array.isArray(medals) || medals.length > 10 || !Array.isArray(runs) || runs.length > 3) {
     throw new Error('Invalid public profile');
   }
   const build = readRankedBuild(rankedBuild);

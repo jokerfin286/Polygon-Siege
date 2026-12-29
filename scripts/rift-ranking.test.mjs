@@ -63,3 +63,81 @@ test('ordinary v11 replay settles the exact Rift score to the world board/quest 
   assert.equal((await call('session',{})).progress.meta.coins,285);
   assert.equal((await call('quests')).world.quest.progress,cleared.outcome.score);
 });
+
+test('creator-issued BOT mark: reduced verified score and wallet, never an editable save right',async t=>{
+  let api,now=Date.UTC(2026,11,23,9);
+  const srv=createServer((req,res)=>api.handle(req,res));await new Promise(r=>srv.listen(0,'127.0.0.1',r));
+  const origin='http://127.0.0.1:'+srv.address().port, dir=mkdtempSync(join(tmpdir(),'bot-qa-')),database=join(dir,'fixture.sqlite');
+  const launch=(owner='')=>{api?.close();api=createApi({origin,database,clock:()=>now,cosmeticOwnerLogin:owner});};launch();
+  t.after(async()=>{await new Promise(r=>srv.close(r));api.close();rmSync(dir,{recursive:true,force:true});});
+  function device(){let cookie='';return async(path,data={},status=200)=>{
+    const response=await fetch(origin+'/api/'+path,{method:'POST',headers:{cookie,origin,'connection':'close','content-type':'application/json','x-polygon':'1'},body:JSON.stringify(data)});
+    const set=response.headers.get('set-cookie');if(set)cookie=set.split(';')[0];const x=await response.json();assert.equal(response.status,status,path+': '+JSON.stringify(x));return x;
+  };}
+  const owner=device(),bot=device(),other=device();const pc={login:'Creator',password:randomUUID()},bc={login:'nya',password:randomUUID(),profilePublic:true};
+  const {user:creator}=await owner('register',pc),{user}=await bot('register',bc),{user:otherId}=await other('register',{login:'Human',password:randomUUID()});
+  const start=await bot('progress',{userId:user.id,revision:0,progress:blankProgress()});
+  await other('progress',{userId:otherId.id,revision:0,progress:blankProgress()});
+  launch(pc.login);await owner('profile/admin/enable',{userId:creator.id,enabled:true});
+  const base='profile/admin/players',who={userId:creator.id,targetId:user.id};
+  const old=await bot('runs/start',{userId:user.id,revision:start.revision,mode:'main',rules:riftMainRules});assert.equal(old.config.botRewardLimit,undefined);
+  const detail=(await owner(base+'/get',who)).player;
+  const mark={...who,login:bc.login,revision:detail.revision,requestId:randomUUID(),action:{kind:'bot',value:true},confirm:bc.login};
+  await other(base+'/edit',{...mark,userId:otherId.id},403);
+  await owner(base+'/edit',{...mark,confirm:'Human'},400);
+  const marked=(await owner(base+'/edit',mark)).player;assert.equal(marked.bot,true);
+  await bot('session',{},401);const account=await bot('login',bc);assert.equal(account.botMedal,true);assert.equal(account.admin,undefined);
+  await bot('runs/finish',{...cleared,runId:old.runId,userId:user.id,mode:'main'},400);
+  const forged=structuredClone(account.progress);forged.meta.coins=999999;forged.meta.botMedal=false;
+  const saved=await bot('progress',{userId:user.id,revision:account.revision,resetEpoch:account.resetEpoch,progress:forged});assert.equal(saved.botMedal,true);assert.equal(saved.progress.meta.coins,0);
+  const ticket=await bot('runs/start',{userId:user.id,revision:saved.revision,mode:'main',rules:riftMainRules});assert.equal(ticket.config.botRewardLimit,true);
+  const c=config();Object.assign(c.mods,{dmg:2,hp:450,armor:8});c.botRewardLimit=true;
+  const db=new DatabaseSync(database);db.prepare('UPDATE main_runs SET config=?, seed=? WHERE id=?').run(JSON.stringify(c),7,ticket.runId);db.close();
+  const limited={...cleared,runId:ticket.runId,outcome:{...cleared.outcome,score:Math.floor(cleared.outcome.score/10)}};
+  const reduced=replayAdminAware({runId:ticket.runId,seed:7,rules:riftMainRules},c,limited,false);assert.deepEqual(reduced.outcome,limited.outcome);assert.equal(reduced.riftBonusCoins,undefined);assert.ok(reduced.verifiedRunCoins>0);
+  assert.equal(replayAdminAware({runId:ticket.runId,seed:7,rules:riftMainRules},c,{...cleared,runId:ticket.runId},false),null);
+  now+=850000;const post={...limited,mode:'main',userId:user.id};const receipt=await bot('runs/finish',post);
+  assert.equal(receipt.accepted,true);assert.equal(receipt.verifiedRunCoins,reduced.verifiedRunCoins);assert.equal(receipt.riftBonusCoins,undefined);assert.equal(receipt.coreMilestones,undefined);
+  const credited=await bot('session');assert.equal(credited.progress.meta.coins,reduced.verifiedRunCoins);
+  assert.deepEqual(await bot('runs/finish',post),receipt);assert.equal((await bot('session')).progress.meta.coins,reduced.verifiedRunCoins);
+  const board=await bot('leaderboard',{board:'build'});assert.equal(board.mine.score,limited.outcome.score);
+  assert.deepEqual((await other('profile/public',{name:'nya',board:'build'})).profile.medals,[{kind:'bot'}]);
+  assert.equal((await other('session')).botMedal,undefined);
+  const current=(await owner(base+'/get',who)).player;now+=60001;
+  await owner(base+'/edit',{...mark,revision:current.revision,requestId:randomUUID(),action:{kind:'bot',value:false}});
+  const unmarked=await bot('login',bc);assert.equal(unmarked.botMedal,undefined);
+  const normal=await bot('runs/start',{userId:user.id,revision:unmarked.revision,mode:'main',rules:riftMainRules});assert.equal(normal.config.botRewardLimit,undefined);
+  assert.deepEqual(await bot('runs/finish',post),receipt);
+});
+
+test('BOT reward factor applies once to all score/coin bonuses, not guest or winter',async()=>{
+  const {headlessGame}=await import('../server/replay.mjs');
+  const ticket={runId:'factor-qa',seed:42,rules:riftMainRules};
+  function simulated(cfg,t,win=false){
+    const g=headlessGame();g.applyMeta(cfg);g.reset(t,win);
+    Object.assign(g,{score:123456,kills:100,bonusScore:10000,bonusCoins:100,riftExtraScore:12345,riftExtraCoins:222});
+    return g;
+  }
+  const c=config(),ordinary=simulated(c,ticket),marked=simulated({...c,botRewardLimit:true},ticket);
+  assert.equal(marked.score,ordinary.score);assert.equal(marked.result().score,Math.floor(ordinary.result().score/10));
+  assert.equal(marked.result().coins,Math.floor(ordinary.result().coins/10));assert.equal(marked.verifiedRunCoins,marked.result().coins);
+  assert.equal(marked.riftBonusCoins,Math.floor(ordinary.riftBonusCoins/10));
+  assert.equal(simulated({...c,botRewardLimit:true},undefined).serverPaysFullRun,false);
+  assert.equal(simulated({...c,botRewardLimit:true},ticket,true).serverPaysFullRun,false);
+});
+
+test('existing Rift wallet schema upgrades without changing prior receipts',async()=>{
+  const {createRiftWallet}=await import('../server/rift-wallet.mjs');
+  const db=new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE players(id TEXT PRIMARY KEY,revision INTEGER,progress TEXT,updated_at INTEGER);
+      INSERT INTO players VALUES('p',3,'{"meta":{"coins":42}}',0);
+      CREATE TABLE rift_coin_receipts(run_id TEXT PRIMARY KEY,player_id TEXT REFERENCES players(id),revision INTEGER,coins INTEGER CHECK(coins>0),UNIQUE(player_id,revision));
+      INSERT INTO rift_coin_receipts VALUES('legacy','p',3,42);`);
+    const wallet=createRiftWallet(db,()=>123);
+    assert.equal(wallet.receipt('p','legacy'),42);assert.equal(wallet.kind('p','legacy'),'rift');
+    wallet.credit('p','new',7,'bot');wallet.credit('p','new',7,'bot');
+    assert.equal(wallet.receipt('p','new'),7);assert.equal(wallet.kind('p','new'),'bot');assert.equal(wallet.revision('p'),4);
+    assert.equal(JSON.parse(db.prepare("SELECT progress FROM players WHERE id='p'").get().progress).meta.coins,49);
+  } finally {db.close();}
+});

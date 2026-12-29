@@ -42,6 +42,7 @@ export class CloudSave {
   progress: Progress | null;
   private accountCosmetics: AccountCosmetics | undefined;
   private hasBetaMedal: boolean;
+  private hasBotMedal: boolean;
   private isProfilePublic: boolean;
   private cosmeticRequest = 0;
   private cosmeticSaving = false;
@@ -69,6 +70,7 @@ export class CloudSave {
     this.managementAllowed = account.playerManagement === true;
     this.accountCosmetics = account.cosmetics;
     this.hasBetaMedal = account.betaMedal === true;
+    this.hasBotMedal = account.botMedal === true;
     this.isProfilePublic = account.profilePublic === true;
     this.view = { status: 'synced', updatedAt: account.updatedAt };
     try {
@@ -130,6 +132,8 @@ export class CloudSave {
   expire() { this.notify('expired'); }
   get cosmetics() { return this.view.status === 'expired' ? undefined : this.accountCosmetics; }
 
+  get botMedal() { return this.view.status !== 'expired' && this.hasBotMedal; }
+
   get betaMedal() { return this.view.status !== 'expired' && this.hasBetaMedal; }
 
   get profilePublic() { return this.view.status !== 'expired' && this.isProfilePublic; }
@@ -139,10 +143,12 @@ export class CloudSave {
     if (requestId !== this.cosmeticRequest || this.view.status === 'expired') return;
     if (!this.observeCoreMilestones(account) && this.isProfilePublic === (account.profilePublic === true) &&
         this.hasBetaMedal === (account.betaMedal === true) &&
+        this.hasBotMedal === (account.botMedal === true) &&
         !!this.accountCosmetics === !!account.cosmetics &&
         this.accountCosmetics?.title === account.cosmetics?.title) return;
     this.accountCosmetics = account.cosmetics;
     this.hasBetaMedal = account.betaMedal === true;
+    this.hasBotMedal = account.botMedal === true;
     this.isProfilePublic = account.profilePublic === true;
     this.notify(this.view.status, this.view.conflict);
   }

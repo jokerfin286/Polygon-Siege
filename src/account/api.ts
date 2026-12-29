@@ -68,17 +68,18 @@ export function checkAccount(data: Account): Account {
       !Number.isInteger(milestoneRevision) || milestoneRevision < 0 || milestoneRevision > maximumCases * 2 ||
       milestoneRevision < cases || (milestoneRevision - cases) % 2 !== 0 ||
       (milestoneRevision + cases) / 2 > maximumCases) throw new AccountError('unavailable');
+  const botMedal: true | undefined = data.botMedal === true ? true : undefined;
   const title = data.cosmetics?.title;
   const betaMedal: true | undefined = data.betaMedal === true ? true : undefined;
   const cosmetics = title === null || (isCosmeticTitle(title) && (!betaMedal || title === 'beta')) ? { title } : undefined;
   const profilePublic = data.profilePublic === true;
   const admin = readAdmin(data.admin);
-  if (!data.revision && data.progress === null) return { ...data, cosmetics, betaMedal, profilePublic, admin };
+  if (!data.revision && data.progress === null) return { ...data, cosmetics, betaMedal, botMedal, profilePublic, admin };
   const progress = readProgress(data.progress);
   if (!progress || (data.resetEpoch !== undefined &&
       (typeof data.resetEpoch !== 'string' || !/^[a-z0-9-]{1,80}$/i.test(data.resetEpoch) ||
        (progress.meta.lastReset !== undefined && progress.meta.lastReset.id !== data.resetEpoch)))) throw new AccountError('badSave');
-  return { ...data, progress, cosmetics, betaMedal, profilePublic, admin };
+  return { ...data, progress, cosmetics, betaMedal, botMedal, profilePublic, admin };
 }
 
 export async function request(path: string, body: object, signal?: AbortSignal) {

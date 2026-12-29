@@ -209,6 +209,8 @@ export class Game {
   owned: Record<string, number> = {};
   private buildMode = false;
   private fixedCore = false;
+  private startBotRewardLimit = false;
+  private botRewardLimited = false;
   private startCore?: StartConfig['startCore'];
   private choiceReplacement = false;
   private buildOfferSeed = 0;
@@ -231,7 +233,12 @@ export class Game {
   private riftExtraCoins = 0;
   private suspendedArena: ReturnType<Game['snapshotArena']> | null = null;
   private get campaignTime() { return this.elapsed - this.riftAge; }
-  get riftBonusCoins() { return this.usedAdminTest ? 0 : this.riftExtraCoins; }
+  // Keep the simulation and raw score/coin formulas unchanged. The immutable
+  // account ticket determines the earned/visible rewards, including bonuses.
+  private rewardAmount(value: number) { return this.botRewardLimited ? Math.floor(value / 10) : value; }
+  get displayScore() { return this.rewardAmount(this.score); }
+  get riftBonusCoins() { return this.usedAdminTest ? 0 : this.rewardAmount(this.riftExtraCoins); }
+  get serverPaysFullRun() { return this.botRewardLimited; }
   get riftField(): RiftField | null {
     if (!this.riftStatus) return null;
     return {
@@ -240,7 +247,7 @@ export class Game {
       seconds: this.riftStatus === 'portal' ? Math.ceil(Math.max(0, RIFT_PORTAL_SECONDS - this.portalAge))
         : this.riftStatus === 'active' ? Math.ceil(Math.max(0, RIFT_SECONDS - this.riftAge)) : 0,
       portal: this.portal, walls: this.riftStatus === 'active' || this.riftStatus === 'failed' ? riftWalls(this.riftAge) : [],
-      bonusScore: this.riftExtraScore, bonusCoins: this.riftBonusCoins,
+      bonusScore: this.rewardAmount(this.riftExtraScore), bonusCoins: this.riftBonusCoins,
     };
   }
 
@@ -347,6 +354,7 @@ export class Game {
   applyMeta(cfg: StartConfig) {
     this.startMods = { ...cfg.mods };
     this.startCore = cfg.startCore;
+    this.startBotRewardLimit = cfg.botRewardLimit === true;
     this.rerollTokens = cfg.rerollTokens;
     this.coinMul = cfg.coinMul;
     this.playerColor = cfg.color;
@@ -543,6 +551,7 @@ export class Game {
   private winterCasts = 0;
 
   reset(ticket?: Ticket, winter = false, modifier?: WinterModifier, enableGuestBuild = false) {
+    this.botRewardLimited = !winter && !!ticket && this.startBotRewardLimit;
     this.riftRules = !winter && (ticket ? ticket.rules === riftMainRules : enableGuestBuild);
     this.riftStatus = null; this.portal = null; this.suspendedArena = null;
     this.portalAge = this.riftAge = this.riftStartScore = this.riftStartKills = 0;
@@ -1479,11 +1488,13 @@ export class Game {
     const base = (this.score - this.bonusScore - this.riftExtraScore) / 100 + this.kills * 0.5;
     const coins = Math.max(1, Math.floor(base * this.coinMul * (1 + this.stats!.salvage)));
     return {
-      runId: this.runId, name: 'YOU', score: Math.floor(this.score), level: this.level,
+      runId: this.runId, name: 'YOU', score: Math.floor(this.displayScore), level: this.level,
       time: this.elapsed, shape: this.shapeId, kills: this.kills, date: Date.now(),
-      coins: this.usedAdminTest ? 0 : coins + this.bonusCoins + this.riftBonusCoins,
+      coins: this.usedAdminTest ? 0 : this.rewardAmount(coins + this.bonusCoins + this.riftExtraCoins),
     };
   }
+
+  get verifiedRunCoins() { return this.serverPaysFullRun && !this.usedAdminTest ? this.result().coins : 0; }
 
   // A checkpoint never pays out while the run is still in progress.
   checkpoint() {
@@ -2579,7 +2590,7 @@ export class Game {
       this.fx.addShake(Math.min(4, 1 + e.r * 0.08));
       sfx.kill();
     }
-    if (gain >= 60) this.fx.text(e.x, e.y - e.r - 10, '+' + Math.round(gain), '#7dfcd6', 14);
+    if (this.rewardAmount(gain) >= 60) this.fx.text(e.x, e.y - e.r - 10, '+' + Math.round(this.rewardAmount(gain)), '#7dfcd6', 14);
 
     // Loot: green XP + heal orbs drop only sometimes, never from every foe.
     if (e.def.boss) {
@@ -3412,7 +3423,7 @@ export class Game {
   push() {
     this.onState({
       phase: this.phase,
-      score: Math.floor(this.score),
+      score: Math.floor(this.displayScore),
       best: bestCache,
       level: this.phase === 'levelup' ? this.level - this.pendingLevels : this.level,
       kills: this.kills,
@@ -3441,8 +3452,8 @@ export class Game {
       } : null,
       paused: this.phase === 'paused',
       coinsEarned: this.coinsEarned,
-      bonusScore: this.bonusScore,
-      bonusCoins: this.bonusCoins,
+      bonusScore: this.rewardAmount(this.bonusScore),
+      bonusCoins: this.rewardAmount(this.bonusCoins),
       victory: this.victory,
       endless: this.endless,
       winterCrystals: this.winterCrystals,

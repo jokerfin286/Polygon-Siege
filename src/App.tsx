@@ -124,7 +124,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
     // Keep that news on the menu without attributing it to the current result.
     if (status === 'worldRecord' && context?.board === 'build') setMenuWorldRecord(context.score);
     if (status === 'best' || status === 'worldRecord' || status === 'adminPublished' || status === 'verified') setBoardRevision(value => value + 1);
-    if (context?.riftBonusCoins) void cloud.refreshRiftWallet();
+    if (context?.riftBonusCoins || context?.verifiedRunCoins) void cloud.refreshRiftWallet();
     if (context?.coreMilestones?.length) {
       if (currentRankedRun.current === runId) setCoreMilestoneNotice({ runId, scores: context.coreMilestones });
       void cloud.refreshCoreCases();
@@ -304,7 +304,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       if (g.usedAdminTest || runResetId.current !== activeResetId()) return true;
       // Recovery copies contain only base coins for signed-in accounts. The
       // additional wallet credit is issued by the server, once per verified run.
-      const base = cloud && g.riftBonusCoins > 0 ? { ...result, coins: result.coins - g.riftBonusCoins } : result;
+      const base = cloud && g.serverPaysFullRun ? { ...result, coins: 0 } : cloud && g.riftBonusCoins > 0 ? { ...result, coins: result.coins - g.riftBonusCoins } : result;
       const saved = savePendingResult(base, owner, runResetId.current);
       const proof = log.current?.proof(result);
       if (saved && proof) submissions?.checkpoint(proof);
@@ -358,7 +358,7 @@ function GameShell({ cloud, onSwitch, unreachable }: {
       }
       const current = cloud?.progress;
       const saved = current
-        ? addResult(g.riftBonusCoins > 0 ? { ...result, coins: result.coins - g.riftBonusCoins } : result,
+        ? addResult(g.serverPaysFullRun ? { ...result, coins: 0 } : g.riftBonusCoins > 0 ? { ...result, coins: result.coins - g.riftBonusCoins } : result,
             current.meta, current.scores, current.best)
         : settleResult(result, metaRef.current);
       const stored = cloud && current

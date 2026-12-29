@@ -4,12 +4,12 @@ import { RESET_REWARDS, type Meta, type ResetReward } from './game/meta';
 import type { Lang } from './i18n';
 import './profile-awards.css';
 
-type Kind = 'winter' | 'trail' | 'owner-admin' | 'owner-creator' | 'owner-beta' | ResetReward;
-const MEDAL_KINDS = ['owner-admin', 'owner-creator', 'owner-beta', 'winter', 'trail', 'common', 'rare', 'epic', 'legendary'] as const satisfies readonly Kind[];
+type Kind = 'winter' | 'trail' | 'owner-admin' | 'owner-creator' | 'owner-beta' | 'bot' | ResetReward;
+const MEDAL_KINDS = ['owner-admin', 'owner-creator', 'owner-beta', 'bot', 'winter', 'trail', 'common', 'rare', 'epic', 'legendary'] as const satisfies readonly Kind[];
 export type PublicProfileMedal = { kind: (typeof MEDAL_KINDS)[number]; count?: number };
 type Props = { lang: Lang } & (
-  | { publicMedals: readonly PublicProfileMedal[]; meta?: never; cosmetics?: never; betaMedal?: never }
-  | { publicMedals?: never; meta: Meta; cosmetics?: boolean; betaMedal?: boolean }
+  | { publicMedals: readonly PublicProfileMedal[]; meta?: never; cosmetics?: never; betaMedal?: never; botMedal?: never }
+  | { publicMedals?: never; meta: Meta; cosmetics?: boolean; betaMedal?: boolean; botMedal?: boolean }
 );
 type Award = { kind: Kind; name: string; detail: string };
 const labels = {
@@ -46,6 +46,12 @@ function Insignia({ kind }: { kind: Kind }) {
       <circle cx="27" cy="37" r="1" fill="currentColor" stroke="none"/>
       <circle cx="32" cy="39" r="1" fill="currentColor" stroke="none"/>
     </>}
+    {kind === 'bot' && <>
+      <path d="M28 3 49 15v26L28 53 7 41V15Z" fill="currentColor" fillOpacity=".09"/>
+      <path d="M28 12v7m-3-7h6M16 20h24v20H16zM12 25v10m32-10v10M23 35h10" strokeWidth="2.2"/>
+      <rect x="20" y="25" width="5" height="5" rx="1" fill="currentColor" stroke="none"/><rect x="31" y="25" width="5" height="5" rx="1" fill="currentColor" stroke="none"/>
+      <path d="M19 46h18"/>
+    </>}
     {kind === 'common' && <path d="M28 4 52 28 28 52 4 28Zm4 11L19 30h8l-3 11 13-16h-8Z"/>}
     {kind === 'rare' && <>
       <circle cx="28" cy="28" r="22"/><circle cx="28" cy="28" r="14"/><circle cx="28" cy="28" r="6"/>
@@ -75,6 +81,7 @@ export function ProfileAwards(props: Props) {
     { kind: 'owner-beta', name: 'Beta Tester',
       detail: ru ? 'Особая медаль за тестирование бета-версий Polygon Siege.' : 'Special medal for testing Polygon Siege beta builds.' },
   ];
+  const bot: Award = { kind: 'bot', name: ru ? 'БОТ' : 'BOT', detail: ru ? 'На этом аккаунте играет бот.' : 'This account is operated by a bot.' };
   const winter: Award = { kind: 'winter', name: c.winterMedal, detail: c.winterAchievement };
   const trail: Award = {
     kind: 'trail', name: ru ? 'Северное сияние' : 'Northern Lights',
@@ -83,7 +90,7 @@ export function ProfileAwards(props: Props) {
   if (props.publicMedals !== undefined) {
     // Public view only accepts server-projected IDs, never local progress or entitlements.
     const kinds = new Set(props.publicMedals.map(medal => medal?.kind));
-    const catalog: Award[] = [...owners, winter, trail, ...RESET_REWARDS.map(kind => ({
+    const catalog: Award[] = [...owners, bot, winter, trail, ...RESET_REWARDS.map(kind => ({
       kind, name: labels[lang][kind], detail: ru ? 'Знак за сброс покупок.' : 'Shop reset badge.',
     }))];
     for (const kind of MEDAL_KINDS) {
@@ -92,9 +99,10 @@ export function ProfileAwards(props: Props) {
       if (award) awards.push(award);
     }
   } else {
-    const { meta, cosmetics, betaMedal } = props;
+    const { meta, cosmetics, betaMedal, botMedal } = props;
     if (cosmetics === true) awards.push(...owners);
     else if (betaMedal === true) awards.push(owners[2]);
+    if (botMedal) awards.push(bot);
     if (meta.winter2026) awards.push(winter);
     if (meta.winterTrail2026) awards.push(trail);
     for (const kind of RESET_REWARDS) {

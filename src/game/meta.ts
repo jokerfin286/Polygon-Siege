@@ -304,6 +304,8 @@ export interface StartConfig {
   /** tokens carried into the run — consumed permanently when used */
   rerollTokens: number;
   coinMul: number;
+  /** Immutable server-issued moderation policy, omitted on ordinary tickets. */
+  botRewardLimit?: true;
   color: string;
   theme: ThemeDef;
 }

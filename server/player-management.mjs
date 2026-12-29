@@ -86,7 +86,7 @@ function changeProgress(old, action, epoch) {
       break;
     }
     case 'records': p.best=0; p.scores=[]; delete m.lastPayout; break;
-    case 'quests': case 'beta': case 'betaTitle': case 'ban': case 'unban': case 'delete': break;
+    case 'quests': case 'bot': case 'beta': case 'betaTitle': case 'ban': case 'unban': case 'delete': break;
     case 'reset': return blankProgress();
     default: return null;
   }
@@ -100,6 +100,9 @@ export function playerManagement(db, clock, { isOwner, enabled, betaFor, bans })
   db.exec(`CREATE TABLE IF NOT EXISTS managed_beta (
     player_id TEXT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
     granted INTEGER NOT NULL CHECK(granted IN (0,1))
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS managed_bots (
+    player_id TEXT PRIMARY KEY NOT NULL REFERENCES players(id) ON DELETE CASCADE
   ) STRICT;
   CREATE TABLE IF NOT EXISTS player_management_audit (
     actor_id TEXT NOT NULL, target_id TEXT NOT NULL, target_login TEXT NOT NULL,
@@ -121,6 +124,9 @@ export function playerManagement(db, clock, { isOwner, enabled, betaFor, bans })
   const addAudit=db.prepare('INSERT INTO player_management_audit VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
   const setBeta=db.prepare('INSERT INTO managed_beta VALUES(?,?) ON CONFLICT(player_id) DO UPDATE SET granted=excluded.granted');
   const grant=db.prepare('SELECT granted FROM managed_beta WHERE player_id=?');
+  const bot=db.prepare('SELECT 1 FROM managed_bots WHERE player_id=?');
+  const setBot=db.prepare('INSERT OR IGNORE INTO managed_bots(player_id) VALUES(?)');
+  const unsetBot=db.prepare('DELETE FROM managed_bots WHERE player_id=?');
   const epochWrite=db.prepare('INSERT INTO full_reset_epochs VALUES(?,?) ON CONFLICT(player_id) DO UPDATE SET reset_id=excluded.reset_id');
   const update=db.prepare('UPDATE players SET progress=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?');
   function detail(id) {
@@ -133,7 +139,7 @@ export function playerManagement(db, clock, { isOwner, enabled, betaFor, bans })
     return {id:row.id,login:row.login,revision:row.revision,updatedAt:row.updated_at,progress:p,
       worldScore:record('world_best_build'),archiveScore:record('world_best'),testScore:record('admin_test_best_build'),
       runs:countRows(db,'main_runs',id),winterRuns:countRows(db,'winter_runs',id),freeCases:cases,
-      ban:bans.get(id),beta:betaFor(id),owner:isOwner(id),betaTitle:db.prepare('SELECT title FROM cosmetic_titles WHERE player_id=?').get(id)?.title==='beta'};
+      ban:bans.get(id),bot:!!bot.get(id),beta:betaFor(id),owner:isOwner(id),betaTitle:db.prepare('SELECT title FROM cosmetic_titles WHERE player_id=?').get(id)?.title==='beta'};
   }
   function access(actor) {return isOwner(actor)&&enabled(actor);}
   function list(actor,data) {
@@ -141,9 +147,12 @@ export function playerManagement(db, clock, { isOwner, enabled, betaFor, bans })
     const q=typeof data.query==='string'?data.query.trim().normalize('NFKC').toLowerCase():null;
     const filter=data.filter??'all';
     if(q===null||q.length>40||!integer(data.offset,0,100000)||!['all','active','banned'].includes(filter)) return bad;
-    const rows=lookup.all(q,filter,filter,filter,data.offset);
-    return {players:rows.slice(0,30).map(r=>({...r,banned:!!r.banned})),next:rows.length>30,
-      matches:countList.get(q,filter,filter,filter).n,total:countAll.get().n,banned:countBans.get().n,
+    const matches=countList.get(q,filter,filter,filter).n;
+    // Ban/unban or concurrent deletion can shrink the visible list between pages.
+    const offset=Math.min(data.offset,Math.max(0,Math.floor((matches-1)/30)*30));
+    const rows=lookup.all(q,filter,filter,filter,offset);
+    return {players:rows.slice(0,30).map(r=>({...r,banned:!!r.banned})),next:rows.length>30,offset,
+      matches,total:countAll.get().n,banned:countBans.get().n,
       journal:audit.all(actor).map(r=>({...r,action:JSON.parse(r.action),removed:JSON.parse(r.removed)}))};
   }
   function get(actor,data) {
@@ -174,12 +183,12 @@ export function playerManagement(db, clock, { isOwner, enabled, betaFor, bans })
       (action.item!==undefined&&(typeof action.item!=='string'||action.item.length>40))||
       (action.value!==undefined&&typeof action.value!=='boolean'&&typeof action.value!=='number'&&action.value!=='equip')) return bad;
     if(action.reason!==undefined&&(action.kind!=='ban'||typeof action.reason!=='string'||action.reason.length>160||/[\u0000-\u001f\u007f]/.test(action.reason)))return bad;
-    if(['balance','rerolls','beta','betaTitle','records','quests','reset','ban','unban','delete'].includes(action.kind)&&action.item!==undefined) return bad;
+    if(['balance','rerolls','beta','betaTitle','bot','records','quests','reset','ban','unban','delete'].includes(action.kind)&&action.item!==undefined) return bad;
     if(['records','quests','reset','equipCore','ban','unban','delete'].includes(action.kind)&&action.value!==undefined) return bad;
-    const destructive=['reset','records','quests','ban','unban','delete'].includes(action.kind);
+    const destructive=['reset','records','quests','ban','unban','delete','bot'].includes(action.kind);
     if(destructive&&data.confirm!==data.login) return {error:'confirmPlayer'};
     if(['ban','unban','delete'].includes(action.kind)&&isOwner(data.targetId))return {error:'ownerProtected'};
-    if(['beta','betaTitle'].includes(action.kind)&&(typeof action.value!=='boolean'||isOwner(data.targetId))) return bad;
+    if(['beta','betaTitle','bot'].includes(action.kind)&&(typeof action.value!=='boolean'||isOwner(data.targetId))) return bad;
     if(action.kind==='betaTitle'&&action.value&&!betaFor(data.targetId))return bad;
     const fingerprint=digest([data.targetId,data.login,data.revision,action,data.confirm??null]);
     db.exec('BEGIN IMMEDIATE');
@@ -205,7 +214,7 @@ export function playerManagement(db, clock, { isOwner, enabled, betaFor, bans })
       if(action.kind==='delete') {
         // Copy only gameplay and moderation state, not salt/hash or session tokens.
         // Delete ranking FK references first, then cascade the account's rows.
-        snapshot=wipeBackup(row.id,[...eraseAll,'full_reset_epochs','managed_beta','account_bans',
+        snapshot=wipeBackup(row.id,[...eraseAll,'full_reset_epochs','managed_beta','managed_bots','account_bans',
           'profile_visibility','competitive_intake','competitive_activity','competitive_restrictions']);
         for(const t of ranked) del(t);
         const now=clock();
@@ -231,6 +240,10 @@ export function playerManagement(db, clock, { isOwner, enabled, betaFor, bans })
         for(const t of [...ranked,'main_runs']) del(t);
       } else if(action.kind==='quests') {
         snapshot=wipeBackup(row.id,['quest_personal']);del('quest_personal');
+      } else if(action.kind==='bot') {
+        if(action.value) setBot.run(row.id); else unsetBot.run(row.id);
+        // Force a new session and ticket with the server-side reward policy.
+        del('sessions');
       } else if(action.kind==='beta') {
         setBeta.run(row.id,action.value?1:0);
         if(!action.value) del('cosmetic_titles');
@@ -250,5 +263,5 @@ export function playerManagement(db, clock, { isOwner, enabled, betaFor, bans })
       return {player:detail(row.id),removed};
     } catch(error) {db.exec('ROLLBACK');throw error;}
   }
-  return {list,get,mutate, betaOverride:id=>grant.get(id)?.granted};
+  return {list,get,mutate, betaOverride:id=>grant.get(id)?.granted, isBot:id=>!!bot.get(id)};
 }
