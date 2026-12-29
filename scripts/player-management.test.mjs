@@ -144,3 +144,95 @@ test('management generation discards stale offline progress and pending currency
     assert.equal(newer.progress.meta.coins,999);assert.equal(newer.dirty,true);
   } finally {Object.defineProperty(globalThis,'localStorage',{configurable:true,value:previousStorage});}
 });
+
+test('full ban/unban, hidden ranking, protected owner and confirmed hard deletion stay isolated and durable', async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'ps-moderation-')),database=join(dir,'test.sqlite');
+  let backend,now=Date.now();
+  const http=createServer((req,res)=>backend.handle(req,res));
+  await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));
+  const origin='http://127.0.0.1:'+http.address().port;
+  const launch=(owner='')=>{backend?.close();backend=createApi({origin,database,clock:()=>now,cosmeticOwnerLogin:owner});};
+  launch();
+  t.after(async()=>{await new Promise(r=>http.close(r));backend.close();rmSync(dir,{recursive:true,force:true});});
+  function client(){
+    let cookie='';
+    return async(path,data={},status=200)=>{
+      const r=await fetch(origin+'/api/'+path,{method:'POST',headers:{origin,cookie,'content-type':'application/json','x-polygon':'1'},body:JSON.stringify(data)});
+      const next=r.headers.get('set-cookie');if(next)cookie=next.split(';')[0];
+      const out=await r.json();assert.equal(r.status,status,path+' '+JSON.stringify(out));return out;
+    };
+  }
+  const owner=client(),target=client(),other=client(),guest=client(),mirror=client();
+  const cred=login=>({login,password:randomUUID(),remember:true,profilePublic:true});
+  const oc=cred('Creator'),tc=cred('ban_target'),bc=cred('other_target');
+  const o=await owner('register',oc),p=await target('register',tc),b=await other('register',bc);
+  await mirror('login',tc);
+  let progress=blankProgress();progress.best=1000;progress.meta.coins=21;
+  await target('progress',{userId:p.user.id,revision:0,progress});
+  await other('progress',{userId:b.user.id,revision:0,progress:{...progress,best:200}});
+  launch(oc.login);const who={userId:o.user.id};await owner('profile/admin/enable',{...who,enabled:true});
+  const base='profile/admin/players';
+  const get=async(id=p.user.id)=>(await owner(base+'/get',{...who,targetId:id})).player;
+  let cur=await get();
+  const edit=(action,status=200,extra={})=>owner(base+'/edit',{...who,targetId:cur.id,login:cur.login,revision:cur.revision,requestId:randomUUID(),action,...extra},status);
+  // Real relational ranking rows, including a separate player's record.
+  const db=new DatabaseSync(database);db.exec('PRAGMA foreign_keys=ON');
+  const r1=randomUUID(),r2=randomUUID(),r3=randomUUID(),open=randomUUID();
+  const issue=db.prepare("INSERT INTO main_runs(id,player_id,started,rules,seed,config,status,journal) VALUES(?,?,?,?,?,?,?,?)");
+  issue.run(r1,p.user.id,now,11,1,'{}','accepted',Buffer.from('target'));
+  issue.run(r2,b.user.id,now,11,1,'{}','accepted',Buffer.from('other'));
+  issue.run(r3,p.user.id,now,9,1,'{}','accepted',Buffer.from('legacy'));
+  issue.run(open,p.user.id,now,11,2,'{}','open',null);
+  db.prepare('INSERT INTO world_best_build VALUES(?,?,?,?,?,?)').run(p.user.id,r1,1000,1,'circle',1000);
+  db.prepare('INSERT INTO world_best_build VALUES(?,?,?,?,?,?)').run(b.user.id,r2,200,1,'circle',1000);
+  db.prepare('INSERT INTO world_best VALUES(?,?,?,?,?,?)').run(p.user.id,r3,300,1,'circle',1000);
+  db.prepare('INSERT INTO world_build_loadouts VALUES(?,?)').run(r1,'{}');
+  db.prepare('INSERT INTO core_score_milestones VALUES(?,?,?,?)').run(p.user.id,100000,r1,0);
+  db.prepare('INSERT INTO quest_personal VALUES(?,?,?,?,?)').run(p.user.id,0,1,'fixture',3);
+  db.close();
+  assert.equal((await guest('leaderboard',{board:'build'})).top[0].name,tc.login);
+  await target(base+'/edit',{userId:p.user.id,targetId:b.user.id,login:bc.login,revision:1,requestId:'bad',action:{kind:'ban'},confirm:bc.login},403);
+  const own=await get(o.user.id);
+  for(const kind of ['ban','unban','delete'])assert.equal((await edit({kind},400,{targetId:own.id,login:own.login,revision:own.revision,confirm:own.login})).error,'ownerProtected');
+  await edit({kind:'ban'},400);await edit({kind:'ban',reason:'x'.repeat(161)},400,{confirm:tc.login});
+  const before=cur;const banId='ban-once';
+  cur=(await edit({kind:'ban',reason:'Synthetic rule violation'},200,{confirm:tc.login,requestId:banId})).player;
+  assert.equal(cur.ban.reason,'Synthetic rule violation');assert.equal(cur.progress.meta.coins,21);
+  assert.equal((await edit({kind:'ban',reason:'Synthetic rule violation'},200,{confirm:tc.login,requestId:banId,revision:before.revision})).player.revision,cur.revision);
+  await target('session',{},401);await mirror('progress',{userId:p.user.id,revision:cur.revision,progress},401);
+  assert.equal((await target('login',tc,403)).error,'accountBanned');
+  assert.equal((await target('login',{...tc,password:'incorrect-but-long'},401)).error,'credentials');
+  assert.equal((await target('register',tc,409)).error,'taken');
+  const filtered=await owner(base,{...who,query:'',offset:0,filter:'banned'});
+  assert.deepEqual(filtered.players.map(x=>x.login),[tc.login]);assert.equal(filtered.banned,1);
+  assert.deepEqual((await guest('leaderboard',{board:'build'})).top.map(x=>[x.name,x.rank]),[[bc.login,1]]);
+  assert.equal((await guest('leaderboard',{board:'archive'})).top.length,0);
+  assert.equal((await guest('profile/public',{name:tc.login,board:'build'})).profile,null);
+  launch(oc.login);await target('login',tc,403);cur=await get();assert(cur.ban);
+  // Unban restores the original record and inventory, never old sessions.
+  cur=(await edit({kind:'unban'},200,{confirm:tc.login})).player;assert.equal(cur.ban,null);
+  await mirror('session',{},401);const logged=await target('login',tc);
+  assert.equal(logged.progress.meta.coins,21);assert.equal(logged.user.id,p.user.id);
+  assert.deepEqual((await guest('leaderboard',{board:'build'})).top.map(x=>[x.name,x.rank]),[[tc.login,1],[bc.login,2]]);
+  cur=(await edit({kind:'ban',reason:'Delete while banned'},200,{confirm:tc.login})).player;assert(cur.ban);
+  const deleteId='delete-once',deleteRev=cur.revision;
+  await edit({kind:'delete'},400,{confirm:bc.login});
+  const deleted=await edit({kind:'delete'},200,{confirm:tc.login,requestId:deleteId});
+  assert.equal(deleted.deleted,true);assert.equal(deleted.targetId,p.user.id);
+  await owner(base+'/get',{...who,targetId:p.user.id},404);
+  await target('session',{},401);await target('login',tc,401);
+  assert.equal((await guest('leaderboard',{board:'build'})).top[0].name,bc.login);
+  const another=await target('register',tc);assert.notEqual(another.user.id,p.user.id);
+  assert.equal((await edit({kind:'delete'},200,{confirm:tc.login,requestId:deleteId,revision:deleteRev})).deleted,true);
+  assert.equal((await target('session')).user.id,another.user.id);
+  await edit({kind:'delete'},409,{confirm:tc.login,requestId:deleteId,revision:deleteRev+1});
+  assert.equal((await other('session')).progress.meta.coins,21);
+  const check=new DatabaseSync(database,{readOnly:true});
+  assert.equal(check.prepare('SELECT count(*) n FROM players WHERE id=?').get(p.user.id).n,0);
+  for(const name of ['sessions','main_runs','winter_runs','world_best','world_best_build','core_score_milestones','account_bans','quest_personal','profile_visibility','full_reset_epochs'])
+    assert.equal(check.prepare('SELECT count(*) n FROM '+name+' WHERE player_id=?').get(p.user.id).n,0,name);
+  assert.equal(check.prepare('SELECT count(*) n FROM world_build_loadouts WHERE run_id=?').get(r1).n,0);
+  const snapshot=JSON.parse(gunzipSync(check.prepare('SELECT backup FROM player_management_audit WHERE request_id=?').get(deleteId).backup).toString('utf8'));
+  assert.equal(snapshot.main_runs.length,3);assert.equal(snapshot.account_bans.length,1);assert(!('sessions' in snapshot));assert(!('players' in snapshot));
+  assert.equal(check.prepare('PRAGMA quick_check').get().quick_check,'ok');check.close();
+});

@@ -59,7 +59,7 @@ export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, resto
   const cancel = useRef<HTMLButtonElement>(null);
   const focusTarget = useRef(returnFocus);
   const [amount, setAmount] = useState('');
-  const [manage, setManage] = useState(false);
+  const [manage, setManage] = useState(!!manager);
   const [confirmation, setConfirmation] = useState<{ score: number; restored: number | null; version: string } | null>(null);
   const confirming = confirmation !== null;
   const changed = confirmation !== null && (testVersion !== confirmation.version ||
@@ -109,16 +109,16 @@ export function AdminMenu({ lang, eligible, balance, maxCredit, testScore, resto
     if (!busy && valid) onCredit(Number(amount));
   }
   return <>
-    <dialog ref={dialog} className="ps-admin-menu" aria-label={manage ? (lang === "ru" ? "Управление игроками" : "Player management") : undefined} aria-labelledby={manage ? undefined : id + '-title'}
-      onCancel={e => { e.preventDefault(); e.stopPropagation(); if (!busy) { if (manage) setManage(false); else onClose(); } }}
+    <dialog ref={dialog} className={"ps-admin-menu"+(manage?" ps-admin-manager-dialog":"")} aria-label={manage ? (lang === "ru" ? "Управление игроками" : "Player management") : undefined} aria-labelledby={manage ? undefined : id + '-title'}
+      onCancel={e => { e.preventDefault(); e.stopPropagation(); if (!busy && !manage) onClose(); }}
       onKeyDown={e => e.stopPropagation()} onKeyUp={e => e.stopPropagation()}
       onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
-      {manage && manager ? <PlayerManagement lang={lang} actorId={manager.actorId} onChanged={manager.onChanged} onClose={() => setManage(false)} /> : <>
+      {manage && manager ? <PlayerManagement lang={lang} actorId={manager.actorId} onChanged={manager.onChanged} onClose={() => setManage(false)} onExit={onClose} /> : <>
       <header className="ps-admin-menu-head">
         <h2 id={id + '-title'}>{x.title}</h2>
         <button ref={close} type="button" className="ps-admin-menu-close" aria-label={x.close} onClick={onClose} disabled={busy}>×</button>
       </header>
-      {manager && <button type="button" style={{width:"100%",marginBlock:".65rem",borderColor:"#38f5e0"}} onClick={() => setManage(true)} disabled={busy}>{lang==="ru"?"Управление игроками":"Manage players"} ›</button>}
+      {manager && <button type="button" className="ps-admin-player-launch" onClick={() => setManage(true)} disabled={busy}>{lang==="ru"?"Управление игроками":"Manage players"} ›</button>}
       <p className="ps-admin-menu-balance"><span>{x.balance}</span><strong>{format(balance)}</strong></p>
       <section aria-labelledby={id + '-credit'} className="ps-admin-menu-section">
         <h3 id={id + '-credit'}>{x.credit}</h3>

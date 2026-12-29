@@ -1,3 +1,4 @@
+import { accountBans } from './account-bans.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
@@ -28,6 +29,7 @@ function verify(input) {
 }
 
 export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = canAdmin, publicTestOwner = () => null, currentRevision, milestones, quests, competitive, riftWallet } = {}) {
+  accountBans(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS main_runs (
       id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -75,11 +77,11 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
     const fields = 'p.login AS name, b.score, b.shape, b.level, b.ms';
     const from = `FROM ${table} b JOIN players p ON p.id=b.player_id`;
     const top = db.prepare(`SELECT RANK() OVER (ORDER BY b.score DESC) AS rank, ${fields}
-      ${from} ORDER BY b.score DESC, p.login_key LIMIT 100`);
-    const mine = db.prepare(`SELECT 1+(SELECT count(*) FROM ${table} WHERE score>b.score) AS rank,
-      ${fields} ${from} WHERE b.player_id=?`);
+      ${from} WHERE NOT EXISTS (SELECT 1 FROM account_bans WHERE player_id=b.player_id) ORDER BY b.score DESC, p.login_key LIMIT 100`);
+    const mine = db.prepare(`SELECT 1+(SELECT count(*) FROM ${table} x WHERE x.score>b.score AND NOT EXISTS (SELECT 1 FROM account_bans WHERE player_id=x.player_id)) AS rank,
+      ${fields} ${from} WHERE b.player_id=? AND NOT EXISTS (SELECT 1 FROM account_bans WHERE player_id=b.player_id)`);
     const best = db.prepare(`SELECT run_id,score FROM ${table} WHERE player_id=?`);
-    const highest = db.prepare(`SELECT score FROM ${table} ORDER BY score DESC LIMIT 1`);
+    const highest = db.prepare(`SELECT score FROM ${table} b WHERE NOT EXISTS (SELECT 1 FROM account_bans WHERE player_id=b.player_id) ORDER BY score DESC LIMIT 1`);
     const upsert = db.prepare(`INSERT INTO ${table} (player_id,run_id,score,level,shape,ms) VALUES (?,?,?,?,?,?)
       ON CONFLICT(player_id) DO UPDATE SET run_id=excluded.run_id,score=excluded.score,
       level=excluded.level,shape=excluded.shape,ms=excluded.ms WHERE excluded.score>${table}.score`);
@@ -125,6 +127,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
       SELECT RANK() OVER (ORDER BY s.score DESC) AS rank, p.login AS name, s.score, s.shape, s.level, s.ms,
         s.is_test, s.player_id, p.login_key
       FROM visible_scores s JOIN players p ON p.id=s.player_id
+      WHERE NOT EXISTS (SELECT 1 FROM account_bans WHERE player_id=s.player_id)
     )`;
     const fields = 'rank,name,score,shape,level,ms,is_test';
     const projectedTop = db.prepare(overlay + ` SELECT ${fields} FROM ranked ORDER BY score DESC,login_key LIMIT 100`);

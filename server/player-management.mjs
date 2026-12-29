@@ -86,7 +86,7 @@ function changeProgress(old, action, epoch) {
       break;
     }
     case 'records': p.best=0; p.scores=[]; delete m.lastPayout; break;
-    case 'quests': case 'beta': case 'betaTitle': break;
+    case 'quests': case 'beta': case 'betaTitle': case 'ban': case 'unban': case 'delete': break;
     case 'reset': return blankProgress();
     default: return null;
   }
@@ -96,7 +96,7 @@ function changeProgress(old, action, epoch) {
   return readProgress(p);
 }
 
-export function playerManagement(db, clock, { isOwner, enabled, betaFor }) {
+export function playerManagement(db, clock, { isOwner, enabled, betaFor, bans }) {
   db.exec(`CREATE TABLE IF NOT EXISTS managed_beta (
     player_id TEXT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
     granted INTEGER NOT NULL CHECK(granted IN (0,1))
@@ -110,9 +110,14 @@ export function playerManagement(db, clock, { isOwner, enabled, betaFor }) {
   ) STRICT;
   CREATE INDEX IF NOT EXISTS player_mgmt_latest ON player_management_audit(at DESC);`);
   const select=db.prepare('SELECT id,login,revision,updated_at,progress FROM players WHERE id=?');
-  const lookup=db.prepare('SELECT id,login,revision,updated_at FROM players WHERE instr(login_key,?)>0 OR ?=\'\' ORDER BY login_key LIMIT 31 OFFSET ?');
+  const listCondition = `FROM players p LEFT JOIN account_bans b ON b.player_id=p.id
+    WHERE instr(p.login_key,?)>0 AND (?='all' OR (?='banned' AND b.player_id IS NOT NULL) OR (?='active' AND b.player_id IS NULL))`;
+  const lookup=db.prepare(`SELECT p.id,p.login,p.revision,p.updated_at,b.player_id IS NOT NULL AS banned ${listCondition} ORDER BY p.login_key LIMIT 31 OFFSET ?`);
+  const countList=db.prepare(`SELECT count(*) n ${listCondition}`);
+  const countAll=db.prepare('SELECT count(*) n FROM players');
+  const countBans=db.prepare('SELECT count(*) n FROM account_bans');
   const audit=db.prepare('SELECT target_id,target_login,action,at,before_revision,after_revision,removed FROM player_management_audit WHERE actor_id=? ORDER BY at DESC,rowid DESC LIMIT 20');
-  const receipt=db.prepare('SELECT fingerprint FROM player_management_audit WHERE actor_id=? AND request_id=?');
+  const receipt=db.prepare('SELECT fingerprint,action,target_id,target_login FROM player_management_audit WHERE actor_id=? AND request_id=?');
   const addAudit=db.prepare('INSERT INTO player_management_audit VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
   const setBeta=db.prepare('INSERT INTO managed_beta VALUES(?,?) ON CONFLICT(player_id) DO UPDATE SET granted=excluded.granted');
   const grant=db.prepare('SELECT granted FROM managed_beta WHERE player_id=?');
@@ -128,15 +133,18 @@ export function playerManagement(db, clock, { isOwner, enabled, betaFor }) {
     return {id:row.id,login:row.login,revision:row.revision,updatedAt:row.updated_at,progress:p,
       worldScore:record('world_best_build'),archiveScore:record('world_best'),testScore:record('admin_test_best_build'),
       runs:countRows(db,'main_runs',id),winterRuns:countRows(db,'winter_runs',id),freeCases:cases,
-      beta:betaFor(id),owner:isOwner(id),betaTitle:db.prepare('SELECT title FROM cosmetic_titles WHERE player_id=?').get(id)?.title==='beta'};
+      ban:bans.get(id),beta:betaFor(id),owner:isOwner(id),betaTitle:db.prepare('SELECT title FROM cosmetic_titles WHERE player_id=?').get(id)?.title==='beta'};
   }
   function access(actor) {return isOwner(actor)&&enabled(actor);}
   function list(actor,data) {
     if(!access(actor)) return {error:'forbidden'};
     const q=typeof data.query==='string'?data.query.trim().normalize('NFKC').toLowerCase():null;
-    if(q===null||q.length>40||!integer(data.offset,0,100000)) return bad;
-    const rows=lookup.all(q,q,data.offset);
-    return {players:rows.slice(0,30),next:rows.length>30,journal:audit.all(actor).map(r=>({...r,action:JSON.parse(r.action),removed:JSON.parse(r.removed)}))};
+    const filter=data.filter??'all';
+    if(q===null||q.length>40||!integer(data.offset,0,100000)||!['all','active','banned'].includes(filter)) return bad;
+    const rows=lookup.all(q,filter,filter,filter,data.offset);
+    return {players:rows.slice(0,30).map(r=>({...r,banned:!!r.banned})),next:rows.length>30,
+      matches:countList.get(q,filter,filter,filter).n,total:countAll.get().n,banned:countBans.get().n,
+      journal:audit.all(actor).map(r=>({...r,action:JSON.parse(r.action),removed:JSON.parse(r.removed)}))};
   }
   function get(actor,data) {
     if(!access(actor)) return {error:'forbidden'};
@@ -161,14 +169,16 @@ export function playerManagement(db, clock, { isOwner, enabled, betaFor }) {
       !integer(data.revision)||typeof data.requestId!=='string'||!requestPattern.test(data.requestId)||
       !data.action||typeof data.action!=='object'||Array.isArray(data.action)) return bad;
     const action=data.action;
-    if(Object.keys(action).some(k=>!['kind','item','value'].includes(k)) ||
+    if(Object.keys(action).some(k=>!['kind','item','value','reason'].includes(k)) ||
       typeof action.kind!=='string'||action.kind.length>24||
       (action.item!==undefined&&(typeof action.item!=='string'||action.item.length>40))||
       (action.value!==undefined&&typeof action.value!=='boolean'&&typeof action.value!=='number'&&action.value!=='equip')) return bad;
-    if(['balance','rerolls','beta','betaTitle','records','quests','reset'].includes(action.kind)&&action.item!==undefined) return bad;
-    if(['records','quests','reset','equipCore'].includes(action.kind)&&action.value!==undefined) return bad;
-    const destructive=['reset','records','quests'].includes(action.kind);
+    if(action.reason!==undefined&&(action.kind!=='ban'||typeof action.reason!=='string'||action.reason.length>160||/[\u0000-\u001f\u007f]/.test(action.reason)))return bad;
+    if(['balance','rerolls','beta','betaTitle','records','quests','reset','ban','unban','delete'].includes(action.kind)&&action.item!==undefined) return bad;
+    if(['records','quests','reset','equipCore','ban','unban','delete'].includes(action.kind)&&action.value!==undefined) return bad;
+    const destructive=['reset','records','quests','ban','unban','delete'].includes(action.kind);
     if(destructive&&data.confirm!==data.login) return {error:'confirmPlayer'};
+    if(['ban','unban','delete'].includes(action.kind)&&isOwner(data.targetId))return {error:'ownerProtected'};
     if(['beta','betaTitle'].includes(action.kind)&&(typeof action.value!=='boolean'||isOwner(data.targetId))) return bad;
     if(action.kind==='betaTitle'&&action.value&&!betaFor(data.targetId))return bad;
     const fingerprint=digest([data.targetId,data.login,data.revision,action,data.confirm??null]);
@@ -176,17 +186,40 @@ export function playerManagement(db, clock, { isOwner, enabled, betaFor }) {
     try {
       if(!access(actor)) {db.exec('ROLLBACK');return {error:'forbidden'};}
       const prior=receipt.get(actor,data.requestId);
-      if(prior) {db.exec('COMMIT');return prior.fingerprint===fingerprint?get(actor,data):conflict;}
+      if(prior) {
+        db.exec('COMMIT');
+        if(prior.fingerprint!==fingerprint)return conflict;
+        return JSON.parse(prior.action).kind==='delete'?{deleted:true,targetId:prior.target_id,login:prior.target_login}:get(actor,data);
+      }
       const row=select.get(data.targetId);
       if(!row||row.login!==data.login) {db.exec('ROLLBACK');return missing;}
       if(row.revision!==data.revision) {db.exec('ROLLBACK');return conflict;}
+      if(['ban','unban','delete'].includes(action.kind)&&isOwner(row.id)){db.exec('ROLLBACK');return {error:'ownerProtected'};}
+      if(action.kind==='ban'&&bans.has(row.id)||action.kind==='unban'&&!bans.has(row.id)){db.exec('ROLLBACK');return conflict;}
       const before=row.progress?readProgress(JSON.parse(row.progress)):blankProgress();
       const epoch='admin-'+randomUUID();
       const after=before&&changeProgress(before,action,epoch);
       if(!after) {db.exec('ROLLBACK');return bad;}
       let removed={}, snapshot=null;
       const del=t=>{removed[t]=db.prepare('DELETE FROM '+t+' WHERE player_id=?').run(row.id).changes;};
-      if(action.kind==='reset') {
+      if(action.kind==='delete') {
+        // Copy only gameplay and moderation state, not salt/hash or session tokens.
+        // Delete ranking FK references first, then cascade the account's rows.
+        snapshot=wipeBackup(row.id,[...eraseAll,'full_reset_epochs','managed_beta','account_bans',
+          'profile_visibility','competitive_intake','competitive_activity','competitive_restrictions']);
+        for(const t of ranked) del(t);
+        const now=clock();
+        if(db.prepare('DELETE FROM players WHERE id=? AND login=? AND revision=?').run(row.id,row.login,row.revision).changes!==1)throw Error('Target changed');
+        removed.account=1;
+        addAudit.run(actor,row.id,row.login,data.requestId,JSON.stringify(action),fingerprint,now,row.revision,row.revision+1,row.progress,JSON.stringify(removed),snapshot);
+        db.exec('COMMIT');
+        return {deleted:true,targetId:row.id,login:row.login,removed};
+      } else if(action.kind==='ban') {
+        bans.ban(row.id,clock(),(action.reason??'').trim());
+        del('sessions');
+      } else if(action.kind==='unban') {
+        removed.ban=bans.unban(row.id).changes;
+      } else if(action.kind==='reset') {
         snapshot=wipeBackup(row.id,[...eraseAll,'full_reset_epochs','managed_beta']);
         for(const t of eraseAll) del(t);
         if(!isOwner(row.id)) setBeta.run(row.id,0);

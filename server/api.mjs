@@ -16,6 +16,7 @@ import { coreMilestones } from './core-milestones.mjs';
 import { quests } from './quests.mjs';
 import { adminTools } from './admin.mjs';
 import { playerManagement } from './player-management.mjs';
+import { accountBans } from './account-bans.mjs';
 import { protectWinterProgress, winter } from './winter.mjs';
 import { winterDay, winterModifier, winterOpen } from '../src/game/winterEvent.ts';
 import { awardedCosmeticMedalKinds, projectPublicProfile } from './public-profile.mjs';
@@ -99,6 +100,7 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
     'CREATE TABLE IF NOT EXISTS profile_visibility (player_id TEXT PRIMARY KEY NOT NULL',
     'REFERENCES players(id) ON DELETE CASCADE) STRICT;',
   ].join(' '));
+  const bans = accountBans(db);
   const competitive = fairPlay(db, clock);
   const event = winter(db, clock, competitive);
   const optedIn = db.prepare('SELECT 1 FROM profile_visibility WHERE player_id=?');
@@ -170,9 +172,9 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
   }
   management = playerManagement(db, clock, {
     isOwner: id => mayChooseTitle(selectUser.get(id)), enabled: admin.enabled,
-    betaFor: id => isBeta(selectUser.get(id)),
+    betaFor: id => isBeta(selectUser.get(id)), bans,
   });
-  const currentUser = db.prepare('SELECT player_id FROM sessions WHERE token_hash=? AND expires>?');
+  const currentUser = db.prepare('SELECT player_id FROM sessions WHERE token_hash=? AND expires>? AND NOT EXISTS (SELECT 1 FROM account_bans WHERE player_id=sessions.player_id)');
   const insertPlayer = db.prepare(`INSERT INTO players (id,login,login_key,salt,password_hash)
     VALUES (?,?,?,?,?) ON CONFLICT(login_key) DO NOTHING`);
   const update = db.prepare('UPDATE players SET progress=?, revision=revision+1, updated_at=? WHERE id=? AND revision=?');
@@ -347,6 +349,11 @@ export function createApi({ origin, database = process.env.POLYGON_DB || default
         if (!registerPlayer(id, login, key, salt, secret, data.profilePublic === true)) return fail(409, 'taken');
       } else if (!row || !timingSafeEqual(secret, row.password_hash)) {
         return fail(401, 'credentials');
+      }
+      if (!register) {
+        const live = db.prepare('SELECT id,salt,password_hash FROM players WHERE login_key=?').get(key);
+        if (!live || live.id!==id || !timingSafeEqual(secret,live.password_hash)) return fail(401,'credentials');
+        if (bans.has(id)) return fail(403,'accountBanned');
       }
       const next = randomBytes(32).toString('base64url');
       const remember = data.remember === true;
