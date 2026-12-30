@@ -1,23 +1,27 @@
+import { EVOLUTIONS } from '../game/buildEvolutions';
 import { HelperGlyph } from './HelperGlyph';
 import { helperPortrait } from '../game/helperArt';
 import { RiftGuide } from './Rift';
 import { buildUpgradeDescription } from './BuildMode';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { CAMPAIGN_BOSS_IDS, ENEMIES, SHAPES, SHAPE_ORDER, UPGRADES, shapeVertices, type EnemyDef, type ShapeDef, type UpgDef } from '../game/defs';
+import { paintFractal } from '../game/fractalArt';
+import { paintMimic } from '../game/mimicArt';
+import { paintDestroyer } from '../game/destroyerArt';
 import { paintDistorter } from '../game/distorterArt';
 import { t, enemyName, enemyTactic, shapeBlurb, shapeName, upgName, upgDesc, type Lang } from '../i18n';
 
 import { WinterGuide, type WinterGuideState } from './WinterEvent';
 import './field-guide.css';
 
-const tabs = ['cores', 'masteries', 'upgrades', 'enemies', 'bosses', 'rift', 'event'] as const;
+const tabs = ['cores', 'masteries', 'upgrades', 'evolutions', 'enemies', 'bosses', 'rift', 'event'] as const;
 type Tab = typeof tabs[number];
 interface Entry {
   id: string; name: string; desc: string; color: string; sides: number;
   enemy?: EnemyDef; upgrade?: UpgDef; core?: ShapeDef;
 }
 
-function DistorterPortrait({ large }: { large: boolean }) {
+function SpecialBossPortrait({ large, mimic = false, destroyer = false, fractal = false, core = 'circle' }: { large: boolean; mimic?: boolean; destroyer?: boolean; fractal?: boolean; core?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const size = large ? 166 : 36;
   useLayoutEffect(() => {
@@ -28,14 +32,21 @@ function DistorterPortrait({ large }: { large: boolean }) {
     element.width = resolution;
     element.height = resolution;
     const center = resolution / 2;
-    paintDistorter(ctx, { x: center, y: center, r: resolution * .36, hp: 1, maxHp: 1, flash: 0, frozen: 0 }, 1, 0, false);
-  }, [size]);
+    const body = { x: center, y: center, r: resolution * .34, hp: 1, maxHp: 1, flash: 0, frozen: 0, enraged: false };
+    if (fractal) paintFractal(ctx, body, 0, false);
+    else if (destroyer) paintDestroyer(ctx, body, 0, false);
+    else if (mimic) paintMimic(ctx, body, core, 0, false);
+    else paintDistorter(ctx, { ...body, r: resolution * .36 }, 1, 0, false);
+  }, [size, mimic, destroyer, fractal, core]);
   return <canvas ref={canvas} aria-hidden="true" width={size} height={size} style={large ? undefined : { width: size, height: size }}
     className={large ? 'guide-portrait' : 'shrink-0'} />;
 }
 
-function Portrait({ entry, large = false }: { entry: Entry; large?: boolean }) {
-  if (entry.id === 'distorter') return <DistorterPortrait large={large} />;
+function Portrait({ entry, large = false, core = 'circle' }: { entry: Entry; large?: boolean; core?: string }) {
+  if (entry.id === 'distorter') return <SpecialBossPortrait large={large} />;
+  if (entry.id === 'b_fractal') return <SpecialBossPortrait large={large} fractal />;
+  if (entry.id === 'b_destroyer') return <SpecialBossPortrait large={large} destroyer />;
+  if (entry.id === 'b_mimic') return <SpecialBossPortrait large={large} mimic core={core} />;
   const sides = entry.sides || 16;
   const shape = entry.upgrade?.forShape ?? entry.upgrade?.shape;
   const points = shapeVertices(50, 50, 27, sides, -Math.PI / 2, entry.core?.outline ?? (shape ? SHAPES[shape].outline : undefined)).join(' ');
@@ -79,8 +90,8 @@ function AimDiagram({ lang }: { lang: Lang }) {
 }
 
 const sectionCopy = {
-  ru: { title: 'Справочник', brand: 'ОСАДА ПОЛИГОНОВ', cores: 'Ядра', equipped: 'Выбрано', coreTip: 'Выбирай ядро в Арсенале перед обычным забегом. Новые ядра выпадают из кейсов.', speed: 'Скорость', attack: 'Атака', masteries: 'Мастерство', upgrades: 'Улучшения', enemies: 'Враги', bosses: 'Боссы', rift: 'Разлом', event: 'Событие', records: 'Найдено записей', collection: 'Кампания', allForms: 'Все фигуры', search: 'Поиск в справочнике' },
-  en: { title: 'Field Guide', brand: 'POLYGON SIEGE', cores: 'Cores', equipped: 'Equipped', coreTip: 'Equip a core in the Armory before a Normal run. Discover new cores in Core Cases.', speed: 'Speed', attack: 'Attack', masteries: 'Mastery', upgrades: 'Upgrades', enemies: 'Enemies', bosses: 'Bosses', rift: 'Rift', event: 'Event', records: 'Entries found', collection: 'Campaign', allForms: 'All shapes', search: 'Search the guide' },
+  ru: { title: 'Справочник', brand: 'ОСАДА ПОЛИГОНОВ', cores: 'Ядра', equipped: 'Выбрано', coreTip: 'Выбирай ядро в Арсенале перед обычным забегом. Новые ядра выпадают из кейсов.', speed: 'Скорость', attack: 'Атака', masteries: 'Мастерство', upgrades: 'Улучшения', evolutions: 'Эволюции', enemies: 'Враги', bosses: 'Боссы', rift: 'Разлом', event: 'Событие', records: 'Найдено записей', collection: 'Кампания', allForms: 'Все фигуры', search: 'Поиск в справочнике' },
+  en: { title: 'Field Guide', brand: 'POLYGON SIEGE', cores: 'Cores', equipped: 'Equipped', coreTip: 'Equip a core in the Armory before a Normal run. Discover new cores in Core Cases.', speed: 'Speed', attack: 'Attack', masteries: 'Mastery', upgrades: 'Upgrades', evolutions: 'Evolutions', enemies: 'Enemies', bosses: 'Bosses', rift: 'Rift', event: 'Event', records: 'Entries found', collection: 'Campaign', allForms: 'All shapes', search: 'Search the guide' },
 } as const;
 
 export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose, event }: { lang: Lang; equippedCore: string; initialTab?: Tab; onClose: () => void; event: WinterGuideState }) {
@@ -113,7 +124,7 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
       const form = entry.upgrade?.forShape;
       return `${entry.name} ${entry.desc} ${form ? shapeName(lang, form, SHAPES[form].name) : ''}`.toLocaleLowerCase(lang).includes(search);
     };
-    if (tab === 'event' || tab === 'rift') return [];
+    if (tab === 'event' || tab === 'rift' || tab === 'evolutions') return [];
     if (tab === 'cores') return SHAPE_ORDER.map(id => {
       const core = SHAPES[id];
       return { id, core, name: shapeName(lang, id, core.name), desc: shapeBlurb(lang, id, core.blurb), color: core.color, sides: core.sides };
@@ -137,6 +148,14 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
         };
       }).filter(matches);
   }, [lang, tab, query, shape]);
+  const evolutionEntries = useMemo(() => {
+    const search = query.trim().toLocaleLowerCase(lang);
+    return EVOLUTIONS.map(evolution => ({
+      evolution, cards: evolution.cards.map(card => UPGRADES.find(u => u.id === card)!),
+    })).filter(({ evolution, cards }) =>
+      [evolution[lang].name, evolution[lang].description, ...cards.map(c => upgName(lang, c.id, c.name))]
+        .join(' ').toLocaleLowerCase(lang).includes(search));
+  }, [lang, query]);
   const active = entries.find((entry) => entry.id === selected) || entries[0];
   const requirement = active?.upgrade?.req ? UPGRADES.find((u) => u.id === active.upgrade!.req) : undefined;
   const activeShape = active?.upgrade?.forShape;
@@ -207,7 +226,27 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
             {SHAPE_ORDER.map(key => <option key={key} value={key}>{shapeName(lang, key, SHAPES[key].name)}</option>)}
           </select>}
         </div>}
-        {tab === 'event' || tab === 'rift' ? <div ref={detail as React.RefObject<HTMLDivElement>} id={id + '-content'} role="tabpanel"
+        {tab === 'evolutions' ? <section ref={detail} id={id + '-content'} role="tabpanel"
+          aria-labelledby={id + '-' + tab} className="ps-guide-evolutions scroll-thin" tabIndex={0}>
+          <div className="ps-guide-evolution-intro">
+            <h3>{lang === 'ru' ? 'Сочетай улучшения' : 'Combine upgrades'}</h3>
+            <p>{lang === 'ru' ? 'Эволюция активируется автоматически, когда в сборке есть оба улучшения. Новый слот не нужен. Работает в обычном режиме и Разломе, но не в Новогодней осаде. При замене одного из двух улучшений эффект исчезает.' : 'An evolution activates automatically when your build contains both upgrades. No extra slot. Available in Normal mode and Rift, not New Year Siege. Replacing either upgrade removes the effect.'}</p>
+          </div>
+          <div className="ps-guide-evolution-grid">
+            {evolutionEntries.map(({evolution: e, cards}) => <article key={e.id} data-guide-evolution={e.id} data-tone={e.tone}>
+              <h4>◆ {e[lang].name}</h4>
+              <div className="ps-guide-evolution-pair">
+                {cards.map((card, i) => <div key={card.id} className="ps-guide-evolution-card">
+                  {i > 0 && <span className="ps-guide-evolution-plus" aria-hidden="true">+</span>}
+                  {helperPortrait(card.id) ? <HelperGlyph id={card.id} size={36} /> : <span aria-hidden="true" className="ps-guide-evolution-glyph">{card.icon}</span>}
+                  <span>{upgName(lang, card.id, card.name)}</span>
+                </div>)}
+              </div>
+              <p>{e[lang].description}</p>
+            </article>)}
+          </div>
+          {!evolutionEntries.length && <p className="ps-guide-list-label" role="status">{t(lang, 'guideNone')}</p>}
+        </section> : tab === 'event' || tab === 'rift' ? <div ref={detail as React.RefObject<HTMLDivElement>} id={id + '-content'} role="tabpanel"
           aria-labelledby={id + '-' + tab} className="ps-guide-event scroll-thin" tabIndex={0}>{tab === 'rift' ? <RiftGuide lang={lang} /> : <WinterGuide lang={lang} event={event} />}</div> : (
           <div className="ps-guide-catalog scroll-thin" role="tabpanel" id={id + '-content'} aria-labelledby={id + '-' + tab}>
             <div ref={list} className="ps-guide-list scroll-thin" data-portraits={portraitGrid}>
@@ -215,7 +254,7 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
               {entries.map(entry => <button type="button" key={entry.id} onClick={() => setSelected(entry.id)}
                 aria-pressed={active?.id === entry.id} aria-label={entry.core && entry.id === equippedCore ? entry.name + ' · ' + x.equipped : entry.name} title={entry.name}>
                 {helperPortrait(entry.id) ? <HelperGlyph id={entry.id} size={36} /> : entry.upgrade && !entry.upgrade.forShape ? <span className="ps-guide-list-icon" aria-hidden="true">{entry.upgrade.icon}</span>
-                  : <Portrait entry={entry} />}
+                  : <Portrait core={equippedCore} entry={entry} />}
                 {!portraitGrid && <strong>{entry.name}{entry.core && entry.id === equippedCore && <small className="ps-guide-equipped">{x.equipped}</small>}</strong>}
               </button>)}
               {!entries.length && <p className="ps-guide-list-label">{t(lang, 'guideNone')}</p>}
@@ -223,7 +262,7 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
             {active ? <section ref={detail} className="ps-guide-detail scroll-thin" tabIndex={0} aria-live="polite">
               <h3>{active.name}</h3>
               <div className="ps-guide-stage">
-                {helperPortrait(active.id) ? <HelperGlyph id={active.id} size={166} large /> : active.upgrade && !active.upgrade.forShape ? <span aria-hidden="true">{active.upgrade.icon}</span> : <Portrait entry={active} large />}
+                {helperPortrait(active.id) ? <HelperGlyph id={active.id} size={166} large /> : active.upgrade && !active.upgrade.forShape ? <span aria-hidden="true">{active.upgrade.icon}</span> : <Portrait core={equippedCore} entry={active} large />}
               </div>
               {active.core ? <dl className="ps-guide-stats" data-core-stats>
                 <div><dt>{t(lang, 'guideBaseHp')}</dt><dd>{active.core.hp}</dd></div>
@@ -251,7 +290,7 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
           </div>
         )}
         <footer className="ps-guide-foot">
-          <span>{tab === 'event' || tab === 'rift' ? x[tab] : x.records + ' · ' + entries.length}</span>
+          <span>{tab === 'event' || tab === 'rift' ? x[tab] : x.records + ' · ' + (tab === 'evolutions' ? evolutionEntries.length : entries.length)}</span>
           <span>Polygon Siege</span>
         </footer>
       </div>

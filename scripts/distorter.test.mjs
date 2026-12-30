@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { headlessGame } from '../server/replay.mjs';
-import { BOSS_IDS, CAMPAIGN_BOSS_IDS, DISTORTER_ID, DISTORTER_NODE_ID, WEAPONS } from '../src/game/defs.ts';
+import { BOSS_IDS, DISTORTER_CAMPAIGN_BOSS_IDS as CAMPAIGN_BOSS_IDS, DISTORTER_ID, DISTORTER_NODE_ID, WEAPONS } from '../src/game/defs.ts';
 import { distorterMainRules, elementalPairMainRules } from '../src/ranking/run.ts';
 
 function game(rules = distorterMainRules, winter = false) {

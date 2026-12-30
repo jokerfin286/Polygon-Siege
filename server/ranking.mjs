@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { gzipSync } from 'node:zlib';
 import { buildCoreStartConfig } from '../src/game/meta.ts';
-import { adminTestRules, buildMainRules, riftMainRules, isBuildMainRules, hz, legacyMainRules, portableMainRules } from '../src/ranking/run.ts';
+import { adminTestRules, buildMainRules, isRiftMainRules, isBuildMainRules, hz, legacyMainRules, portableMainRules } from '../src/ranking/run.ts';
 import { readRankedBuild, readRankedLoadout } from '../src/ranking/public-build.ts';
 import { validProof } from './replay.mjs';
 
@@ -167,7 +167,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
       worldRecord = current?.rank === 1 && current.score === best.score;
     }
     const coreMilestones = accepted ? milestones?.fromRun(id, run.id) : null;
-    const riftCoins = accepted && run.rules === riftMainRules ? riftWallet?.receipt(id, run.id) : 0;
+    const riftCoins = accepted && isRiftMainRules(run.rules) ? riftWallet?.receipt(id, run.id) : 0;
     return { ...scope, accepted, personalBest, worldRecord,
       ...(riftCoins ? riftWallet.kind(id,run.id) === 'bot' ? { verifiedRunCoins: riftCoins } : { riftBonusCoins: riftCoins } : {}),
       ...(coreMilestones?.length ? { coreMilestones, freeCoreCases: milestones.state(id).available } : {}),
@@ -282,7 +282,7 @@ export function ranking(db, clock, { canAdmin = () => false, canStartAdmin = can
         competitive?.finish(id, !!result, result ? Math.ceil(ticks * 1000 / hz) : 0);
         if (result && config.botRewardLimit === true && verified.verifiedRunCoins > 0) {
           riftWallet?.credit(id, runId, verified.verifiedRunCoins, 'bot');
-        } else if (result && run.rules === riftMainRules && verified.riftBonusCoins > 0) {
+        } else if (result && isRiftMainRules(run.rules) && verified.riftBonusCoins > 0) {
           riftWallet?.credit(id, runId, verified.riftBonusCoins);
         }
         if (result && isBuildMainRules(run.rules)) milestones?.award(id, runId, result.score);

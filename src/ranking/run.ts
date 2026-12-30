@@ -15,10 +15,17 @@ export const beaconMainRules = 8;
 export const elementalPairMainRules = 9;
 export const distorterMainRules = 10;
 export const riftMainRules = 11;
-export const buildMainRules = riftMainRules;
-export const buildWorldRules = [legacyBuildMainRules, swapBuildMainRules, fixedCoreMainRules, progressiveComboMainRules, balancedComboMainRules, beaconMainRules, elementalPairMainRules, distorterMainRules, riftMainRules] as const;
+export const evolutionMainRules = 12;
+export const mimicMainRules = 13;
+export const destroyerMainRules = 14;
+export const fractalMainRules = 15;
+export const selectedMainRules = 16;
+export const buildMainRules = selectedMainRules;
+export const isRiftMainRules = (version: number | undefined) =>
+  version === riftMainRules || version === evolutionMainRules || version === mimicMainRules || version === destroyerMainRules || version === fractalMainRules || version === selectedMainRules;
+export const buildWorldRules = [legacyBuildMainRules, swapBuildMainRules, fixedCoreMainRules, progressiveComboMainRules, balancedComboMainRules, beaconMainRules, elementalPairMainRules, distorterMainRules, riftMainRules, evolutionMainRules, mimicMainRules, destroyerMainRules, fractalMainRules, selectedMainRules] as const;
 export const isFixedCoreRules = (version: number | undefined) =>
-  version === fixedCoreMainRules || version === progressiveComboMainRules || version === balancedComboMainRules || version === beaconMainRules || version === elementalPairMainRules || version === distorterMainRules || version === riftMainRules;
+  version === fixedCoreMainRules || version === progressiveComboMainRules || version === balancedComboMainRules || version === beaconMainRules || version === elementalPairMainRules || version === distorterMainRules || isRiftMainRules(version);
 export const isChoiceSwapRules = (version: number | undefined) => version === swapBuildMainRules || isFixedCoreRules(version);
 export const isBuildMainRules = (version: number | undefined) => version === legacyBuildMainRules || isChoiceSwapRules(version);
 export const buildOfferSize = 3;

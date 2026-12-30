@@ -1,3 +1,4 @@
+import { EVOLUTIONS, offeredEvolutions } from '../game/buildEvolutions';
 import { HelperGlyph } from './HelperGlyph';
 import { helperPortrait } from '../game/helperArt';
 import { RiftOutcome } from './Rift';
@@ -269,6 +270,7 @@ export function LevelUpScreen({ lang, st, onPick, onKeepCore, onReroll, onQuit, 
       <div className="mt-4 grid w-full max-w-3xl grid-cols-1 gap-3 sm:grid-cols-3" key={choices.map((c) => c.key).join('|')}>
         {choices.map((c, i) => {
           const r = RARITY[c.def.rarity];
+          const evolutions = st.buildEvolutions ? offeredEvolutions(c.def.id, st.owned, replacement?.targetId) : [];
           const pair = st.elementalPairs && offeredElementalPair(c.def.id, st.owned, replacement?.targetId);
           const glyphShape = c.def.forShape || (c.def.kind === 'shape' ? c.def.shape : undefined);
           const w = c.def.weapon ? WEAPONS[c.def.weapon] : null;
@@ -303,6 +305,9 @@ export function LevelUpScreen({ lang, st, onPick, onKeepCore, onReroll, onQuit, 
               <p className="mt-1 flex-1 text-[13px] leading-snug text-slate-300/90">
                 {st.build ? buildUpgradeDescription(lang, c.def.id, c.def.desc) : upgDesc(lang, c.def.id, c.def.desc)}
               </p>
+              {evolutions.map(e => <span key={e.id} data-build-evolution={e.id} className={`mt-2 block rounded-lg border px-2 py-1 text-[11px] leading-snug ${e.tone === 'sky' ? 'border-sky-300/30 bg-sky-300/10 text-sky-100' : e.tone === 'emerald' ? 'border-emerald-300/30 bg-emerald-300/10 text-emerald-100' : e.tone === 'violet' ? 'border-violet-300/30 bg-violet-300/10 text-violet-100' : 'border-amber-300/30 bg-amber-300/10 text-amber-100'}`}>
+                <strong>{e[lang].name} · </strong>{e[lang].description}
+              </span>)}
               {pair && <span data-elemental-pair={pair} className={`mt-2 block rounded-lg border px-2 py-1 text-[11px] leading-snug ${pair === 'ice-lightning'
                 ? 'border-sky-300/30 bg-sky-300/10 text-sky-100'
                 : 'border-lime-300/30 bg-lime-300/10 text-lime-100'}`}>
@@ -466,6 +471,10 @@ export function PauseScreen({ lang, st, onResume, onRestart, restartDisabled, on
         {st.build && <div className="build-summary-paused">
           <BuildSummary lang={lang} build={st.build} />
         </div>}
+
+        {EVOLUTIONS.filter(e => st.build?.evolutions?.includes(e.id)).map(e => <p key={e.id} data-evolution-detail={e.id} className={`mt-2 rounded-xl border px-3 py-2 text-[12px] leading-snug ${e.tone === 'sky' ? 'border-sky-300/25 bg-sky-300/10 text-sky-100' : e.tone === 'emerald' ? 'border-emerald-300/25 bg-emerald-300/10 text-emerald-100' : e.tone === 'violet' ? 'border-violet-300/25 bg-violet-300/10 text-violet-100' : 'border-amber-300/25 bg-amber-300/10 text-amber-100'}`}>
+          <strong>{e[lang].name} · </strong>{e[lang].description}
+        </p>)}
 
         <div className="mt-4">
           <div className="flex items-baseline justify-between border-b border-white/10 pb-1">

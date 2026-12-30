@@ -1,5 +1,5 @@
 import { Game } from '../src/game/engine.ts';
-import { riftMainRules, adminTestRules, decodeAdminTestAction, isChoiceSwapRules, legacyBuildMainRules, isBuildMainRules, buildOfferSize, buildSlotLimit, portableMainRules, hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
+import { isRiftMainRules, adminTestRules, decodeAdminTestAction, isChoiceSwapRules, legacyBuildMainRules, isBuildMainRules, buildOfferSize, buildSlotLimit, portableMainRules, hz, maxInputs, maxTicks, radix, command, summary, move } from '../src/ranking/run.ts';
 import { readRankedLoadout } from '../src/ranking/public-build.ts';
 import { WINTER_CRYSTAL_GOAL } from '../src/game/winterEvent.ts';
 
@@ -116,7 +116,7 @@ function simulate(ticket, config, proof, winter, modifier, onMismatch, adminAllo
   return details ? {
     outcome: result,
     ...(game.serverPaysFullRun && !game.usedAdminTest ? { verifiedRunCoins: game.verifiedRunCoins } : {}),
-    ...(ticket.rules === riftMainRules && !game.serverPaysFullRun && !game.usedAdminTest && game.riftBonusCoins > 0
+    ...(isRiftMainRules(ticket.rules) && !game.serverPaysFullRun && !game.usedAdminTest && game.riftBonusCoins > 0
       ? { riftBonusCoins: game.riftBonusCoins } : {}),
     ...(rankedLoadout ? { rankedLoadout } : {}),
     ...(questStats ? { questStats } : {}),

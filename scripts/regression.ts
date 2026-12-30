@@ -3,11 +3,11 @@ import { WINTER_BOSS, WINTER_BOSS_TIMES, WINTER_BOSS_CRYSTALS, WINTER_BOSS_VALUE
   WINTER_CRYSTAL_GOAL, WINTER_SECONDS, WINTER_OPENS, WINTER_CLOSES, winterOpen, winterCountdown } from '../src/game/winterEvent';
 import { POLAR_FORGER, EVIL_SANTA } from '../src/game/winterBosses';
 import { adjacentMount, segmentDistanceSq } from '../src/game/aim';
-import { BOSS_IDS, CAMPAIGN_BOSS_IDS, DISTORTER_ID, ENEMIES, EXPANSION_UPGRADES, SHAPES, UPGRADES, WEAPONS } from '../src/game/defs';
+import { BOSS_IDS, CAMPAIGN_BOSS_IDS, MIMIC_ID, DESTROYER_ID, FRACTAL_ID, DISTORTER_ID, ENEMIES, EXPANSION_UPGRADES, SHAPES, UPGRADES, WEAPONS } from '../src/game/defs';
 import { RU_ENEMIES, RU_SHAPES, RU_UPGRADES, enemyTactic, t } from '../src/i18n';
 import { THEMES, loadMeta, saveMeta } from '../src/game/meta';
 import { blankProgress, readProgress } from '../src/account/progress';
-import { distorterMainRules } from '../src/ranking/run';
+import { distorterMainRules, mimicMainRules, destroyerMainRules, fractalMainRules } from '../src/ranking/run';
 import type { PublicState, Game as GameType } from '../src/game/engine';
 
 const WINTER_BOSSES = [WINTER_BOSS, POLAR_FORGER, EVIL_SANTA] as const;
@@ -485,6 +485,9 @@ async function main() {
     for (const definition of Object.values(ENEMIES)) {
       const g = game();
       if (definition.id === DISTORTER_ID) g.reset({ runId: 'regression-distorter', seed: 53, rules: distorterMainRules });
+      if (definition.id === MIMIC_ID) g.reset({ runId: 'regression-mimic', seed: 53, rules: mimicMainRules });
+      if (definition.id === FRACTAL_ID) g.reset({ runId: 'regression-fractal', seed: 53, rules: fractalMainRules });
+      if (definition.id === DESTROYER_ID) g.reset({ runId: 'regression-destroyer', seed: 53, rules: destroyerMainRules });
       g.weapons = []; g.wcd = []; g.recompute();
       const e = g.spawnEnemy(definition.id, g.px + 270, g.py, 1)!;
       e.atkT = 0;
@@ -519,7 +522,7 @@ async function main() {
         if (pattern.kind === 'web') {
           assert.equal(pattern.strands.length, enraged ? 6 : 3);
           if (dodge) { g.px += 70; g.py += 70; }
-        } else if (dodge) {
+        } else if (pattern.kind === 'eclipse' && dodge) {
           g.px = pattern.x; g.py = pattern.y;
         }
         while (boss.windup > 0.02) hooks(g).updateEnemies(1 / 60);
@@ -797,7 +800,7 @@ async function main() {
       assert.notEqual(t('ru', key), t('en', key));
     }
     assert.equal(BOSS_IDS.length, 8);
-    assert.equal(CAMPAIGN_BOSS_IDS.length, 9);
+    assert.equal(CAMPAIGN_BOSS_IDS.length, 12);
     assert.equal(EXPANSION_UPGRADES.length, 42);
     assert.equal(new Set(UPGRADES.map((item) => item.id)).size, UPGRADES.length);
     assert.equal(Object.keys(WEAPONS).length, 11);

@@ -55,7 +55,7 @@
 .ps-guide-tabs {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(7,minmax(max-content,1fr));
+  grid-template-columns: repeat(8,minmax(max-content,1fr));
   border-block: 1px solid #244359;
   padding-top: 8px;
   overflow-x: auto;
@@ -215,3 +215,28 @@
 }
 .ps-guide-stats[data-core-stats] { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .ps-guide-equipped { display: block; color: #a0eee5; font-size: .73rem; font-weight: 500; }
+
+.ps-guide-evolutions { min-height: 0; overflow-y: auto; padding: 2px 4px 8px; }
+.ps-guide-evolution-intro { margin-bottom: 12px; }
+.ps-guide-evolution-intro h3 { font-size: 1.1rem; font-weight: 720; margin-bottom: 4px; }
+.ps-guide-evolution-intro p { font-size: .85rem; color: #b6cadd; line-height: 1.5; }
+.ps-guide-evolution-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.ps-guide-evolution-grid article { --tone: #ffd166; min-width: 0; padding: 13px; border-radius: 12px; border: 1px solid color-mix(in srgb,var(--tone) 35%,#26364f); background: linear-gradient(145deg,color-mix(in srgb,var(--tone) 8%,#0b172a),#091525 80%); }
+.ps-guide-evolution-grid article[data-tone="sky"] { --tone: #7dd3fc; }
+.ps-guide-evolution-grid article[data-tone="emerald"] { --tone: #6ee7b7; }
+.ps-guide-evolution-grid article[data-tone="violet"] { --tone: #c4b5fd; }
+.ps-guide-evolution-grid h4 { font-size: .98rem; font-weight: 740; color: var(--tone); }
+.ps-guide-evolution-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 19px; margin-block: 9px; }
+.ps-guide-evolution-card { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; font-size: .74rem; min-width: 0; min-height: 74px; gap: 4px; padding: 5px 4px; color: #e5f4ff; border: 1px solid #28465e; border-radius: 8px; background: #0c1c2f; overflow-wrap: anywhere; }
+.ps-guide-evolution-glyph { color: var(--tone); font-size: 1.45rem; line-height: 36px; }
+.ps-guide-evolution-plus { position: absolute; left: -16px; top: 50%; transform: translateY(-50%); color: var(--tone); font-size: 1rem; }
+.ps-guide-evolution-grid article p { color: #cad9e8; font-size: .82rem; line-height: 1.5; }
+@media (max-width: 600px) {
+  .ps-guide-evolution-grid { grid-template-columns: minmax(0,1fr); }
+  .ps-guide-evolution-card { min-height: 65px; }
+  .ps-guide-evolution-grid article { padding: 10px; }
+}
+/* The compact two-row tab bar must not split Russian section names. */
+@media (max-width: 380px) {
+  .ps-guide-tabs button { white-space: nowrap; overflow-wrap: normal; font-size: .65rem; padding-inline: 1px; letter-spacing: -.015em; }
+}

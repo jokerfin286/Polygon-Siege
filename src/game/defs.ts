@@ -9,7 +9,7 @@ export type WeaponId =
 export type AtkKind = 'melee' | 'bullets' | 'laser' | 'homing' | 'radial' | 'slam' | 'spawn'
   | 'charge' | 'skirmish' | 'bulwark' | 'mend' | 'mortar'
   | 'prismBoss' | 'siegeBoss' | 'broodBoss' | 'gravityBoss' | 'tempestBoss'
-  | 'eclipseBoss' | 'weaverBoss' | 'frostBoss' | 'distorterBoss';
+  | 'eclipseBoss' | 'weaverBoss' | 'frostBoss' | 'distorterBoss' | 'mimicBoss' | 'destroyerBoss' | 'fractalBoss';
 
 export interface ShapeDef {
   id: string;
@@ -113,6 +113,9 @@ export interface EnemyDef {
   weight: number;
 }
 
+export const MIMIC_ID = 'b_mimic';
+export const DESTROYER_ID = 'b_destroyer';
+export const FRACTAL_ID = 'b_fractal';
 export const DISTORTER_ID = 'distorter';
 export const DISTORTER_NODE_ID = 'distorter_node';
 export const DISTORTER_NODE: EnemyDef = {
@@ -150,6 +153,21 @@ export const ENEMIES: Record<string, EnemyDef> = {
     xp: 1180, score: 2820, atk: 'distorterBoss', atkCd: 3.8, color: '#d397ff',
     boss: true, spawnAfter: 150, weight: 0,
   },
+  [MIMIC_ID]: {
+    id: MIMIC_ID, name: 'MIMIC', sides: 4, hp: 2520, speed: 59, dmg: 34, r: 48,
+    xp: 1120, score: 2680, atk: 'mimicBoss', atkCd: 4.2, color: '#ff96c7',
+    boss: true, spawnAfter: 150, weight: 0,
+  },
+  [DESTROYER_ID]: {
+    id: DESTROYER_ID, name: 'DESTROYER', sides: 6, hp: 2680, speed: 47, dmg: 32, r: 51,
+    xp: 1160, score: 2780, atk: 'destroyerBoss', atkCd: 3.8, color: '#f99bff',
+    boss: true, spawnAfter: 150, weight: 0,
+  },
+  [FRACTAL_ID]: {
+    id: FRACTAL_ID, name: 'FRACTAL', sides: 3, hp: 2750, speed: 54, dmg: 34, r: 50,
+    xp: 1180, score: 2800, atk: 'fractalBoss', atkCd: 4.1, color: '#67f0cd',
+    boss: true, spawnAfter: 150, weight: 0,
+  },
   b_weaver: {
     id: 'b_weaver', name: 'THE WEAVER', sides: 7, hp: 2450, speed: 66, dmg: 33, r: 47,
     xp: 1150, score: 2800, atk: 'weaverBoss', atkCd: 4.0, color: '#6edbff',
@@ -157,8 +175,13 @@ export const ENEMIES: Record<string, EnemyDef> = {
   },
 };
 
-export const BOSS_IDS = Object.values(ENEMIES).filter((enemy) => enemy.boss && enemy.id !== DISTORTER_ID).map((enemy) => enemy.id);
-export const CAMPAIGN_BOSS_IDS = [...BOSS_IDS, DISTORTER_ID];
+// The old eight and nine-boss rosters are replay ABI: never derive them from
+// all future boss definitions.
+export const BOSS_IDS = ['edecagon', 'b_prism', 'b_maw', 'b_brood', 'b_gravity', 'b_tempest', 'b_eclipse', 'b_weaver'];
+export const DISTORTER_CAMPAIGN_BOSS_IDS = [...BOSS_IDS, DISTORTER_ID];
+export const MIMIC_CAMPAIGN_BOSS_IDS = [...DISTORTER_CAMPAIGN_BOSS_IDS, MIMIC_ID];
+export const DESTROYER_CAMPAIGN_BOSS_IDS = [...MIMIC_CAMPAIGN_BOSS_IDS, DESTROYER_ID];
+export const CAMPAIGN_BOSS_IDS = [...DESTROYER_CAMPAIGN_BOSS_IDS, FRACTAL_ID];
 
 /* ---------------- Upgrade pool ---------------- */
 

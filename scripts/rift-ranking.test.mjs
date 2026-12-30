@@ -10,7 +10,7 @@ import { createApi } from '../server/api.mjs';
 import { replayAdminAware } from '../server/replay.mjs';
 import { buildStartConfig, newMeta } from '../src/game/meta.ts';
 import { blankProgress } from '../src/account/progress.ts';
-import { riftMainRules, distorterMainRules } from '../src/ranking/run.ts';
+import { riftMainRules, evolutionMainRules, mimicMainRules, destroyerMainRules, fractalMainRules, buildMainRules, distorterMainRules } from '../src/ranking/run.ts';
 
 // Fixed native input traces, not an autoplay controller. The first is pinned to
 // production v3.0.2 (219a74d); the second touches and completes a v11 Rift,
@@ -27,7 +27,7 @@ test('actual two-boss v3.0.2 input trace still settles the original score, with 
   assert.equal(validated.riftBonusCoins,undefined);
 });
 
-test('ordinary v11 replay settles the exact Rift score to the world board/quest and credits bonus coins once',async t=>{
+for (const issuedRules of [riftMainRules, evolutionMainRules, mimicMainRules, destroyerMainRules, fractalMainRules, buildMainRules]) test('ordinary v'+issuedRules+' replay settles the exact Rift score to the world board/quest and credits bonus coins once',async t=>{
   let api,now=Date.UTC(2026,11,23,9);
   const srv=createServer((req,res)=>api.handle(req,res));
   await new Promise(resolve=>srv.listen(0,'127.0.0.1',resolve));
@@ -44,10 +44,10 @@ test('ordinary v11 replay settles the exact Rift score to the world board/quest 
   };
   const {user}=await call('register',{login:'RiftReplayQA',password:randomUUID()});
   const initial=await call('progress',{userId:user.id,revision:0,progress:blankProgress()});
-  const ticket=await call('runs/start',{userId:user.id,revision:initial.revision,mode:'main',rules:riftMainRules});
+  const ticket=await call('runs/start',{userId:user.id,revision:initial.revision,mode:'main',rules:buildMainRules});
   const c=config(); Object.assign(c.mods,{dmg:2,hp:450,armor:8});
   // Pin known scenario parameters on the isolated authority, not in the submitted result.
-  db.prepare('UPDATE main_runs SET config=?, seed=? WHERE id=?').run(JSON.stringify(c),7,ticket.runId);
+  db.prepare('UPDATE main_runs SET config=?, seed=?, rules=? WHERE id=?').run(JSON.stringify(c),7,issuedRules,ticket.runId);
   db.prepare('INSERT INTO quest_world (round,progress,started,next_at) VALUES (8,0,?,NULL)').run(now);
   const world0=(await call('quests')).world.quest;assert.equal(world0.id,'world-9');assert.ok(world0.target>cleared.outcome.score);
   now+=850000;
@@ -80,7 +80,7 @@ test('creator-issued BOT mark: reduced verified score and wallet, never an edita
   await other('progress',{userId:otherId.id,revision:0,progress:blankProgress()});
   launch(pc.login);await owner('profile/admin/enable',{userId:creator.id,enabled:true});
   const base='profile/admin/players',who={userId:creator.id,targetId:user.id};
-  const old=await bot('runs/start',{userId:user.id,revision:start.revision,mode:'main',rules:riftMainRules});assert.equal(old.config.botRewardLimit,undefined);
+  const old=await bot('runs/start',{userId:user.id,revision:start.revision,mode:'main',rules:buildMainRules});assert.equal(old.config.botRewardLimit,undefined);
   const detail=(await owner(base+'/get',who)).player;
   const mark={...who,login:bc.login,revision:detail.revision,requestId:randomUUID(),action:{kind:'bot',value:true},confirm:bc.login};
   await other(base+'/edit',{...mark,userId:otherId.id},403);
@@ -90,12 +90,12 @@ test('creator-issued BOT mark: reduced verified score and wallet, never an edita
   await bot('runs/finish',{...cleared,runId:old.runId,userId:user.id,mode:'main'},400);
   const forged=structuredClone(account.progress);forged.meta.coins=999999;forged.meta.botMedal=false;
   const saved=await bot('progress',{userId:user.id,revision:account.revision,resetEpoch:account.resetEpoch,progress:forged});assert.equal(saved.botMedal,true);assert.equal(saved.progress.meta.coins,0);
-  const ticket=await bot('runs/start',{userId:user.id,revision:saved.revision,mode:'main',rules:riftMainRules});assert.equal(ticket.config.botRewardLimit,true);
+  const ticket=await bot('runs/start',{userId:user.id,revision:saved.revision,mode:'main',rules:buildMainRules});assert.equal(ticket.config.botRewardLimit,true);
   const c=config();Object.assign(c.mods,{dmg:2,hp:450,armor:8});c.botRewardLimit=true;
   const db=new DatabaseSync(database);db.prepare('UPDATE main_runs SET config=?, seed=? WHERE id=?').run(JSON.stringify(c),7,ticket.runId);db.close();
   const limited={...cleared,runId:ticket.runId,outcome:{...cleared.outcome,score:Math.floor(cleared.outcome.score/10)}};
-  const reduced=replayAdminAware({runId:ticket.runId,seed:7,rules:riftMainRules},c,limited,false);assert.deepEqual(reduced.outcome,limited.outcome);assert.equal(reduced.riftBonusCoins,undefined);assert.ok(reduced.verifiedRunCoins>0);
-  assert.equal(replayAdminAware({runId:ticket.runId,seed:7,rules:riftMainRules},c,{...cleared,runId:ticket.runId},false),null);
+  const reduced=replayAdminAware({runId:ticket.runId,seed:7,rules:buildMainRules},c,limited,false);assert.deepEqual(reduced.outcome,limited.outcome);assert.equal(reduced.riftBonusCoins,undefined);assert.ok(reduced.verifiedRunCoins>0);
+  assert.equal(replayAdminAware({runId:ticket.runId,seed:7,rules:buildMainRules},c,{...cleared,runId:ticket.runId},false),null);
   now+=850000;const post={...limited,mode:'main',userId:user.id};const receipt=await bot('runs/finish',post);
   assert.equal(receipt.accepted,true);assert.equal(receipt.verifiedRunCoins,reduced.verifiedRunCoins);assert.equal(receipt.riftBonusCoins,undefined);assert.equal(receipt.coreMilestones,undefined);
   const credited=await bot('session');assert.equal(credited.progress.meta.coins,reduced.verifiedRunCoins);
@@ -106,7 +106,7 @@ test('creator-issued BOT mark: reduced verified score and wallet, never an edita
   const current=(await owner(base+'/get',who)).player;now+=60001;
   await owner(base+'/edit',{...mark,revision:current.revision,requestId:randomUUID(),action:{kind:'bot',value:false}});
   const unmarked=await bot('login',bc);assert.equal(unmarked.botMedal,undefined);
-  const normal=await bot('runs/start',{userId:user.id,revision:unmarked.revision,mode:'main',rules:riftMainRules});assert.equal(normal.config.botRewardLimit,undefined);
+  const normal=await bot('runs/start',{userId:user.id,revision:unmarked.revision,mode:'main',rules:buildMainRules});assert.equal(normal.config.botRewardLimit,undefined);
   assert.deepEqual(await bot('runs/finish',post),receipt);
 });
 

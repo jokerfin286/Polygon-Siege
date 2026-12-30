@@ -1,3 +1,4 @@
+import { EVOLUTIONS, type EvolutionId } from '../game/buildEvolutions';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { UPGRADES, WEAPONS } from '../game/defs';
 import type { Choice } from '../game/engine';
@@ -5,7 +6,7 @@ import { t, upgDesc, upgName, type Lang } from '../i18n';
 import './build-mode.css';
 
 type Slot = { id: string; rank: number; max?: number };
-export type BuildView = { limit: number; slots: readonly Slot[]; token: boolean; canReplace: boolean };
+export type BuildView = { limit: number; slots: readonly Slot[]; token: boolean; canReplace: boolean; evolutions?: readonly EvolutionId[] };
 
 const text = {
   ru: {
@@ -92,6 +93,9 @@ export function BuildSummary({ lang, build }: { lang: Lang; build: BuildView }) 
   return <aside className="build-summary" data-build-summary aria-label={x.title}>
     <div className="build-heading"><strong>{x.title}</strong><span>{build.slots.length}/{build.limit}</span></div>
     <Slots lang={lang} build={build} />
+    {EVOLUTIONS.filter(e => build.evolutions?.includes(e.id)).map(e => <p key={e.id} data-active-evolution={e.id} className="build-footnote" title={e[lang].description}>
+      ◆ {e[lang].name}
+    </p>)}
     {interval && <p className="build-footnote" title={buildUpgradeNote(lang, 'mine')}>
       {lang === 'ru' ? `Минёр · интервал ${interval} с` : `Mine Layer · ${interval} s interval`}
     </p>}

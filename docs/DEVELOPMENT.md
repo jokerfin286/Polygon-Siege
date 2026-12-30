@@ -15,7 +15,7 @@
 - Open a Core Case for 5,000 in-game coins. Circle starts unlocked and can still drop. Duplicates raise core ranks; new normal runs no longer offer shape changes at level-up. **Diamond** fires a piercing beam, **Star** launches pairs of homing missiles and **Cross** combines a wide shockwave with two orbit guards. Core rank and selection are saved with the account.
 - In New Year Siege, the previous shape changes at level-up still apply, and collection bonuses do not. Shape masteries work only while that shape is active.
 - The first boss arrives at **2:30**. Encounters are scheduled 90 seconds apart and never overlap. At half health each boss changes its attack pattern. Open the **Field Guide** from the menu or pause screen for counters.
-- Defeat all nine campaign bosses to earn a one-time bonus of **5,000 points and 100 coins**. Collect your rewards or take your current build into **Endless mode**. Waves get denser and stronger bosses return at 60-second intervals.
+- Defeat all twelve campaign bosses in v3.3.0 (nine in previously released v3.1.x rules) to earn a one-time bonus of **5,000 points and 100 coins**. Collect your rewards or take your current build into **Endless mode**. Waves get denser and stronger bosses return at 60-second intervals.
 - In Endless mode, choose **Save rewards and return to menu** from pause or the upgrade screen to finish the run. Death also settles the full run.
 - From campaign victory onward the game checkpoints the score and earned coins locally. After an interruption, open the same address in the same browser profile. Startup credits the last checkpoint and ends that run. The checkpoint contains no live battlefield state.
 

@@ -1,3 +1,4 @@
+import { hasEvolution, activeEvolutions, COLD_CIRCUIT_MAX_FREEZE, COLD_CIRCUIT_BOSS_FACTOR, RESERVE_CIRCUIT_RECHARGE, BEACON_AURA_RADIUS, GRAVITY_WELL_RADIUS, MEDEVAC_HP_FRACTION, COVER_FIRE_RADIUS, type EvolutionId } from './buildEvolutions.ts';
 import { RIFT_H, RIFT_PORTAL_RADIUS, RIFT_PORTAL_SECONDS, RIFT_SECONDS, RIFT_W, riftStage, riftWalls, touchesRiftWall, type RiftField, type RiftHUD, type RiftPortal, type RiftStatus } from './rift.ts';
 import { FROZEN_JUMP_MULTIPLIER, MAX_TOXIC_CLOUDS, TOXIC_CLOUD_INTERVAL, TOXIC_CLOUD_RADIUS, TOXIC_CLOUD_SECONDS } from './elementalPairs.ts';
 import {
@@ -6,19 +7,20 @@ import {
 } from './winterEvent.ts';
 import { POLAR_FORGER, EVIL_SANTA, WINTER_BOSS_MINIONS, winterBossPattern } from './winterBosses.ts';
 import {
-  SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CAMPAIGN_BOSS_IDS, DISTORTER_ID, DISTORTER_NODE, DISTORTER_NODE_ID, CORE_LEVEL_INTERVAL, CROSS_REGEN_PER_SECOND, UPGRADES, buildPool, canKeepCore,
+  SHAPES, WEAPONS, ENEMIES, BOSS_IDS, CAMPAIGN_BOSS_IDS, DISTORTER_CAMPAIGN_BOSS_IDS, MIMIC_CAMPAIGN_BOSS_IDS, DESTROYER_CAMPAIGN_BOSS_IDS, MIMIC_ID, DESTROYER_ID, FRACTAL_ID, DISTORTER_ID, DISTORTER_NODE, DISTORTER_NODE_ID, CORE_LEVEL_INTERVAL, CROSS_REGEN_PER_SECOND, UPGRADES, buildPool, canKeepCore,
   type EnemyDef, type WeaponId, type UpgDef, type PoolEntry,
 } from './defs.ts';
 import { CORE_BONUS } from './cores.ts';
 import { FX } from './fx.ts';
 import { winterMath } from './winterMath.ts';
-import { adminTestRules, balancedComboMainRules, beaconMainRules, elementalPairMainRules, distorterMainRules, riftMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, isFixedCoreRules, portableMainRules, progressiveComboMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
+import { adminTestRules, balancedComboMainRules, beaconMainRules, elementalPairMainRules, distorterMainRules, evolutionMainRules, mimicMainRules, destroyerMainRules, fractalMainRules, selectedMainRules, isRiftMainRules, buildOfferSize, buildSlotLimit, isBuildMainRules, isChoiceSwapRules, isFixedCoreRules, portableMainRules, progressiveComboMainRules, type AdminTestAction, type Ticket } from '../ranking/run.ts';
 import { sfx } from './sfx.ts';
 import { savePendingResult, settleResult, type RunResult } from './storage.ts';
 import { THEMES, type ThemeDef, type StartConfig } from './meta.ts';
 import { t as tr, shapeName, enemyName, type Lang } from '../i18n.ts';
 import { adjacentMount, adjacentSlot, aimAngle, segmentDistanceSq, type WeaponMount } from './aim.ts';
-import { eclipsePattern, webPattern, patternHits, type BossPattern } from './bossPatterns.ts';
+import { destroyerField, fieldContains, isDisrupted, type DisruptionField } from './disruption.ts';
+import { eclipsePattern, webPattern, mimicPattern, fractalPattern, patternHits, type BossPattern } from './bossPatterns.ts';
 
 const WINTER_BOSSES = [WINTER_BOSS, POLAR_FORGER, EVIL_SANTA] as const;
 const WINTER_MINION_DEFS: Readonly<Record<string, EnemyDef | undefined>> = WINTER_BOSS_MINIONS;
@@ -37,7 +39,7 @@ interface Enemy {
   rot: number; spin: number; flash: number;
   atk: EnemyDef['atk']; atkT: number; windup: number; state: number;
   ax: number; ay: number;
-  slow: number; frozen: number; scale: number; def: EnemyDef;
+  slow: number; frozen: number; cryoFrozen: number; scale: number; def: EnemyDef;
   hitCd: number; age: number;
   // elemental status
   burn: number; burnDps: number;
@@ -45,6 +47,7 @@ interface Enemy {
   marked: number; voided: number;
   enraged: boolean; auxT: number;
   pattern?: BossPattern;
+  disruption?: DisruptionField;
 }
 
 interface Proj {
@@ -105,8 +108,9 @@ export interface PublicState {
   wave: number;
   combo: number;
   owned: Record<string, number>;
-  build: { limit: number; slots: readonly { id: string; rank: number; max: number }[]; token: boolean; canReplace: boolean } | null;
+  build: { limit: number; slots: readonly { id: string; rank: number; max: number }[]; token: boolean; canReplace: boolean; evolutions?: readonly EvolutionId[] } | null;
   elementalPairs?: boolean;
+  buildEvolutions?: boolean;
   rift?: RiftHUD | null;
   cursedBeacon: { canActivate: boolean; active: boolean; seconds: number } | null;
   paused: boolean;
@@ -223,6 +227,10 @@ export class Game {
   private elementalPairRules = false;
   private distorterRules = false;
   private riftRules = false;
+  private evolutionRules = false;
+  private mimicRules = false;
+  private destroyerRules = false;
+  private fractalRules = false;
   private riftStatus: RiftStatus | null = null;
   private portal: RiftPortal | null = null;
   private portalAge = 0;
@@ -258,7 +266,14 @@ export class Game {
   private static readonly DISTORTER_CYCLE = 3.5;
   private static readonly DISTORTER_LINK_WIDTH = 8;
 
-  get campaignBossIds(): readonly string[] { return this.distorterRules ? CAMPAIGN_BOSS_IDS : BOSS_IDS; }
+  get campaignBossIds(): readonly string[] { return this.fractalRules ? CAMPAIGN_BOSS_IDS : this.destroyerRules ? DESTROYER_CAMPAIGN_BOSS_IDS : this.mimicRules ? MIMIC_CAMPAIGN_BOSS_IDS : this.distorterRules ? DISTORTER_CAMPAIGN_BOSS_IDS : BOSS_IDS; }
+
+  get disruptionField(): DisruptionField | undefined {
+    return this.destroyerRules ? this.enemies.find(e => e.active && e.def.id === DESTROYER_ID)?.disruption : undefined;
+  }
+  isHelperDisrupted(h: {x: number; y: number}) {
+    return isDisrupted(this.disruptionField, h.x, h.y);
+  }
 
   get distorterField() {
     const field = this.distorter;
@@ -344,7 +359,7 @@ export class Game {
     return {
       active: false, id: 0, x: 0, y: 0, vx: 0, vy: 0, r: 12, sides: 0, hp: 1, maxHp: 1,
       dmg: 1, speed: 50, xp: 1, score: 1, rot: 0, spin: 0, flash: 0,
-      atk: 'melee', atkT: 1, windup: 0, state: 0, ax: 0, ay: 0, slow: 0, frozen: 0, scale: 1, hitCd: 0, age: 0,
+      atk: 'melee', atkT: 1, windup: 0, state: 0, ax: 0, ay: 0, slow: 0, frozen: 0, cryoFrozen: 0, scale: 1, hitCd: 0, age: 0,
       burn: 0, burnDps: 0, poison: 0, poisonDps: 0, marked: 0, voided: 0,
       enraged: false, auxT: 1,
       def: ENEMIES.ecircle,
@@ -552,7 +567,11 @@ export class Game {
 
   reset(ticket?: Ticket, winter = false, modifier?: WinterModifier, enableGuestBuild = false) {
     this.botRewardLimited = !winter && !!ticket && this.startBotRewardLimit;
-    this.riftRules = !winter && (ticket ? ticket.rules === riftMainRules : enableGuestBuild);
+    this.riftRules = !winter && (ticket ? isRiftMainRules(ticket.rules) : enableGuestBuild);
+    this.fractalRules = !winter && (ticket ? ticket.rules === fractalMainRules || ticket.rules === selectedMainRules : enableGuestBuild);
+    this.destroyerRules = !winter && (ticket ? ticket.rules === destroyerMainRules || this.fractalRules : enableGuestBuild);
+    this.mimicRules = !winter && (ticket ? ticket.rules === mimicMainRules || this.destroyerRules : enableGuestBuild);
+    this.evolutionRules = !winter && (ticket ? ticket.rules === evolutionMainRules || this.mimicRules : enableGuestBuild);
     this.riftStatus = null; this.portal = null; this.suspendedArena = null;
     this.portalAge = this.riftAge = this.riftStartScore = this.riftStartKills = 0;
     this.riftExtraScore = this.riftExtraCoins = 0;
@@ -883,6 +902,11 @@ export class Game {
   }
 
   private withdrawBuildCard(d: UpgDef) {
+    if (d.id === 'frostDrone') {
+      // Removing this source must not leave a transferable effect in either arena.
+      for (const e of this.enemies) e.cryoFrozen = 0;
+      if (this.suspendedArena) for (const e of this.suspendedArena.enemies) e.cryoFrozen = 0;
+    }
     if (d.stat) {
       // Rebuild only this stat from its permanent baseline and retained cards.
       // In particular, keep the Armory contribution to a replaced HP/damage card.
@@ -1387,6 +1411,7 @@ export class Game {
       this.invuln = 0.6 + st.invulnBonus;
       this.fx.addShake(6);
       if (st.shieldPulse) this.explode(this.px, this.py, 125 * st.aoe, 35 * st.shieldPulse * st.dmg, '#7dd3fc');
+      if (this.evolutionRules && hasEvolution('emergency-barrier', this.owned)) this.triggerPanicPulse();
       sfx.hit();
       this.push();
       return;
@@ -1414,19 +1439,7 @@ export class Game {
     const a = this.math.atan2(this.py - sy, this.px - sx);
     this.pvx += this.math.cos(a) * 190; this.pvy += this.math.sin(a) * 190;
     sfx.hurt();
-    if (st.panicPulse && this.panicCd <= 0) {
-      this.panicCd = 8;
-      const radius = 120 + st.panicPulse * 35;
-      for (const b of this.ebullets) {
-        if (b.active && this.math.hypot(b.x - this.px, b.y - this.py) < radius) b.active = false;
-      }
-      for (const e of this.enemies) {
-        if (!e.active || this.math.hypot(e.x - this.px, e.y - this.py) > radius) continue;
-        const angle = this.math.atan2(e.y - this.py, e.x - this.px);
-        e.vx += this.math.cos(angle) * 400; e.vy += this.math.sin(angle) * 400;
-      }
-      this.fx.ring(this.px, this.py, 15, radius, 0.45, 5, '#9df7de');
-    }
+    this.triggerPanicPulse();
     if (this.hp <= 0) {
       if (st.secondwind > 0) {
         this.mods.secondwind = 0;
@@ -1524,6 +1537,24 @@ export class Game {
     this.push();
   }
 
+  /** Both damage paths share the same cooldown and pulse, not a second ability. */
+  private triggerPanicPulse() {
+    const st = this.stats!;
+    if (st.panicPulse && this.panicCd <= 0) {
+      this.panicCd = 8;
+      const radius = 120 + st.panicPulse * 35;
+      for (const b of this.ebullets) {
+        if (b.active && this.math.hypot(b.x - this.px, b.y - this.py) < radius) b.active = false;
+      }
+      for (const e of this.enemies) {
+        if (!e.active || this.math.hypot(e.x - this.px, e.y - this.py) > radius) continue;
+        const angle = this.math.atan2(e.y - this.py, e.x - this.px);
+        e.vx += this.math.cos(angle) * 400; e.vy += this.math.sin(angle) * 400;
+      }
+      this.fx.ring(this.px, this.py, 15, radius, 0.45, 5, '#9df7de');
+    }
+  }
+
   private die() {
     this.hp = 0;
     this.finishRun(true);
@@ -1531,12 +1562,12 @@ export class Game {
 
   /* ------------------------------------------------ weapons */
 
-  private nearestEnemy(x: number, y: number, max: number, skip?: number): Enemy | null {
+  private nearestEnemy(x: number, y: number, max: number, skip?: number, skipHits?: readonly number[]): Enemy | null {
     let best: Enemy | null = null;
     let bd = max * max;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
-      if (!e.active || e.id === skip) continue;
+      if (!e.active || e.id === skip || (skipHits && skipHits.includes(e.id))) continue;
       const dx = e.x - x, dy = e.y - y;
       const d = dx * dx + dy * dy;
       if (d < bd) { bd = d; best = e; }
@@ -1730,13 +1761,17 @@ export class Game {
 
   private updateProjs(dt: number) {
     const st = this.stats!;
+    const seekingPath = this.evolutionRules && hasEvolution('seeking-path', this.owned);
     for (let i = 0; i < this.projs.length; i++) {
       const p = this.projs[i];
       if (!p.active) continue;
       const oldX = p.x, oldY = p.y;
       p.life -= dt;
       if (p.homing > 0) {
-        const t = this.nearestEnemy(p.x, p.y, 420);
+        // A piercing projectile cannot hit a target twice on this leg.
+        // Steer only to fresh targets while the pair is active; a normal
+        // ricochet still resets the existing hit list and preserves its rules.
+        const t = this.nearestEnemy(p.x, p.y, 420, undefined, seekingPath && p.hits.length ? p.hits : undefined);
         if (t) {
           const want = this.math.atan2(t.y - p.y, t.x - p.x);
           const cur = this.math.atan2(p.vy, p.vx);
@@ -1864,7 +1899,7 @@ export class Game {
         this.fx.burst(b.x, b.y, 4, '#93c5fd', { spd: 100, life: 0.2 });
         continue;
       }
-      const blocker = this.helpers.find((h) => h.active && h.kind === 13 && segmentDistanceSq(h.x, h.y, oldX, oldY, b.x, b.y) < (h.r + b.r) ** 2);
+      const blocker = this.helpers.find((h) => h.active && h.kind === 13 && segmentDistanceSq(h.x, h.y, oldX, oldY, b.x, b.y) < (h.r + b.r) ** 2 && !this.isHelperDisrupted(h));
       if (blocker) { b.active = false; this.fx.burst(b.x, b.y, 3, blocker.color, { spd: 110, life: 0.2 }); continue; }
       const rr = this.pr + b.r;
       if (segmentDistanceSq(this.px, this.py, oldX, oldY, b.x, b.y) <= rr * rr) {
@@ -2031,13 +2066,40 @@ export class Game {
         }
         break;
       }
+      case 'destroyerBoss': {
+        steer(300, -0.3);
+        if (!e.disruption && e.atkT <= 0 && dist < 720) {
+          e.disruption = destroyerField(this.px, this.py, e.enraged);
+        }
+        const field = e.disruption;
+        if (!field) break;
+        if (field.warning > 0) {
+          field.warning = Math.max(0, field.warning - attackDt);
+          if (field.warning === 0) {
+            // A single pulse hurts the player who ignored the warning. The
+            // lingering field only suppresses nearby allies, never drains HP.
+            this.fx.ring(field.x, field.y, 3, field.radius, .45, 5, e.def.color);
+            sfx.shoot('nova');
+            if (fieldContains(field, this.px, this.py, this.pr)) this.hurtPlayer(e.dmg * .75, e.x, e.y);
+          }
+        } else {
+          field.active = Math.max(0, field.active - dt);
+          if (!field.active) { e.disruption = undefined; e.atkT = e.def.atkCd / bossRate; }
+        }
+        break;
+      }
+      case 'fractalBoss':
+      case 'mimicBoss':
       case 'eclipseBoss':
       case 'weaverBoss': {
-        steer(e.atk === 'eclipseBoss' ? 270 : 360, 0.32);
+        steer(e.atk === 'eclipseBoss' ? 270 : e.atk === 'mimicBoss' ? 300 : 360, 0.32);
         if (!e.pattern && e.atkT <= 0 && dist < 720) {
           e.pattern = e.atk === 'eclipseBoss'
             ? eclipsePattern(clamp(this.px - ux * 148, 94, this.worldW - 94), clamp(this.py - uy * 148, 94, this.worldH - 94))
-            : webPattern(this.px, this.py, this.math.atan2(uy, ux), e.enraged, this.portableMain ? this.math : Math);
+            : e.atk === 'mimicBoss'
+              ? mimicPattern(this.px, this.py, this.math.atan2(uy, ux), this.shapeId, e.enraged, this.math)
+              : e.atk === 'fractalBoss' ? fractalPattern(this.px, this.py, this.math.atan2(uy, ux), e.enraged, this.math)
+              : webPattern(this.px, this.py, this.math.atan2(uy, ux), e.enraged, this.portableMain ? this.math : Math);
           e.state = 1;
           e.windup = e.pattern.duration;
         }
@@ -2054,6 +2116,12 @@ export class Game {
           const radius = (inner + outer) / 2;
           this.fx.ring(x, y, radius, radius, 0.35, outer - inner, e.def.color);
           if (e.enraged) this.addHazard(x, y, inner, e.dmg * 0.75, 1.15, e.def.color);
+          sfx.shoot('nova');
+        } else if (pattern.kind === 'fractal') {
+          for (const tile of pattern.tiles) for (let i=0;i<3;i++){
+            const a=tile[i], b=tile[(i+1)%3];
+            this.fx.beam(a.x,a.y,b.x,b.y,6,e.def.color,.30);
+          }
           sfx.shoot('nova');
         } else {
           for (const line of pattern.strands) {
@@ -2221,7 +2289,8 @@ export class Game {
       if (!e.active || e.def.id === DISTORTER_NODE_ID) continue;
       const oldX = e.x, oldY = e.y;
       if (e.frozen > 0) { e.frozen -= dt; }
-      const slowed = (slowField > 0 && this.math.hypot(e.x - this.px, e.y - this.py) < 165) ? 1 - slowField : 1;
+      if (e.cryoFrozen > 0) e.cryoFrozen = Math.max(0, e.cryoFrozen - dt);
+      const slowed = (slowField > 0 && this.math.hypot(e.x - this.px, e.y - this.py) < GRAVITY_WELL_RADIUS) ? 1 - slowField : 1;
       const spd = e.speed * slowed * (e.frozen > 0 ? 0.12 : 1);
       const dx = this.px - e.x, dy = this.py - e.y;
       const dist = this.math.hypot(dx, dy) || 1;
@@ -2258,6 +2327,7 @@ export class Game {
         // to an attack whose telegraph is already about to finish.
         e.state = 0; e.windup = 0; e.atkT = 0.9; e.auxT = 0.8;
         e.pattern = undefined;
+        if (e.disruption) { e.disruption.active = 0; e.disruption = undefined; }
         e.vx *= 0.25; e.vy *= 0.25;
         this.fx.ring(e.x, e.y, e.r, e.r * 2.6, 0.65, 5, e.def.color);
         this.banner(tr(this.lang, 'bnr_enraged', { name: enemyName(this.lang, e.def.id, e.def.name) }), 1.8);
@@ -2554,6 +2624,7 @@ export class Game {
 
     // Snapshot before freeing the pool slot: death effects can spawn new foes.
     const e = { ...enemy };
+    if (enemy.disruption) { enemy.disruption.active = 0; enemy.disruption = undefined; }
     enemy.active = false;
     enemy.hp = 0;
     const st = this.stats!;
@@ -2986,6 +3057,21 @@ export class Game {
       }
     }
 
+    // One arena-local reference. Death/phase change invalidates it immediately.
+    const interference = this.disruptionField;
+    const blocked = (h: Helper) => isDisrupted(interference, h.x, h.y);
+    // Let cooldowns become ready, but never stack missed actions.
+    const stopAction = (h: Helper) => { if (!blocked(h)) return false; h.cd = Math.max(0, h.cd); return true; };
+    // Snapshot only beacons that survive this tick. Shared aura selection
+    // must not depend on the ordering of turrets and beacons in the pool.
+    const perimeterBeacons = this.evolutionRules && hasEvolution('defense-perimeter', this.owned)
+      ? this.helpers.filter(h => h.active && h.kind === 11 && h.life > dt && !blocked(h) &&
+          (h.x - this.px) ** 2 + (h.y - this.py) ** 2 < BEACON_AURA_RADIUS ** 2)
+      : [];
+    // Use positions before updating any helper so pool order cannot change
+    // whose position is used for cover fire.
+    const coverGolems = this.evolutionRules && hasEvolution('cover-fire', this.owned)
+      ? this.helpers.filter(h => h.active && h.kind === 13 && !blocked(h)).map(h => ({ x: h.x, y: h.y })) : [];
     // ---- tick helpers ----
     let orbitIdx = 0;
     let nearBeacon = false;
@@ -3012,11 +3098,31 @@ export class Game {
         h.y += (ty - h.y) * Math.min(1, dt * 8);
         h.rot = a;
         h.cd -= dt * st.droneRate;
+        if (stopAction(h)) continue;
 
         if (h.kind === 15) {
           if (h.cd > 0) continue;
           h.cd = 2.4;
           let pulled = 0;
+          if (this.evolutionRules && this.hp <= this.maxHp * MEDEVAC_HP_FRACTION &&
+              hasEvolution('medevac', this.owned)) {
+            let closest: Pickup | null = null;
+            let closestDistance = Infinity;
+            for (const p of this.pickups) {
+              if (!p.active || !p.heal) continue;
+              const distance = this.math.hypot(this.px - p.x, this.py - p.y);
+              if (distance <= st.pickup || distance > st.pickup + 260 || distance >= closestDistance) continue;
+              closest = p; closestDistance = distance;
+            }
+            if (closest) {
+              // The ordinary pull budget includes this item; healing still
+              // requires physical collection through updatePickups.
+              closest.vx = (this.px - closest.x) / closestDistance * 980;
+              closest.vy = (this.py - closest.y) / closestDistance * 980;
+              this.fx.beam(h.x, h.y, closest.x, closest.y, 1.5, '#8affc0', 0.22);
+              pulled++;
+            }
+          }
           for (const p of this.pickups) {
             if (!p.active || p.heal) continue;
             const dx = this.px - p.x, dy = this.py - p.y;
@@ -3029,7 +3135,26 @@ export class Game {
           }
         } else if (h.kind === 16) {
           if (h.cd > 0) continue;
-          const target = this.nearestEnemy(h.x, h.y, 430);
+          let target = this.nearestEnemy(h.x, h.y, 430);
+          if (coverGolems.length) {
+            let closest = COVER_FIRE_RADIUS ** 2;
+            let coverTarget: Enemy | null = null;
+            for (const e of this.enemies) {
+              if (!e.active || (e.x - h.x) ** 2 + (e.y - h.y) ** 2 >= 430 ** 2) continue;
+              for (const golem of coverGolems) {
+                const d = (e.x - golem.x) ** 2 + (e.y - golem.y) ** 2;
+                if (d < closest) { coverTarget = e; closest = d; }
+              }
+            }
+            // Do not redirect a useful area blast onto an isolated target.
+            // Compare only two actual blast centers with the native radius.
+            if (coverTarget && coverTarget !== target) {
+              const radius = 72 * st.aoe;
+              const coverage = (center: Enemy) => this.enemies.reduce((count, e) =>
+                count + Number(e.active && this.math.hypot(e.x - center.x, e.y - center.y) < radius + e.r), 0);
+              if (!target || coverage(coverTarget) >= coverage(target)) target = coverTarget;
+            }
+          }
           h.cd = target ? 2.2 : 0.2;
           if (target) {
             this.fx.beam(h.x, h.y, target.x, target.y, 2, h.color, 0.16);
@@ -3043,6 +3168,15 @@ export class Game {
               this.hp = Math.min(this.maxHp, this.hp + 4 + st.droneDmg * 2);
               this.fx.beam(h.x, h.y, this.px, this.py, 2, '#6ee7b7', 0.2);
               this.fx.burst(this.px, this.py, 3, '#6ee7b7', { spd: 60, size: 2, life: 0.3 });
+            } else if (this.evolutionRules && hasEvolution('reserve-circuit', this.owned) &&
+                this.shield < this.shieldMax) {
+              // Consume only an otherwise wasted pulse. The normal recharge
+              // tick still grants the shield; never carry credit past its threshold.
+              const advance = Math.min(RESERVE_CIRCUIT_RECHARGE, Math.max(0, 9 * st.shieldReg - this.shieldT));
+              if (advance > 0) {
+                this.shieldT += advance;
+                this.fx.beam(h.x, h.y, this.px, this.py, 2, '#7dd3fc', 0.2);
+              }
             }
           }
         } else if (h.kind === 8) {
@@ -3093,12 +3227,25 @@ export class Game {
               sfx.shoot('beam');
             } else if (h.kind === 6) {
               // shock arc
+              // Only this helper's native second hit can carry a directly
+              // Cryo-Mite-applied freeze. Snapshot before damage may recycle the pool.
+              const cryoId = t.id;
+              const transfer = this.evolutionRules && hasEvolution('cold-circuit', this.owned)
+                ? Math.max(0, Math.min(t.frozen, t.cryoFrozen, COLD_CIRCUIT_MAX_FREEZE)) : 0;
               this.fx.beam(h.x, h.y, t.x, t.y, 2.6, '#c4b5fd', 0.16);
               this.damageEnemy(t, h.dmg * st.dmg, false, 0, 0);
               const t2 = this.nearestEnemy(t.x, t.y, 180 * st.chainRange, t.id);
               if (t2) {
-                this.fx.beam(t.x, t.y, t2.x, t2.y, 2, '#c4b5fd', 0.12);
+                const carry = transfer > 0 && t.id === cryoId && t2.def.id !== DISTORTER_NODE_ID;
+                const targetId = t2.id;
+                this.fx.beam(t.x, t.y, t2.x, t2.y, 2, carry ? '#9ceaff' : '#c4b5fd', 0.12);
                 this.damageEnemy(t2, h.dmg * st.dmg * 0.55, false, 0, 0);
+                if (carry && t2.active && t2.id === targetId) {
+                  // Apply after damage, so the transfer itself grants no shatter
+                  // bonus and cannot extend itself into a new Cryo source.
+                  const duration = transfer * (t2.def.boss ? COLD_CIRCUIT_BOSS_FACTOR : 1);
+                  t2.frozen = Math.max(t2.frozen, duration);
+                }
               }
               sfx.shoot('arc');
             } else {
@@ -3117,7 +3264,11 @@ export class Game {
                 p.hits.length = 0; p.bounced = st.ricochet; p.split = 0; p.trail = 0;
               }
               // frost drone applies freeze via a direct touch
-              if (h.kind === 4) t.frozen = Math.max(t.frozen, 0.55);
+              if (h.kind === 4) {
+                t.frozen = Math.max(t.frozen, 0.55);
+                if (this.evolutionRules && t.def.id !== DISTORTER_NODE_ID)
+                  t.cryoFrozen = Math.max(t.cryoFrozen, 0.55);
+              }
               if (h.kind === 5) { t.burn = Math.max(t.burn, 1.2); t.burnDps = Math.max(t.burnDps, h.dmg * 0.3); }
               sfx.shoot('bullet');
             }
@@ -3126,9 +3277,27 @@ export class Game {
       } else if (h.kind === 0 || h.kind === 9) {
         // auto turret / sniper
         h.cd -= dt * st.droneRate;
+        if (stopAction(h)) continue;
         if (h.cd <= 0) {
           const range = h.kind === 9 ? 720 : 460;
-          const t = this.nearestEnemy(h.x, h.y, range);
+          let t = this.nearestEnemy(h.x, h.y, range);
+          if (h.kind === 0 && perimeterBeacons.length) {
+            const shared = perimeterBeacons.filter(b =>
+              (b.x - h.x) ** 2 + (b.y - h.y) ** 2 < BEACON_AURA_RADIUS ** 2);
+            if (shared.length) {
+              let closest = Infinity;
+              // Focus only threats in a shared aura AND the normal turret range.
+              // Stable pool order breaks ties, just as nearestEnemy does.
+              for (const e of this.enemies) {
+                if (!e.active || (e.x - h.x) ** 2 + (e.y - h.y) ** 2 >= range ** 2) continue;
+                const d = (e.x - this.px) ** 2 + (e.y - this.py) ** 2;
+                if (d < closest && shared.some(b =>
+                    (e.x - b.x) ** 2 + (e.y - b.y) ** 2 < BEACON_AURA_RADIUS ** 2)) {
+                  t = e; closest = d;
+                }
+              }
+            }
+          }
           if (t) {
             h.cd = h.kind === 9 ? 1.1 : 0.42;
             const ang = this.math.atan2(t.y - h.y, t.x - h.x);
@@ -3160,6 +3329,7 @@ export class Game {
       } else if (h.kind === 10) {
         // flamethrower — cone of fire
         h.cd -= dt * st.droneRate;
+        if (stopAction(h)) continue;
         const t = this.nearestEnemy(h.x, h.y, 180);
         if (t) h.rot = this.math.atan2(t.y - h.y, t.x - h.x);
         if (h.cd <= 0) {
@@ -3187,8 +3357,9 @@ export class Game {
       } else if (h.kind === 11) {
         // aura beacon — buffs player fire rate when nearby
         h.rot += dt * 1.5;
+        if (blocked(h)) continue;
         const d = this.math.hypot(h.x - this.px, h.y - this.py);
-        if (d < 160) {
+        if (d < BEACON_AURA_RADIUS) {
           nearBeacon = true;
           if (this.random() < dt * 6) this.fx.burst(h.x, h.y, 1, '#fde047', { spd: 40, size: 2, life: 0.4 });
         }
@@ -3210,6 +3381,7 @@ export class Game {
         h.x += h.vx * dt; h.y += h.vy * dt;
         h.rot += dt * (h.kind === 12 ? 5 : 2.5);
         h.cd -= dt * st.droneRate;
+        if (stopAction(h)) continue;
         // body damage on contact for wolf/golem
         if (t && this.math.hypot(t.x - h.x, t.y - h.y) < t.r + h.r) {
           if (h.cd <= 0) {
@@ -3355,6 +3527,9 @@ export class Game {
   }
 
   spawnEnemy(id: string, x: number, y: number, hpMul: number) {
+    if (id === FRACTAL_ID && !this.fractalRules) return;
+    if (id === DESTROYER_ID && !this.destroyerRules) return;
+    if (id === MIMIC_ID && !this.mimicRules) return;
     if ((id === DISTORTER_ID || id === DISTORTER_NODE_ID) && !this.distorterRules) return;
     if (id === DISTORTER_NODE_ID && !this.distorter) return;
     const d = (id === DISTORTER_NODE_ID ? DISTORTER_NODE : undefined) ?? (this.winterMode ? WINTER_BOSSES.find(boss => boss.id === id) ?? WINTER_MINION_DEFS[id] : undefined) ?? ENEMIES[id];
@@ -3376,10 +3551,11 @@ export class Game {
     e.rot = d.atk === 'bulwark' ? this.math.atan2(this.py - y, this.px - x) : this.random() * 6.28;
     e.spin = d.atk === 'bulwark' ? 0 : d.boss ? 0.5 : this.range(-1.4, 1.4);
     e.flash = 0; e.atk = d.atk; e.atkT = d.atkCd * this.range(0.5, 1.2);
-    e.windup = 0; e.state = 0; e.slow = 0; e.frozen = 0; e.hitCd = 0; e.age = 0;
+    e.windup = 0; e.state = 0; e.slow = 0; e.frozen = 0; e.cryoFrozen = 0; e.hitCd = 0; e.age = 0;
     e.burn = 0; e.burnDps = 0; e.poison = 0; e.poisonDps = 0; e.marked = 0; e.voided = 0;
     e.enraged = false; e.auxT = 1; e.ax = 0; e.ay = 0;
     e.pattern = undefined;
+    e.disruption = undefined;
     e.vx = e.vy = 0;
     if (d.boss) {
       this.fx.addShake(16);
@@ -3399,8 +3575,14 @@ export class Game {
       // Slot three is the first Distorter opportunity; admin summons count toward
       // this slot but never force a second Distorter in the campaign.
       if (this.bossCount >= 2 && !this.defeatedBosses.has(DISTORTER_ID)) id = DISTORTER_ID;
+      else if (this.mimicRules && this.bossCount >= 4 && !this.defeatedBosses.has(MIMIC_ID)) id = MIMIC_ID;
+      else if (this.destroyerRules && this.bossCount >= 6 && !this.defeatedBosses.has(DESTROYER_ID)) id = DESTROYER_ID;
+      else if (this.fractalRules && this.bossCount >= 8 && !this.defeatedBosses.has(FRACTAL_ID)) id = FRACTAL_ID;
       else {
-        const oldStart = start - (this.defeatedBosses.has(DISTORTER_ID) ? 1 : 0);
+        const oldStart = start - (this.defeatedBosses.has(DISTORTER_ID) ? 1 : 0)
+          - (this.mimicRules && this.defeatedBosses.has(MIMIC_ID) ? 1 : 0)
+          - (this.destroyerRules && this.defeatedBosses.has(DESTROYER_ID) ? 1 : 0)
+          - (this.fractalRules && this.defeatedBosses.has(FRACTAL_ID) ? 1 : 0);
         id = BOSS_IDS[oldStart % BOSS_IDS.length];
         if (this.defeatedBosses.has(id)) {
           for (let offset = 1; offset < BOSS_IDS.length; offset++) {
@@ -3441,9 +3623,11 @@ export class Game {
         limit: buildSlotLimit,
         slots: this.buildSlots.map(id => ({ id, rank: this.owned[id], max: buildDefinitions.get(id)!.max })),
         token: this.buildTokenHeld,
+        evolutions: this.evolutionRules ? activeEvolutions(this.owned) : [],
         canReplace: this.phase === 'playing' && this.buildTokenHeld && this.buildSlots.some(id => this.availableChoices(id).length > 0),
       } : null,
       elementalPairs: this.elementalPairRules,
+      buildEvolutions: this.evolutionRules,
       rift: this.riftField,
       cursedBeacon: this.cursedBeacon ? {
         canActivate: this.canActivateCursedBeacon(),

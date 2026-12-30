@@ -1,11 +1,14 @@
 import { TOXIC_CLOUD_RADIUS } from './elementalPairs.ts';
-import { DISTORTER_ID, DISTORTER_NODE_ID, SHAPES, WEAPONS, polyPath, shapeVertices, type ShapeDef } from './defs';
+import { FRACTAL_ID, DESTROYER_ID, MIMIC_ID, DISTORTER_ID, DISTORTER_NODE_ID, SHAPES, WEAPONS, polyPath, shapeVertices, type ShapeDef } from './defs';
 import type { BossPattern } from './bossPatterns';
 import { t as tr, shapeName, weaponName, enemyName } from '../i18n';
 import type { Game } from './engine';
 import { WINTER_ARENA } from './meta';
 import { paintArenaArt, paintFrostBadge, paintSkinHalo, skinArt, skinBody } from './cosmeticArt';
 import { EVIL_SANTA, POLAR_FORGER, WINTER_BOSS_MINIONS } from './winterBosses';
+import { paintFractal } from './fractalArt';
+import { paintMimic } from './mimicArt';
+import { paintDestroyer, paintDisruptionField, paintSuppressedHelper } from './destroyerArt';
 import { paintDistorter, paintDistorterLinks, paintDistorterNode } from './distorterArt';
 import { isStationaryHelper, paintHelperBody, paintOrbitGuard } from './helperArt';
 import { paintPortalLocator, paintRiftArrival, paintRiftBoundary, paintRiftGround, paintRiftPortal, paintRiftSeal, paintRiftWalls } from './riftArt';
@@ -96,6 +99,8 @@ export function render(g: Game, tNow: number) {
   drawHazards(g, ctx);
   drawEnemyTelegraphs(g, ctx);
   ctx.globalCompositeOperation = 'source-over';
+  const disruption = g.disruptionField;
+  if (disruption) paintDisruptionField(ctx, disruption, reduceCosmeticMotion() ? 0 : tNow);
   const distortion = g.distorterField;
   if (distortion) paintDistorterLinks(ctx, distortion.links, g.viewScale);
   drawEnemies(g, ctx, reduceCosmeticMotion() ? 0 : tNow, distortion?.phase);
@@ -676,6 +681,15 @@ function drawEnemies(g: Game, ctx: CanvasRenderingContext2D, artTime: number, di
       paintDistorterNode(ctx, e, g.viewScale);
       continue;
     }
+    if (e.def.id === FRACTAL_ID) { paintFractal(ctx, e, artTime); continue; }
+    if (e.def.id === DESTROYER_ID) {
+      paintDestroyer(ctx, e, artTime);
+      continue;
+    }
+    if (e.def.id === MIMIC_ID) {
+      paintMimic(ctx, e, g.shapeId, artTime);
+      continue;
+    }
     if (e.def.id === DISTORTER_ID) {
       paintDistorter(ctx, e, distorterPhase ?? (e.enraged ? 2 : 1), artTime);
       continue;
@@ -922,6 +936,12 @@ function drawBossWarning(ctx: CanvasRenderingContext2D, pattern: BossPattern, co
       ctx.moveTo(x + radius, y);
       ctx.arc(x, y, radius, 0, Math.PI * 2);
     }
+  } else if(pattern.kind === 'fractal') {
+    for(const tile of pattern.tiles){
+      ctx.moveTo(tile[0].x,tile[0].y);
+      ctx.lineTo(tile[1].x,tile[1].y);ctx.lineTo(tile[2].x,tile[2].y);ctx.closePath();
+    }
+    ctx.fillStyle=color;ctx.fill();
   } else {
     ctx.lineWidth = pattern.width;
     for (const { x1, y1, x2, y2 } of pattern.strands) {
@@ -941,7 +961,7 @@ function drawEnemyTelegraphs(g: Game, ctx: CanvasRenderingContext2D) {
     const e = g.enemies[i];
     if (!e.active || e.state !== 1) continue;
     if (e.pattern) {
-      drawBossWarning(ctx, e.pattern, e.def.color, e.windup);
+      drawBossWarning(ctx, e.pattern, (e.pattern.kind === 'mirror' || e.pattern.kind === 'fractal') ? '#ffc074' : e.def.color, e.windup);
       continue;
     }
     const p = Math.max(0, Math.min(1, 1 - e.windup / (e.atk === 'slam' ? 0.75 : 1.15)));
@@ -1137,6 +1157,7 @@ function drawHelpers(g: Game, ctx: CanvasRenderingContext2D, time: number) {
   for (const h of g.helpers) {
     if (!h.active) continue;
     const col = h.color || '#8ef7ff';
+    const suppressed = g.isHelperDisrupted(h);
     const temporary = isStationaryHelper(h.kind);
     const lifeFade = temporary && h.life < 4
       ? (time === 0 ? 0.65 : 0.45 + 0.55 * Math.abs(Math.sin(h.life * 5))) : 1;
@@ -1147,14 +1168,15 @@ function drawHelpers(g: Game, ctx: CanvasRenderingContext2D, time: number) {
     ctx.globalAlpha = 0.11 * lifeFade;
     ctx.fillStyle = col;
     ctx.beginPath(); ctx.arc(0, 0, h.r * 1.65, 0, Math.PI * 2); ctx.fill();
-    if (h.kind === 11) {
+    if (h.kind === 11 && !suppressed) {
       // Preserve the actual beacon aura radius.
       ctx.globalAlpha = 0.12 * lifeFade;
       ctx.strokeStyle = col; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(0, 0, 160, 0, Math.PI * 2); ctx.stroke();
     }
-    ctx.globalAlpha = lifeFade;
+    ctx.globalAlpha = suppressed ? .40 * lifeFade : lifeFade;
     paintHelperBody(ctx, h.kind, h.r, h.rot, col, time, h.cd, h.life);
+    if (suppressed) paintSuppressedHelper(ctx, h.r);
     ctx.restore();
   }
 }
