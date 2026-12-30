@@ -27,6 +27,18 @@ const WINTER_MINION_DEFS: Readonly<Record<string, EnemyDef | undefined>> = WINTE
 const WINTER_MINIONS = ['w_cinder_cog', 'w_tinsel_wraith', 'w_coal_knight'] as const;
 const WINTER_HP_PHASES = [[.5], [.5], [.68, .34]] as const;
 
+export interface GuideScene {
+  core: string;
+  cards?: readonly { id: string; rank: number }[];
+  enemy?: string;
+  phase?: number;
+  winter?: boolean;
+  weapon?: WeaponId;
+  effect?: string;
+}
+
+const silentGuideSound = new Proxy(sfx, { get: () => () => {} });
+
 export type Phase = 'menu' | 'playing' | 'paused' | 'levelup' | 'clear' | 'dead';
 
 export interface Choice { key: string; def: UpgDef; level: number }
@@ -337,7 +349,9 @@ export class Game {
   // background
   stars: { x: number; y: number; z: number }[] = [];
 
-  constructor(canvas: HTMLCanvasElement, onState: (s: PublicState) => void) {
+  private readonly guideOnly: boolean;
+  constructor(canvas: HTMLCanvasElement, onState: (s: PublicState) => void, guideOnly = false) {
+    this.guideOnly = guideOnly;
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false })!;
     this.onState = onState;
@@ -353,6 +367,156 @@ export class Game {
     for (let i = 0; i < 30; i++) this.mines.push({ active: false, x: 0, y: 0, t: 0, r: 0, dmg: 0, armed: 0 });
     for (let i = 0; i < 36; i++) this.hazards.push({ active: false, x: 0, y: 0, r: 0, delay: 0, windup: 1, life: 0, dmg: 0, color: '#ff6b6b' });
     this.resize();
+  }
+
+  private get audio() { return this.guideOnly ? silentGuideSound : sfx; }
+
+  /** Isolated, local-only demonstration. The combat code and FX are the
+   * same as a normal run; scripted setup only supplies targets and actions. */
+  private guideTriggered = false;
+  prepareGuide(scene: GuideScene) {
+    if (!this.guideOnly) throw new Error('Guide scene requires an isolated game');
+    this.guideTriggered = false;
+    this.onResult = () => {};
+    this.onCheckpoint = () => false;
+    this.applyMeta({ mods: {}, startCore: { id: scene.core, rank: 1 }, rerollTokens: 0,
+      coinMul: 1, color: SHAPES[scene.core].color, theme: THEMES[0] });
+    this.reset(undefined, !!scene.winter, undefined, true);
+    // Winter normally starts as Circle; its boss previews use the same core.
+    this.seed = 71123;
+    this.portableMain = !scene.winter;
+    this.worldW = 1600; this.worldH = 1200;
+    this.W = 640; this.H = 400; this.dpr = 1;
+    this.canvas.width = this.W; this.canvas.height = this.H;
+    this.viewScale = .83;
+    this.px = 800; this.py = 600;
+    this.camX = this.px - this.W / (2 * this.viewScale);
+    this.camY = this.py - this.H / (2 * this.viewScale);
+    this.bannerT = 0;
+    this.invuln = 0;
+    this.spawnT = this.bossT = Infinity;
+    this.nextCurseAt = Infinity;
+    this.nextWinterBoss = Infinity;
+    for (const card of scene.cards ?? []) {
+      const def = buildDefinitions.get(card.id);
+      if (def) for (let rank = 0; rank < card.rank; rank++) this.applyUpgrade(def);
+    }
+    if (scene.weapon) { this.weapons = [scene.weapon]; this.wcd = [0]; this.recompute(); }
+    const effect = scene.effect ?? '';
+    if (scene.enemy) {
+      this.weapons = []; this.wcd = []; this.recompute();
+      const close = ENEMIES[scene.enemy]?.atk === 'slam' || ENEMIES[scene.enemy]?.atk === 'melee';
+      const idx = WINTER_BOSSES.findIndex(b => b.id === scene.enemy);
+      if (idx >= 0) { this.winterBossIndex = idx; this.winterBossPhase = scene.phase ?? 1; }
+      const enemy = this.spawnEnemy(scene.enemy, this.px + (close ? 132 : 220), this.py - 38, 1);
+      if (enemy) {
+        enemy.atkT = .35;
+        if (idx >= 0) {
+          const thresholds = WINTER_HP_PHASES[idx];
+          if (this.winterBossPhase > 1) enemy.hp = enemy.maxHp * (thresholds[this.winterBossPhase - 2] - .01);
+          this.startWinterPhase(enemy, true);
+        } else if (enemy.def.boss && scene.phase === 2) enemy.hp = enemy.maxHp * .49;
+      }
+      if (scene.enemy === 'emender') {
+        const wounded = this.spawnEnemy('esquare', this.px + 165, this.py + 80, 2);
+        if (wounded) wounded.hp *= .25;
+      }
+      if (scene.enemy === DESTROYER_ID) this.applyUpgrade(buildDefinitions.get('drone')!);
+    } else {
+      const near = scene.core === 'cross' || scene.weapon === 'nova' || scene.weapon === 'blades' ||
+        ['orbit','shieldorbs','mine','bombdrop','thorns','slowfield','flamethrower','dashNova','panicPulse','shieldPulse','emergency-barrier','crossResonance','hexagonGuard'].includes(effect);
+      // Show the actual pair's triggering condition rather than hoping it
+      // happens in a random crowd. Only the initial training layout changes.
+      const stagedTargets: Record<string, number[][]> = {
+        'cold-circuit': [[70,0],[230,0]],
+        'defense-perimeter': [[-48,0],[105,0]],
+        'cover-fire': [[-48,0],[200,0]],
+        'seeking-path': [[75,0],[150,105]],
+      };
+      if (stagedTargets[effect] || effect === 'reserve-circuit') {
+        this.updatePlayer(0); this.updateHelpers(0);
+        for (const helper of this.helpers) {
+          if (!helper.active) continue;
+          helper.x = this.px; helper.y = this.py;
+          if (effect === 'cold-circuit') helper.cd = helper.kind === 4 ? .12 : .23;
+          else if (effect === 'defense-perimeter') { if (helper.kind === 0) helper.x += 100; helper.cd = .15; }
+          else if (effect === 'cover-fire') { if (helper.kind === 13) helper.x += 190; helper.cd = .15; }
+          else helper.cd = helper.kind === 7 ? .2 : 5.5;
+        }
+      }
+      const offsets = stagedTargets[effect] ?? (near ? [[effect === 'thorns' ? 28 : 105,0],[0,-135],[-140,42],[100,130],[-30,175],[185,-30]]
+        : [[145,0],[245,12],[315,-28],[220,130],[-155,-90],[-255,105]]);
+      for (const [i,[x,y]] of offsets.entries()) {
+        const enemy = this.spawnEnemy(i % 2 ? 'esquare' : 'ecircle', this.px + x, this.py + y, ['deathbomb','regenkill','leech'].includes(effect) ? 1 : 16);
+        if (enemy) { enemy.speed *= effect === 'thorns' || effect === 'slowfield' ? 1 : .12; enemy.atkT = 999; }
+      }
+      if (['healDrone','regen','circleFlow','crossSanctuary','leech','regenkill','fieldMedicine','waveRepair','levelRepair','medevac','timewarp'].includes(effect)) this.hp = this.maxHp * (effect === 'timewarp' ? .25 : .45);
+      if (['shieldDrone','shieldreg','reserve-circuit'].includes(effect)) { this.shield = 0; this.shieldT = 5; }
+      else this.shield = this.shieldMax;
+      if (['tractorDrone','pickup','fieldMedicine','medevac','xpm'].includes(effect)) {
+        for (let i = 0; i < 7; i++) this.dropPickup(this.px + 215 + (i % 3) * 44, this.py - 100 + i * 27, 1, false);
+        if (effect === 'fieldMedicine' || effect === 'medevac') this.dropPickup(this.px + (effect === 'fieldMedicine' ? 45 : 285), this.py + 30, 0, true);
+      }
+      if (effect === 'battleRhythm') { this.combo = 10; this.comboT = 10; }
+      if (effect === 'exec') for (const e of this.enemies) if (e.active) e.hp *= .3;
+      if (effect === 'bossHunter') this.spawnEnemy('edecagon', this.px + 245, this.py, 10);
+      if (effect === 'secondwind') this.hp = 1;
+      if (['golem','orbit','shieldorbs','interceptor','dashWake','panicPulse','emergency-barrier'].includes(effect)) {
+        for (const e of this.enemies) if (e.active && e.def.atk === 'bullets') e.atkT = .3;
+      }
+      if (['reserve-circuit','shieldreg'].includes(effect)) this.shieldT = 7;
+      if ((stagedTargets[effect] && effect !== 'seeking-path') || effect === 'reserve-circuit') this.wcd = this.weapons.map(() => 1.8);
+      if (effect === 'medevac' || effect === 'tractorDrone') this.xpNeed = 1e9;
+    }
+    this.xpNeed = 1e9;
+    this.fx.reset();
+    this.fx.setShakeEnabled(false);
+  }
+
+  advanceGuide(dt: number, scene: GuideScene) {
+    if (!this.guideOnly) throw new Error('Guide scene requires an isolated game');
+    const effect = scene.effect ?? '';
+    // Movement / damage are initiated only to illustrate the native action.
+    const age = this.elapsed;
+    if (['mine','dash','dashcd','dashWake','dashNova','spd','haste','circleFlow','triangleSlip','octagonTreads','diamondDrift'].includes(effect)) {
+      this.rankedMove = [Math.cos(age * 1.3) * .75, Math.sin(age * 1.3) * .75];
+      if (this.hasDash && this.dashCd <= 0 && age > .5) this.tryDash();
+    } else if (scene.enemy) {
+      this.rankedMove = [Math.cos(age * 1.2) * .22, Math.sin(age * 1.2) * .22];
+    }
+    if (!this.guideTriggered && age >= .9) {
+      this.guideTriggered = true;
+      if (['shieldPulse','panicPulse','emergency-barrier','shieldmax','secondwind','thorns','armor','bastion','secondSkin'].includes(effect)) {
+        this.invuln = 0; this.hurtPlayer(18, this.px + 110, this.py);
+      }
+      if (['interceptor','dashWake'].includes(effect)) this.eShoot(this.px + 120,this.py,Math.PI,150,10,5,'#ff6b6b');
+      if (['waveRepair'].includes(effect)) this.wave = 0;
+      if (['levelRepair','xpwave'].includes(effect)) this.levelUp();
+    }
+    // Preserve target motion, telegraphs and projectiles; never write a run.
+    this.frame(dt);
+    this.fx.shakeX = this.fx.shakeY = 0;
+    if (this.phase === 'levelup') { this.phase = 'playing'; this.pendingLevels = 0; this.choices = []; }
+    if (this.phase === 'dead' || this.elapsed >= (scene.enemy ? 11 : 7)) this.prepareGuide(scene);
+  }
+
+  /** Exact base values, using the same stat and weapon calculations as combat. */
+  guideMasteryStats() {
+    if (!this.guideOnly) throw new Error('Guide stats require an isolated game');
+    const st = this.stats!, w = WEAPONS[SHAPES[this.shapeId].weapon];
+    return {
+      hp: st.maxHp, armor: st.armor, speed: st.speed, regen: st.regen, crit: st.crit * 100,
+      shield: this.shieldMax, guards: st.orbit,
+      rate: 1 / this.cooldownFor(w, 0),
+      damage: w.dmg * st.dmg * this.weaponDamageMultiplier(w),
+      width: this.weaponBeamWidth(w) * 2,
+      count: this.weaponShotCount(w),
+      projectileSpeed: this.weaponSpeed(w), ricochet: st.ricochet + st.circleGyro,
+      pierce: w.pierce + st.pierce + st.squareBelt,
+      jumps: Math.min(9, w.count + Math.floor(st.multi * .5) + st.heptagonRelay),
+      jumpRange: 260 * st.chainRange, radius: w.kind === 'nova' ? this.novaRadius() : this.weaponBlastRadius(w),
+      poison: .12 * st.poison * st.poisonMul * 100,
+    };
   }
 
   private blankEnemy(): Enemy {
@@ -896,7 +1060,7 @@ export class Game {
     this.buildSlots.pop();
     this.buildSlots.splice(slot, 0, next.id);
     this.fx.ring(this.px, this.py, 12, 72, 0.4, 4, '#a78bfa');
-    sfx.buy();
+    this.audio.buy();
     this.push();
     return true;
   }
@@ -983,7 +1147,7 @@ export class Game {
     if (!this.usedAdminTest) this.onSpendReroll?.();
     this.rollChoices();
     this.fx.burst(this.px, this.py, 14, '#c4b5fd', { spd: 240, size: 3, life: 0.4 });
-    sfx.select();
+    this.audio.select();
     this.push();
   }
 
@@ -992,13 +1156,13 @@ export class Game {
     const c = this.choices.find((x) => x.key === key);
     if (!c) return;
     this.applyUpgrade(c.def);
-    sfx.buy();
+    this.audio.buy();
     this.finishLevelChoice();
   }
 
   keepCore(): boolean {
     if (this.phase !== 'levelup' || !canKeepCore(this.choices)) return false;
-    sfx.select();
+    this.audio.select();
     this.finishLevelChoice();
     return true;
   }
@@ -1109,7 +1273,7 @@ export class Game {
         this.fx.ring(this.px, this.py, 12, 72, 0.45, 4, '#77f6ac');
       }
       this.banner(tr(this.lang, 'bnr_wave', { n: this.wave }), 1.3);
-      sfx.buy();
+      this.audio.buy();
     }
     if (this.bannerT > 0) this.bannerT -= dt;
 
@@ -1118,7 +1282,7 @@ export class Game {
     if (this.riftStatus === 'active') {
       this.runRiftDirector(dt);
       if (this.phase !== 'playing') return;
-    } else this.spawnDirector(dt);
+    } else if (!this.guideOnly) this.spawnDirector(dt);
     this.updateEnemies(dt);
     if (this.phase !== 'playing') return;
     this.updateHazards(dt);
@@ -1346,7 +1510,7 @@ export class Game {
         this.fx.ring(this.px, this.py, 8, 62, 0.28, 4, SHAPES[this.shapeId].color);
         this.fx.burst(this.px, this.py, 16, '#ffffff', { spd: 300, size: 3, life: 0.32 });
         this.fx.addShake(3);
-        sfx.dash();
+        this.audio.dash();
         if (st.dashWake) this.fx.ring(this.px, this.py, 10, this.dashWakeRadius(), 0.2, 3, '#93c5fd');
         if (st.dashNova > 0) this.explode(this.px, this.py, (60 + 15 * st.dashNova) * st.aoe, 22 * st.dashNova * st.dmg, '#72efff');
       }
@@ -1412,7 +1576,7 @@ export class Game {
       this.fx.addShake(6);
       if (st.shieldPulse) this.explode(this.px, this.py, 125 * st.aoe, 35 * st.shieldPulse * st.dmg, '#7dd3fc');
       if (this.evolutionRules && hasEvolution('emergency-barrier', this.owned)) this.triggerPanicPulse();
-      sfx.hit();
+      this.audio.hit();
       this.push();
       return;
     }
@@ -1423,7 +1587,7 @@ export class Game {
       this.fx.ring(this.px, this.py, 22, 65, 0.35, 4, '#a6e2bb');
       if (d === 0) {
         this.invuln = 0.62 + st.invulnBonus;
-        sfx.hit();
+        this.audio.hit();
         this.push();
         return;
       }
@@ -1438,7 +1602,7 @@ export class Game {
     this.fx.text(this.px, this.py - 26, '-' + Math.round(d), '#ff6b81', 16);
     const a = this.math.atan2(this.py - sy, this.px - sx);
     this.pvx += this.math.cos(a) * 190; this.pvy += this.math.sin(a) * 190;
-    sfx.hurt();
+    this.audio.hurt();
     this.triggerPanicPulse();
     if (this.hp <= 0) {
       if (st.secondwind > 0) {
@@ -1474,7 +1638,7 @@ export class Game {
     this.fx.addShake(34);
     this.fx.burst(this.px, this.py, 130, '#facc15', { spd: 620, size: 6, life: 1.5 });
     this.fx.ring(this.px, this.py, 12, 460, 1.1, 10, '#facc15');
-    sfx.explode();
+    this.audio.explode();
     this.push();
   }
 
@@ -1511,7 +1675,7 @@ export class Game {
 
   // A checkpoint never pays out while the run is still in progress.
   checkpoint() {
-    if (this.usedAdminTest || this.winterMode || !this.victory || this.phase === 'menu' || this.phase === 'dead') return;
+    if (this.guideOnly || this.usedAdminTest || this.winterMode || !this.victory || this.phase === 'menu' || this.phase === 'dead') return;
     this.checkpointTimer = 0;
     this.checkpointScore = this.score;
     const saved = this.onCheckpoint(this.result());
@@ -1522,6 +1686,7 @@ export class Game {
     if (this.phase === 'dead' || this.phase === 'menu') return;
     if (this.riftStatus === 'active') this.riftStatus = 'failed';
     this.phase = 'dead';
+    if (this.guideOnly) return;
     const result = this.result();
     this.coinsEarned = this.winterMode ? 0 : result.coins;
     if (!this.usedAdminTest && this.victory) this.onCheckpoint(result);
@@ -1532,7 +1697,7 @@ export class Game {
       this.fx.addShake(30);
       this.fx.burst(this.px, this.py, 90, SHAPES[this.shapeId].color, { spd: 520, size: 5, life: 1.1 });
       this.fx.ring(this.px, this.py, 10, 380, 0.9, 9, SHAPES[this.shapeId].color);
-      sfx.dead();
+      this.audio.dead();
     }
     this.push();
   }
@@ -1640,11 +1805,8 @@ export class Game {
     return base;
   }
 
-  private fireWeapon(w: typeof WEAPONS[WeaponId], wi: number) {
+  private weaponDamageMultiplier(w: typeof WEAPONS[WeaponId]) {
     const st = this.stats!;
-    const target = this.aimTarget;
-    if (!target?.active) return;
-    const aim = { x: target.x, y: target.y, vx: target.vx, vy: target.vy };
     let damageMul = 1;
     if (w.kind === 'beam') damageMul += st.trianglePrism * 0.2 + st.focus;
     if (w.id === 'bullet') damageMul += st.squareBelt * 0.15;
@@ -1652,6 +1814,31 @@ export class Game {
     if (w.id === 'arc') damageMul += st.heptagonCharge * 0.15;
     if (w.id === 'shell') damageMul += st.octagonSiege * 0.2;
     if (w.id === 'rail') damageMul += st.diamondLens * 0.2;
+    return damageMul;
+  }
+
+  private weaponShotCount(w: typeof WEAPONS[WeaponId]) {
+    const st = this.stats!;
+    const extra = w.id === 'missile' ? st.starSwarm : w.kind === 'ring' ? st.hexagonBurst * 2 : 0;
+    return Math.min(18, w.count + st.multi + extra);
+  }
+  private weaponBeamWidth(w: typeof WEAPONS[WeaponId]) {
+    const st = this.stats!;
+    const lens = w.id === 'rail' ? st.diamondLens : 0;
+    return w.radius * st.psize * (1 + (st.trianglePrism + lens) * 0.15);
+  }
+  private weaponBlastRadius(w: typeof WEAPONS[WeaponId]) {
+    const st = this.stats!;
+    const blastBonus = w.id === 'shell' ? st.octagonSiege * 0.20 : w.id === 'missile' ? st.starFlare * 0.18 : 0;
+    return (w.aoe || 0) * st.aoe * (1 + blastBonus);
+  }
+
+  private fireWeapon(w: typeof WEAPONS[WeaponId], wi: number) {
+    const st = this.stats!;
+    const target = this.aimTarget;
+    if (!target?.active) return;
+    const aim = { x: target.x, y: target.y, vx: target.vx, vy: target.vy };
+    let damageMul = this.weaponDamageMultiplier(w);
     if (!this.winterMode) {
       const coil = this.mods.prestigeCoil;
       if (coil) {
@@ -1666,8 +1853,7 @@ export class Game {
       if (core && this.pvx ** 2 + this.pvy ** 2 >= (st.speed * 0.7) ** 2) damageMul *= 1 + core;
     }
     const dmgBase = w.dmg * st.dmg * damageMul;
-    const extra = w.id === 'missile' ? st.starSwarm : w.kind === 'ring' ? st.hexagonBurst * 2 : 0;
-    const count = Math.min(18, w.count + st.multi + extra);
+    const count = this.weaponShotCount(w);
     const barrels = wi === 0 ? 1 + st.barrels : 1;
     const col = this.elementalColor(w.color);
 
@@ -1677,8 +1863,7 @@ export class Game {
       const baseA = aimAngle(ox, oy, aim, w.kind === 'beam' || w.kind === 'chain' ? 0 : this.weaponSpeed(w), this.math);
       if (w.kind === 'beam') {
         const range = Math.max(this.worldW, this.worldH) * 1.3;
-        const lens = w.id === 'rail' ? st.diamondLens : 0;
-        const bw = w.radius * st.psize * (1 + (st.trianglePrism + lens) * 0.15);
+        const bw = this.weaponBeamWidth(w);
         const x2 = ox + this.math.cos(baseA) * range;
         const y2 = oy + this.math.sin(baseA) * range;
         this.fx.beam(ox, oy, x2, y2, bw, col, 0.16);
@@ -1726,8 +1911,7 @@ export class Game {
           p.color = col;
           p.rot = a; p.spin = w.kind === 'disc' ? 22 : 6;
           p.homing = w.kind === 'orb' || w.kind === 'missile' ? 4.2 + st.homing : st.homing * 1.6;
-          const blastBonus = w.id === 'shell' ? st.octagonSiege * 0.20 : w.id === 'missile' ? st.starFlare * 0.18 : 0;
-          p.aoe = (w.aoe || 0) * st.aoe * (1 + blastBonus);
+          p.aoe = this.weaponBlastRadius(w);
           p.crit = this.random() < st.crit;
           if (p.crit) p.dmg *= st.critd;
           p.hits.length = 0; p.bounced = st.ricochet + (w.id === 'disc' ? st.circleGyro : 0); p.split = st.bloom;
@@ -1737,7 +1921,7 @@ export class Game {
       this.fx.burst(ox, oy, w.id === 'shell' ? 6 : 2, col, { spd: 140, size: 2.4, life: 0.16, dir: baseA, spread: 0.7 });
     }
     this.fx.addShake(w.id === 'shell' ? 4 : w.kind === 'beam' ? 1.8 : 0.35);
-    sfx.shoot(w.kind === 'beam' ? 'beam' : w.id);
+    this.audio.shoot(w.kind === 'beam' ? 'beam' : w.id);
   }
 
   private freeProj(): Proj | null {
@@ -1854,7 +2038,7 @@ export class Game {
     this.fx.ring(x, y, r * 0.2, r, 0.3, 6, color);
     this.fx.burst(x, y, 16, color, { spd: r * 3.4, size: 3.4, life: 0.4, drag: 0.84 });
     this.fx.addShake(4);
-    sfx.explode();
+    this.audio.explode();
     this._dmgDepth++;
     try {
       for (const e of this.enemies) {
@@ -1936,7 +2120,7 @@ export class Game {
         this.fx.ring(h.x, h.y, h.r * 0.25, h.r, 0.35, 6, h.color);
         this.fx.burst(h.x, h.y, 14, h.color, { spd: 270, size: 3, life: 0.4 });
         this.fx.addShake(4);
-        sfx.explode();
+        this.audio.explode();
         if (this.math.hypot(this.px - h.x, this.py - h.y) <= h.r + this.pr) this.hurtPlayer(h.dmg, h.x, h.y);
       } else {
         h.life -= dt;
@@ -2059,7 +2243,7 @@ export class Game {
               this.fx.beam(e.x, e.y, x2, y2, 7, e.def.color, 0.22);
               if (segmentDistanceSq(this.px, this.py, e.x, e.y, x2, y2) < (this.pr + 7) ** 2) this.hurtPlayer(e.dmg, e.x, e.y);
             }
-            this.fx.addShake(5); sfx.shoot('beam');
+            this.fx.addShake(5); this.audio.shoot('beam');
           } else if (e.state === 2 && e.windup <= 0) {
             e.state = 0; e.atkT = e.def.atkCd / bossRate;
           }
@@ -2079,7 +2263,7 @@ export class Game {
             // A single pulse hurts the player who ignored the warning. The
             // lingering field only suppresses nearby allies, never drains HP.
             this.fx.ring(field.x, field.y, 3, field.radius, .45, 5, e.def.color);
-            sfx.shoot('nova');
+            this.audio.shoot('nova');
             if (fieldContains(field, this.px, this.py, this.pr)) this.hurtPlayer(e.dmg * .75, e.x, e.y);
           }
         } else {
@@ -2116,18 +2300,18 @@ export class Game {
           const radius = (inner + outer) / 2;
           this.fx.ring(x, y, radius, radius, 0.35, outer - inner, e.def.color);
           if (e.enraged) this.addHazard(x, y, inner, e.dmg * 0.75, 1.15, e.def.color);
-          sfx.shoot('nova');
+          this.audio.shoot('nova');
         } else if (pattern.kind === 'fractal') {
           for (const tile of pattern.tiles) for (let i=0;i<3;i++){
             const a=tile[i], b=tile[(i+1)%3];
             this.fx.beam(a.x,a.y,b.x,b.y,6,e.def.color,.30);
           }
-          sfx.shoot('nova');
+          this.audio.shoot('nova');
         } else {
           for (const line of pattern.strands) {
             this.fx.beam(line.x1, line.y1, line.x2, line.y2, pattern.width, e.def.color, 0.25);
           }
-          sfx.shoot('beam');
+          this.audio.shoot('beam');
         }
         this.fx.addShake(6);
         if (patternHits(pattern, this.px, this.py, this.pr, this.portableMain ? this.math : Math)) this.hurtPlayer(e.dmg, e.x, e.y);
@@ -2204,7 +2388,7 @@ export class Game {
             this.eShoot(e.x, e.y, e.ax + i * 0.16, 345, e.dmg * 0.66, 6, e.def.color);
             if (e.enraged) this.eShoot(e.x, e.y, e.ax + Math.PI + i * 0.16, 255, e.dmg * 0.55, 5, e.def.color);
           }
-          sfx.shoot('bullet');
+          this.audio.shoot('bullet');
         }
         break;
       }
@@ -2371,7 +2555,7 @@ export class Game {
               const x2 = e.x + e.ax * range, y2 = e.y + e.ay * range;
               this.fx.beam(e.x, e.y, x2, y2, 6, '#ff9a3c', 0.22);
               this.fx.addShake(2);
-              sfx.shoot('beam');
+              this.audio.shoot('beam');
               if (segDist(this.px, this.py, e.x, e.y, x2, y2) < this.pr + 5) this.hurtPlayer(e.dmg, e.x, e.y);
             }
           }
@@ -2390,7 +2574,7 @@ export class Game {
               this.eShoot(e.x, e.y, off + (s / n) * Math.PI * 2, 195, e.dmg * 0.45, 6, e.def.color, 1);
             }
             this.fx.ring(e.x, e.y, e.r, e.r + 40, 0.3, 3, e.def.color);
-            sfx.shoot('ring');
+            this.audio.shoot('ring');
           }
           break;
         }
@@ -2407,7 +2591,7 @@ export class Game {
               this.fx.ring(e.x, e.y, 20, R, 0.45, 8, e.def.color);
               this.fx.addShake(11);
               this.fx.burst(e.x, e.y, 26, e.def.color, { spd: 380, size: 4, life: 0.5, drag: 0.85 });
-              sfx.explode();
+              this.audio.explode();
               if (this.math.hypot(this.px - e.x, this.py - e.y) < R + this.pr) this.hurtPlayer(e.dmg, e.x, e.y);
             }
           }
@@ -2566,7 +2750,7 @@ export class Game {
     } else if (d >= 24) {
       this.fx.text(e.x, e.y - e.r - 4, Math.round(d).toString(), '#ffffff', 13);
     }
-    sfx.hit();
+    this.audio.hit();
     const sourceFrozen = e.frozen;
     if (e.hp <= 0) this.killEnemy(e, toxicCloud);
 
@@ -2653,13 +2837,13 @@ export class Game {
       this.fx.addShake(24);
       this.fx.doFlash('#ffffff', 0.5, 0.35);
       this.fx.hitStop = 0.14;
-      sfx.explode();
+      this.audio.explode();
       this.banner(tr(this.lang, 'bnr_bossDown', { name: enemyName(this.lang, e.def.id, e.def.name) }), 1.8);
       for (const b of this.ebullets) b.active = false;
       for (const h of this.hazards) h.active = false;
     } else {
       this.fx.addShake(Math.min(4, 1 + e.r * 0.08));
-      sfx.kill();
+      this.audio.kill();
     }
     if (this.rewardAmount(gain) >= 60) this.fx.text(e.x, e.y - e.r - 10, '+' + Math.round(this.rewardAmount(gain)), '#7dfcd6', 14);
 
@@ -2710,7 +2894,7 @@ export class Game {
       }
     } else if (e.def.boss) {
       this.defeatedBosses.add(e.def.id);
-      if (this.riftRules && !this.riftStatus && this.defeatedBosses.size === 1 && this.campaignBossIds.includes(e.def.id)) this.offerRift();
+      if (!this.guideOnly && this.riftRules && !this.riftStatus && this.defeatedBosses.size === 1 && this.campaignBossIds.includes(e.def.id)) this.offerRift();
     }
   }
 
@@ -2793,7 +2977,7 @@ export class Game {
           this.buildTokenSerial++;
           this.fx.ring(this.px, this.py, 22, 105, .52, 4, '#ae9bff');
           this.banner(this.lang === 'ru' ? 'Жетон замены получен' : 'Replacement token earned', 2);
-          sfx.buy();
+          this.audio.buy();
         }
         this.push();
         return;
@@ -2880,7 +3064,7 @@ export class Game {
           }
         }
         this.fx.burst(p.x, p.y, 3, p.heal ? '#8affc0' : '#5ef07a', { spd: 110, size: 2.4, life: 0.24 });
-        sfx.pickup();
+        this.audio.pickup();
       }
     }
   }
@@ -2897,7 +3081,7 @@ export class Game {
   }
 
   private levelUp() {
-    sfx.levelUp();
+    this.audio.levelUp();
     this.fx.ring(this.px, this.py, 14, 230, 0.6, 6, '#ffe066');
     this.fx.burst(this.px, this.py, 30, '#ffe066', { spd: 330, size: 3.4, life: 0.7 });
     this.fx.doFlash('#ffe066', 0.22, 0.24);
@@ -3224,7 +3408,7 @@ export class Game {
                   this.damageEnemy(e, h.dmg * st.dmg, this.random() < st.crit, 0, 0);
                 }
               }
-              sfx.shoot('beam');
+              this.audio.shoot('beam');
             } else if (h.kind === 6) {
               // shock arc
               // Only this helper's native second hit can carry a directly
@@ -3247,7 +3431,7 @@ export class Game {
                   t2.frozen = Math.max(t2.frozen, duration);
                 }
               }
-              sfx.shoot('arc');
+              this.audio.shoot('arc');
             } else {
               // projectile drone (basic / frost / fire)
               const p = this.freeProj();
@@ -3270,7 +3454,7 @@ export class Game {
                   t.cryoFrozen = Math.max(t.cryoFrozen, 0.55);
               }
               if (h.kind === 5) { t.burn = Math.max(t.burn, 1.2); t.burnDps = Math.max(t.burnDps, h.dmg * 0.3); }
-              sfx.shoot('bullet');
+              this.audio.shoot('bullet');
             }
           } else h.cd = 0.2;
         }
@@ -3311,7 +3495,7 @@ export class Game {
                   this.damageEnemy(e, h.dmg * st.dmg, this.random() < st.crit, 0, 0);
                 }
               }
-              sfx.shoot('beam');
+              this.audio.shoot('beam');
             } else {
               const p = this.freeProj();
               if (p) {
@@ -3561,7 +3745,7 @@ export class Game {
       this.fx.addShake(16);
       this.fx.doFlash(d.color, 0.22, 0.4);
       this.banner(tr(this.lang, 'bnr_bossIn', { name: enemyName(this.lang, d.id, d.name) }), 2.2);
-      sfx.boss();
+      this.audio.boss();
     }
     return e;
   }

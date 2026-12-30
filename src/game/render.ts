@@ -13,8 +13,7 @@ import { paintDistorter, paintDistorterLinks, paintDistorterNode } from './disto
 import { isStationaryHelper, paintHelperBody, paintOrbitGuard } from './helperArt';
 import { paintPortalLocator, paintRiftArrival, paintRiftBoundary, paintRiftGround, paintRiftPortal, paintRiftSeal, paintRiftWalls } from './riftArt';
 
-let bgGrad: CanvasGradient | null = null;
-let bgKey = '';
+const backgrounds = new WeakMap<CanvasRenderingContext2D, { key: string; gradient: CanvasGradient }>();
 
 const FONT = 'Rajdhani, "Segoe UI", system-ui, sans-serif';
 const MONO = '"SF Mono", ui-monospace, Menlo, monospace';
@@ -38,18 +37,19 @@ function worldTransform(g: Game, ctx: CanvasRenderingContext2D) {
   ctx.setTransform(s, 0, 0, s, (g.fx.shakeX - g.camX * g.viewScale) * g.dpr, (g.fx.shakeY - g.camY * g.viewScale) * g.dpr);
 }
 
-export function render(g: Game, tNow: number) {
+export function render(g: Game, tNow: number, guide = false) {
   const ctx = g.ctx;
   const W = g.W, H = g.H;
   const th = g.theme;
   const key = W + 'x' + H + th.id;
-  if (key !== bgKey) {
-    bgKey = key;
+  let background = backgrounds.get(ctx);
+  if (key !== background?.key) {
     const gr = ctx.createRadialGradient(W / 2, H / 2, 40, W / 2, H / 2, Math.max(W, H) * 0.82);
     gr.addColorStop(0, th.bg[0]);
     gr.addColorStop(0.55, th.bg[1]);
     gr.addColorStop(1, th.bg[2]);
-    bgGrad = gr;
+    background = { key, gradient: gr };
+    backgrounds.set(ctx, background);
   }
 
   const inGame = g.phase !== 'menu';
@@ -64,7 +64,7 @@ export function render(g: Game, tNow: number) {
   if (pocket) {
     paintRiftGround(ctx, W, H, g.camX, g.camY, g.viewScale, pocket.stage);
   } else {
-    ctx.fillStyle = bgGrad || '#080c18';
+    ctx.fillStyle = background?.gradient || '#080c18';
     ctx.fillRect(-40, -40, W + 80, H + 80);
     drawBackground(g, ctx, tNow, inGame);
     paintArenaArt(ctx, th.id, W, H, reduceCosmeticMotion() ? 0 : tNow);
@@ -124,9 +124,26 @@ export function render(g: Game, tNow: number) {
     portal.r * g.viewScale, W, H, rift.seconds, g.lang === 'ru');
   if (pocket && !reduceCosmeticMotion()) paintRiftArrival(ctx, W, H,
     (g.px - g.camX) * g.viewScale, (g.py - g.camY) * g.viewScale, pocket.age);
-  drawHUD(g, ctx, tNow);
-  drawVignette(g, ctx);
-  drawFlash(g, ctx);
+  if (!guide) {
+    drawHUD(g, ctx, tNow);
+    drawVignette(g, ctx);
+    drawFlash(g, ctx);
+  } else {
+    // Real player HP/shields, without live-run controls, ranking or overlays.
+    const x = 20, y = 18, width = 126;
+    ctx.fillStyle = '#091421'; ctx.fillRect(x, y, width, 7);
+    ctx.fillStyle = '#77f6ac'; ctx.fillRect(x, y, width * Math.max(0, g.hp / g.maxHp), 7);
+    ctx.font = '12px system-ui'; ctx.fillStyle = '#e5f4ff';
+    ctx.fillText(Math.ceil(g.hp) + ' / ' + g.maxHp + ' HP', x, y + 22);
+    if (g.shieldMax) {
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText('◆ ' + g.shield + ' / ' + g.shieldMax, x, y + 38);
+      if (g.shield < g.shieldMax && g.stats) {
+        ctx.fillStyle = '#091421'; ctx.fillRect(x, y + 43, width, 4);
+        ctx.fillStyle = '#7dd3fc'; ctx.fillRect(x, y + 43, width * Math.min(1, g.shieldT / (9 * g.stats.shieldReg)), 4);
+      }
+    }
+  }
 }
 
 const wrap = (v: number, m: number) => ((v % m) + m) % m;

@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from 'react';
+import { GuideEnemyAttack } from './GuideAttack';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { Lang } from '../i18n';
 import {
   WINTER_SECONDS, WINTER_CRYSTAL_GOAL, WINTER_CLOSES, WINTER_PHASES, winterOpen, winterCountdown, type WinterModifier, type WinterReward,
@@ -255,6 +256,7 @@ export type WinterGuideState = {
 };
 
 export function WinterGuide({ lang, event }: { lang: Lang; event: WinterGuideState }) {
+  const [demo, setDemo] = useState<string | null>(null);
   const { owned, collection, modifier, goal, signedIn, now, dayChanged, serverOpen } = event;
   const x = text[lang];
   const open = winterOpen(now);
@@ -294,9 +296,11 @@ export function WinterGuide({ lang, event }: { lang: Lang; event: WinterGuideSta
             </svg>
           </div>
           <div><strong>{boss[lang]}</strong><small>{x.maxPhases.replace('{n}', String(boss.phases))}</small>
-            <p>{bossAdvice[lang][i]}</p></div>
+            <p>{bossAdvice[lang][i]}</p>
+            <button type="button" className="ps-guide-demo-toggle" aria-expanded={demo === boss.def.id} onClick={() => setDemo(v => v === boss.def.id ? null : boss.def.id)}>{demo === boss.def.id ? (lang === 'ru' ? 'Скрыть атаки' : 'Hide attacks') : (lang === 'ru' ? 'Посмотреть атаки' : 'View attacks')}</button></div>
         </li>)}
       </ol>
+      {demo && <GuideEnemyAttack key={demo} lang={lang} core="circle" id={demo} winter phases={winterBosses.find(b => b.def.id === demo)!.phases} />}
     </section>
     {open && <DailyCondition lang={lang} modifier={modifier} />}
     {dayChanged && <p role="status">{x.dayChanged}</p>}

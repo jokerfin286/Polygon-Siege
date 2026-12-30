@@ -1,3 +1,4 @@
+import { GuideAttack, GuideEnemyAttack, GuideMastery, GuideUpgradeAttack } from './GuideAttack';
 import { EVOLUTIONS } from '../game/buildEvolutions';
 import { HelperGlyph } from './HelperGlyph';
 import { helperPortrait } from '../game/helperArt';
@@ -73,22 +74,6 @@ function Portrait({ entry, large = false, core = 'circle' }: { entry: Entry; lar
   );
 }
 
-function AimDiagram({ lang }: { lang: Lang }) {
-  return (
-    <div className="mt-6 border-t border-white/10 pt-4">
-      <p className="font-display text-[10px] tracking-wider text-cyan-200">{t(lang, 'guideAimTitle')}</p>
-      <svg viewBox="0 0 300 85" className="my-2 w-full max-w-xs" aria-hidden="true">
-        <circle cx="55" cy="42" r="23" fill="#38f5e010" stroke="#38f5e0" strokeWidth="1.5" />
-        <path d="M74 42 H86 M69 57 H83" stroke="#bfffee" strokeWidth="4" />
-        <path d="M86 42 H258 M83 57 L258 42" className="guide-trajectory" stroke="#38f5e0" strokeWidth="1.5" strokeDasharray="6 10" />
-        <circle cx="265" cy="42" r="12" fill="#ff5a5a20" stroke="#ff5a5a" strokeWidth="1.5" />
-        <path d="M265 24 V30 M265 54 V60 M247 42 H253 M277 42 H283" stroke="#ff5a5a" opacity="0.65" />
-      </svg>
-      <p className="text-xs leading-relaxed text-slate-400">{t(lang, 'guideAimText')}</p>
-    </div>
-  );
-}
-
 const sectionCopy = {
   ru: { title: 'Справочник', brand: 'ОСАДА ПОЛИГОНОВ', cores: 'Ядра', equipped: 'Выбрано', coreTip: 'Выбирай ядро в Арсенале перед обычным забегом. Новые ядра выпадают из кейсов.', speed: 'Скорость', attack: 'Атака', masteries: 'Мастерство', upgrades: 'Улучшения', evolutions: 'Эволюции', enemies: 'Враги', bosses: 'Боссы', rift: 'Разлом', event: 'Событие', records: 'Найдено записей', collection: 'Кампания', allForms: 'Все фигуры', search: 'Поиск в справочнике' },
   en: { title: 'Field Guide', brand: 'POLYGON SIEGE', cores: 'Cores', equipped: 'Equipped', coreTip: 'Equip a core in the Armory before a Normal run. Discover new cores in Core Cases.', speed: 'Speed', attack: 'Attack', masteries: 'Mastery', upgrades: 'Upgrades', evolutions: 'Evolutions', enemies: 'Enemies', bosses: 'Bosses', rift: 'Rift', event: 'Event', records: 'Entries found', collection: 'Campaign', allForms: 'All shapes', search: 'Search the guide' },
@@ -160,11 +145,13 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
   const requirement = active?.upgrade?.req ? UPGRADES.find((u) => u.id === active.upgrade!.req) : undefined;
   const activeShape = active?.upgrade?.forShape;
   const activeShapeName = activeShape ? shapeName(lang, activeShape, SHAPES[activeShape].name) : x.allForms;
-  const portraitGrid = tab !== 'upgrades' && tab !== 'cores';
+  const portraitGrid = tab === 'enemies' || tab === 'bosses';
+  const [shownEvolution, setShownEvolution] = useState<string | null>(null);
 
   function activate(next: Tab) {
     if (tab === next) return;
     setTab(next);
+    setShownEvolution(null);
     setQuery('');
     setShape('all');
     setSelected(next === 'bosses' ? 'b_eclipse' : next === 'cores' ? equippedCore : '');
@@ -243,6 +230,9 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
                 </div>)}
               </div>
               <p>{e[lang].description}</p>
+              <button className="ps-guide-demo-toggle" type="button" aria-expanded={shownEvolution === e.id} onClick={() => setShownEvolution(v => v === e.id ? null : e.id)}>{shownEvolution === e.id ? (lang === 'ru' ? 'Скрыть демонстрацию' : 'Hide demo') : (lang === 'ru' ? 'Показать в игре' : 'Show in game')}</button>
+              {shownEvolution === e.id && <GuideAttack lang={lang} scene={{ core: 'circle', effect: e.id, cards: e.cards.map(id => ({ id, rank: 1 })) }} />}
+
             </article>)}
           </div>
           {!evolutionEntries.length && <p className="ps-guide-list-label" role="status">{t(lang, 'guideNone')}</p>}
@@ -253,17 +243,16 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
               {tab === 'bosses' && entries.length > 0 && <p className="ps-guide-list-label">{x.collection}</p>}
               {entries.map(entry => <button type="button" key={entry.id} onClick={() => setSelected(entry.id)}
                 aria-pressed={active?.id === entry.id} aria-label={entry.core && entry.id === equippedCore ? entry.name + ' · ' + x.equipped : entry.name} title={entry.name}>
-                {helperPortrait(entry.id) ? <HelperGlyph id={entry.id} size={36} /> : entry.upgrade && !entry.upgrade.forShape ? <span className="ps-guide-list-icon" aria-hidden="true">{entry.upgrade.icon}</span>
+                {entry.upgrade?.forShape ? <span className="ps-guide-list-icon ps-guide-mastery-mark" aria-hidden="true">M</span> : helperPortrait(entry.id) ? <HelperGlyph id={entry.id} size={36} /> : entry.upgrade && !entry.upgrade.forShape ? <span className="ps-guide-list-icon" aria-hidden="true">{entry.upgrade.icon}</span>
                   : <Portrait core={equippedCore} entry={entry} />}
-                {!portraitGrid && <strong>{entry.name}{entry.core && entry.id === equippedCore && <small className="ps-guide-equipped">{x.equipped}</small>}</strong>}
+                {!portraitGrid && <strong>{entry.name}{entry.upgrade?.forShape && <small className="ps-guide-equipped">{shapeName(lang, entry.upgrade.forShape, SHAPES[entry.upgrade.forShape].name)}</small>}{entry.core && entry.id === equippedCore && <small className="ps-guide-equipped">{x.equipped}</small>}</strong>}
               </button>)}
               {!entries.length && <p className="ps-guide-list-label">{t(lang, 'guideNone')}</p>}
             </div>
             {active ? <section ref={detail} className="ps-guide-detail scroll-thin" tabIndex={0} aria-live="polite">
               <h3>{active.name}</h3>
-              <div className="ps-guide-stage">
-                {helperPortrait(active.id) ? <HelperGlyph id={active.id} size={166} large /> : active.upgrade && !active.upgrade.forShape ? <span aria-hidden="true">{active.upgrade.icon}</span> : <Portrait core={equippedCore} entry={active} large />}
-              </div>
+              {active.core && <GuideAttack key={active.id} lang={lang} scene={{ core: active.id }} />}
+              {active.enemy && <GuideEnemyAttack key={active.id} lang={lang} core={active.id === 'b_mimic' ? equippedCore : 'circle'} id={active.id} phases={active.enemy.boss ? 2 : 1} />}
               {active.core ? <dl className="ps-guide-stats" data-core-stats>
                 <div><dt>{t(lang, 'guideBaseHp')}</dt><dd>{active.core.hp}</dd></div>
                 <div><dt>{x.speed}</dt><dd>{active.core.speed.toFixed(0)}</dd></div>
@@ -285,7 +274,8 @@ export function FieldGuide({ lang, equippedCore, initialTab = 'bosses', onClose,
               {active.id === 'distorter' && <p className="text-xs text-slate-400">{t(lang, 'guideDistorterDiagram')}</p>}
               <p>{active.id === 'mine' ? buildUpgradeDescription(lang, active.id, active.desc) : active.desc}</p>
               {active.id === 'mine' && <p className="ps-guide-context">{lang === 'ru' ? 'В «Новогодней осаде» интервал не меняется: 0,70 с.' : 'In New Year Siege, the interval stays at 0.70 s.'}</p>}
-              {active.upgrade && <AimDiagram lang={lang} />}
+              {active.upgrade && (tab === 'masteries' ? <GuideMastery key={active.id} lang={lang} upgrade={active.upgrade} /> : <GuideUpgradeAttack key={active.id} lang={lang} upgrade={active.upgrade} />)}
+
             </section> : <section className="ps-guide-detail"><p>{t(lang, 'guideNone')}</p></section>}
           </div>
         )}

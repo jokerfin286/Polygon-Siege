@@ -240,3 +240,36 @@
 @media (max-width: 380px) {
   .ps-guide-tabs button { white-space: nowrap; overflow-wrap: normal; font-size: .65rem; padding-inline: 1px; letter-spacing: -.015em; }
 }
+
+/* Actual isolated combat scene, not a generic trajectory diagram. */
+.ps-guide-live { margin-top: 12px; min-width: 0; border: 1px solid #29566a; border-radius: 12px; background: #081827; overflow: hidden; }
+.ps-guide-live-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 8px; }
+.ps-guide-live-top strong { font-size: .79rem; color: #a7f3f0; }
+.ps-guide-live-top > div { display: flex; gap: 5px; flex-wrap: wrap; }
+.ps-guide-live-top button, .ps-guide-segment button, .ps-guide-demo-toggle { min-height: 36px; border: 1px solid #38596c; border-radius: 7px; padding: 5px 9px; font-size: .79rem; color: #d7ecf6; background: #122638; }
+.ps-guide-live canvas { display: block; width: 100%; height: auto; aspect-ratio: 8/5; background: #081323; }
+.ps-guide-live > p { padding: 7px 9px; font-size: .73rem; line-height: 1.4; color: #9eb4c9; }
+.ps-guide-segment { display: flex; flex-wrap: wrap; gap: 5px; margin-block: 9px; }
+.ps-guide-segment button { flex: 1; }
+.ps-guide-segment button[aria-pressed="true"], .ps-guide-demo-toggle[aria-expanded="true"] { border-color: #5ae6df; background: #12434c; color: #b6fff7; }
+.ps-guide-demo-toggle { margin-top: 8px; width: 100%; }
+.ps-guide-note, .ps-guide-mastery > p { font-size: .82rem; line-height: 1.45; color: #b8cddd; margin-block: 8px; }
+.ps-guide-mastery { padding-top: 10px; }
+.ps-guide-comparison { border-collapse: collapse; width: 100%; font-size: .8rem; border: 1px solid #28465e; border-radius: 8px; overflow-wrap: anywhere; }
+.ps-guide-comparison th, .ps-guide-comparison td { padding: 8px 6px; border-bottom: 1px solid #28465e; text-align: left; }
+.ps-guide-comparison thead { background: #122a3a; color: #c3d9e8; }
+.ps-guide-comparison tbody th { font-weight: 500; width: 52%; color: #c3d9e8; }
+.ps-guide-comparison tbody td { font-variant-numeric: tabular-nums; white-space: normal; }
+.ps-guide-comparison tbody td:last-child { color: #80f4c8; font-weight: 700; }
+.ps-guide-evolution-grid article:has(.ps-guide-live) { grid-column: 1 / -1; }
+.ps-guide-evolution-grid article:has(.ps-guide-live) .ps-guide-live { max-width: 600px; margin-inline: auto; }
+@media (max-width: 430px) {
+  .ps-guide-live-top button, .ps-guide-segment button, .ps-guide-demo-toggle { min-height: 44px; }
+  .ps-guide-live-top { gap: 4px; }
+  .ps-guide-comparison th, .ps-guide-comparison td { padding: 7px 4px; font-size: .76rem; }
+}
+.ps-guide-mastery-mark { font-weight: 750; color: #a7b4ff; border: 1px solid #615a8a; border-radius: 6px; background: #222541; padding: 3px; }
+@media (min-width: 741px) and (min-height: 581px) {
+  .ps-guide { width: min(1010px, calc(100vw - 48px)); }
+  .ps-guide-list, .ps-guide-detail { max-height: min(560px, calc(100dvh - 270px)); }
+}
